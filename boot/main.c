@@ -1,0 +1,379 @@
+// exs UEFI loader.
+//
+// Loads \kernel.elf from the boot volume, sets up a framebuffer, builds the
+// kernel's initial page tables, exits boot services and jumps to the kernel.
+// See include/bootinfo.h for the memory layout handed to the kernel.
+#include "efi.h"
+#include "../include/bootinfo.h"
+#include "../include/elf.h"
+
+#define PAGE_SIZE 4096ULL
+#define PAGES(n) (((n) + PAGE_SIZE - 1) / PAGE_SIZE)
+#define GiB (1ULL << 30)
+#define MiB2 (2ULL << 20)
+
+#define PTE_P  (1ULL << 0)
+#define PTE_RW (1ULL << 1)
+#define PTE_PS (1ULL << 7)
+#define PTE_ADDR 0x000FFFFFFFFFF000ULL
+
+static EFI_SYSTEM_TABLE *ST;
+static EFI_BOOT_SERVICES *BS;
+
+// The compiler may emit calls to these even in freestanding code.
+void *memset(void *d, int c, size_t n) {
+    uint8_t *p = d;
+    while (n--) *p++ = (uint8_t)c;
+    return d;
+}
+
+void *memcpy(void *d, const void *s, size_t n) {
+    uint8_t *dp = d;
+    const uint8_t *sp = s;
+    while (n--) *dp++ = *sp++;
+    return d;
+}
+
+static int guid_eq(const EFI_GUID *a, const EFI_GUID *b) {
+    const uint8_t *x = (const uint8_t *)a, *y = (const uint8_t *)b;
+    for (int i = 0; i < 16; i++)
+        if (x[i] != y[i]) return 0;
+    return 1;
+}
+
+// --- console output (before ExitBootServices only) -------------------------
+
+static void con_puts(const char *s) {
+    CHAR16 buf[128];
+    while (*s) {
+        int n = 0;
+        while (*s && n < 126) {
+            if (*s == '\n') buf[n++] = '\r';
+            buf[n++] = (CHAR16)*s++;
+        }
+        buf[n] = 0;
+        ST->ConOut->OutputString(ST->ConOut, buf);
+    }
+}
+
+static void con_puthex(uint64_t v) {
+    char buf[19] = "0x";
+    for (int i = 0; i < 16; i++) buf[2 + i] = "0123456789abcdef"[(v >> (60 - 4 * i)) & 0xF];
+    buf[18] = 0;
+    con_puts(buf);
+}
+
+static void fail(const char *what, EFI_STATUS st) {
+    con_puts("exs-boot: error: ");
+    con_puts(what);
+    con_puts(" (status ");
+    con_puthex(st);
+    con_puts(")\nHalting.\n");
+    for (;;) __asm__ volatile("hlt");
+}
+
+#define CHECK(expr, what)                  \
+    do {                                   \
+        EFI_STATUS _s = (expr);            \
+        if (EFI_ERROR(_s)) fail(what, _s); \
+    } while (0)
+
+static void *alloc_pages(uint64_t pages, uint32_t type) {
+    EFI_PHYSICAL_ADDRESS addr = 0;
+    CHECK(BS->AllocatePages(AllocateAnyPages, type, pages, &addr), "AllocatePages");
+    memset((void *)addr, 0, pages * PAGE_SIZE);
+    return (void *)addr;
+}
+
+// --- kernel loading ---------------------------------------------------------
+
+static void *read_file(EFI_HANDLE image, const CHAR16 *path, uint64_t *size_out) {
+    EFI_GUID li_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+    EFI_GUID fs_guid = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
+    EFI_GUID info_guid = EFI_FILE_INFO_GUID;
+    EFI_LOADED_IMAGE_PROTOCOL *li;
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs;
+    EFI_FILE_PROTOCOL *root, *file;
+
+    CHECK(BS->HandleProtocol(image, &li_guid, (void **)&li), "loaded image protocol");
+    CHECK(BS->HandleProtocol(li->DeviceHandle, &fs_guid, (void **)&fs), "boot volume filesystem");
+    CHECK(fs->OpenVolume(fs, &root), "open boot volume");
+    CHECK(root->Open(root, &file, path, EFI_FILE_MODE_READ, 0), "open \\kernel.elf");
+
+    uint8_t info_buf[256];
+    UINTN info_size = sizeof(info_buf);
+    CHECK(file->GetInfo(file, &info_guid, &info_size, info_buf), "kernel file info");
+    UINTN size = ((EFI_FILE_INFO *)info_buf)->FileSize;
+
+    void *data;
+    CHECK(BS->AllocatePool(EfiLoaderData, size, &data), "allocate kernel file buffer");
+    CHECK(file->Read(file, &size, data), "read kernel");
+    file->Close(file);
+    root->Close(root);
+    *size_out = size;
+    return data;
+}
+
+// Copies the kernel's PT_LOAD segments into one physically contiguous block.
+// Returns the block's physical address; *vbase/*span describe its virtual range.
+static uint64_t load_kernel(const uint8_t *elf, uint64_t size, uint64_t *entry,
+                            uint64_t *vbase, uint64_t *span) {
+    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)elf;
+    if (size < sizeof(*eh) || eh->e_magic != ELF_MAGIC || eh->e_class != ELFCLASS64 ||
+        eh->e_machine != EM_X86_64)
+        fail("kernel.elf is not an x86_64 ELF64 file", 0);
+
+    uint64_t lo = ~0ULL, hi = 0;
+    for (int i = 0; i < eh->e_phnum; i++) {
+        const Elf64_Phdr *ph = (const Elf64_Phdr *)(elf + eh->e_phoff + i * eh->e_phentsize);
+        if (ph->p_type != PT_LOAD) continue;
+        if (ph->p_vaddr < lo) lo = ph->p_vaddr;
+        if (ph->p_vaddr + ph->p_memsz > hi) hi = ph->p_vaddr + ph->p_memsz;
+    }
+    if (hi == 0 || lo < KERNEL_VBASE) fail("kernel.elf has no loadable segments above KERNEL_VBASE", 0);
+    lo &= ~(PAGE_SIZE - 1);
+
+    uint64_t pages = PAGES(hi - lo);
+    uint8_t *phys = alloc_pages(pages, EXS_MEM_KERNEL);
+    for (int i = 0; i < eh->e_phnum; i++) {
+        const Elf64_Phdr *ph = (const Elf64_Phdr *)(elf + eh->e_phoff + i * eh->e_phentsize);
+        if (ph->p_type != PT_LOAD) continue;
+        memcpy(phys + (ph->p_vaddr - lo), elf + ph->p_offset, ph->p_filesz);
+        // the rest (.bss) is already zeroed by alloc_pages
+    }
+    *entry = eh->e_entry;
+    *vbase = lo;
+    *span = pages * PAGE_SIZE;
+    return (uint64_t)phys;
+}
+
+// --- framebuffer -------------------------------------------------------------
+
+static uint8_t mask_shift(uint32_t mask) {
+    uint8_t s = 0;
+    while (mask && !(mask & 1)) {
+        mask >>= 1;
+        s++;
+    }
+    return s;
+}
+
+static void setup_framebuffer(struct framebuffer *fb) {
+    EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
+    CHECK(BS->LocateProtocol(&gop_guid, 0, (void **)&gop), "no graphics output (GOP)");
+
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info = gop->Mode->Info;
+    fb->phys = gop->Mode->FrameBufferBase;
+    fb->width = info->HorizontalResolution;
+    fb->height = info->VerticalResolution;
+    fb->pitch = info->PixelsPerScanLine * 4;
+    fb->bpp = 32;
+    switch (info->PixelFormat) {
+    case PixelRedGreenBlueReserved8BitPerColor:
+        fb->red_shift = 0, fb->green_shift = 8, fb->blue_shift = 16;
+        break;
+    case PixelBlueGreenRedReserved8BitPerColor:
+        fb->red_shift = 16, fb->green_shift = 8, fb->blue_shift = 0;
+        break;
+    case PixelBitMask:
+        fb->red_shift = mask_shift(info->PixelInformation.RedMask);
+        fb->green_shift = mask_shift(info->PixelInformation.GreenMask);
+        fb->blue_shift = mask_shift(info->PixelInformation.BlueMask);
+        break;
+    default:
+        fail("display has no linear framebuffer", 0);
+    }
+}
+
+static uint64_t find_rsdp(void) {
+    EFI_GUID acpi2 = EFI_ACPI_20_TABLE_GUID, acpi1 = EFI_ACPI_10_TABLE_GUID;
+    uint64_t found = 0;
+    for (UINTN i = 0; i < ST->NumberOfTableEntries; i++) {
+        EFI_CONFIGURATION_TABLE *t = &ST->ConfigurationTable[i];
+        if (guid_eq(&t->VendorGuid, &acpi2)) return (uint64_t)t->VendorTable;
+        if (guid_eq(&t->VendorGuid, &acpi1)) found = (uint64_t)t->VendorTable;
+    }
+    return found;
+}
+
+// --- page tables -------------------------------------------------------------
+
+static uint8_t *pt_pool;
+static uint64_t pt_pool_left;
+
+static uint64_t *pt_alloc(void) {
+    if (!pt_pool_left) fail("page table pool exhausted", 0);
+    uint64_t *p = (uint64_t *)pt_pool;
+    pt_pool += PAGE_SIZE;
+    pt_pool_left--;
+    return p; // pool is pre-zeroed
+}
+
+static uint64_t *pt_next(uint64_t *table, int idx) {
+    if (!(table[idx] & PTE_P)) table[idx] = (uint64_t)pt_alloc() | PTE_P | PTE_RW;
+    return (uint64_t *)(table[idx] & PTE_ADDR);
+}
+
+static void map_2m(uint64_t *pml4, uint64_t virt, uint64_t phys) {
+    uint64_t *pdpt = pt_next(pml4, (virt >> 39) & 511);
+    uint64_t *pd = pt_next(pdpt, (virt >> 30) & 511);
+    pd[(virt >> 21) & 511] = phys | PTE_P | PTE_RW | PTE_PS;
+}
+
+static void map_4k(uint64_t *pml4, uint64_t virt, uint64_t phys) {
+    uint64_t *pdpt = pt_next(pml4, (virt >> 39) & 511);
+    uint64_t *pd = pt_next(pdpt, (virt >> 30) & 511);
+    uint64_t *pt = pt_next(pd, (virt >> 21) & 511);
+    pt[(virt >> 12) & 511] = phys | PTE_P | PTE_RW;
+}
+
+// Highest physical address that should be reachable through the HHDM:
+// all RAM-like regions plus the framebuffer, and never less than 4 GiB so the
+// local APIC, IOAPIC and other low MMIO are covered.
+static uint64_t compute_phys_top(const struct framebuffer *fb) {
+    UINTN size = 0, key, dsize;
+    uint32_t dver;
+    BS->GetMemoryMap(&size, 0, &key, &dsize, &dver);
+    size += 4 * dsize;
+    uint8_t *buf;
+    CHECK(BS->AllocatePool(EfiLoaderData, size, (void **)&buf), "allocate memory map");
+    CHECK(BS->GetMemoryMap(&size, (EFI_MEMORY_DESCRIPTOR *)buf, &key, &dsize, &dver), "GetMemoryMap");
+
+    uint64_t top = 4 * GiB;
+    for (UINTN off = 0; off < size; off += dsize) {
+        EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)(buf + off);
+        if (d->Type == EfiMemoryMappedIO || d->Type == EfiMemoryMappedIOPortSpace ||
+            d->Type == EfiReservedMemoryType)
+            continue;
+        uint64_t end = d->PhysicalStart + d->NumberOfPages * PAGE_SIZE;
+        if (end > top) top = end;
+    }
+    BS->FreePool(buf);
+    uint64_t fb_end = fb->phys + (uint64_t)fb->pitch * fb->height;
+    if (fb_end > top) top = fb_end;
+    top = (top + GiB - 1) & ~(GiB - 1);
+    if (top > 512 * GiB) top = 512 * GiB; // one PDPT per mapping is enough for now
+    return top;
+}
+
+static uint64_t *build_page_tables(uint64_t phys_top, uint64_t kphys, uint64_t kvbase, uint64_t kspan) {
+    uint64_t gibs = phys_top / GiB;
+    uint64_t kernel_pts = kspan / (512 * PAGE_SIZE) + 2;
+    uint64_t pages = 1 + 2 * (1 + gibs) + 2 + kernel_pts + 4;
+    pt_pool = alloc_pages(pages, EXS_MEM_BOOTLOADER);
+    pt_pool_left = pages;
+
+    uint64_t *pml4 = pt_alloc();
+    for (uint64_t a = 0; a < phys_top; a += MiB2) {
+        map_2m(pml4, a, a);             // identity, so the loader survives the CR3 switch
+        map_2m(pml4, HHDM_BASE + a, a); // direct map for the kernel
+    }
+    for (uint64_t off = 0; off < kspan; off += PAGE_SIZE) map_4k(pml4, kvbase + off, kphys + off);
+    return pml4;
+}
+
+// --- memory map conversion ---------------------------------------------------
+
+static uint32_t convert_type(uint32_t t) {
+    switch (t) {
+    case EfiConventionalMemory:
+    case EfiBootServicesCode:
+    case EfiBootServicesData:
+    case EfiLoaderCode:
+        return MEM_USABLE;
+    case EfiLoaderData:
+    case EXS_MEM_BOOTLOADER:
+        return MEM_BOOTLOADER_RECLAIMABLE;
+    case EXS_MEM_KERNEL:
+        return MEM_KERNEL;
+    case EfiACPIReclaimMemory:
+        return MEM_ACPI_RECLAIMABLE;
+    case EfiACPIMemoryNVS:
+        return MEM_ACPI_NVS;
+    case EfiUnusableMemory:
+        return MEM_BAD;
+    default:
+        return MEM_RESERVED;
+    }
+}
+
+static uint64_t convert_mmap(const uint8_t *map, UINTN size, UINTN dsize, struct mem_region *out,
+                             uint64_t cap) {
+    uint64_t n = 0;
+    for (UINTN off = 0; off < size; off += dsize) {
+        const EFI_MEMORY_DESCRIPTOR *d = (const EFI_MEMORY_DESCRIPTOR *)(map + off);
+        uint32_t type = convert_type(d->Type);
+        uint64_t base = d->PhysicalStart, len = d->NumberOfPages * PAGE_SIZE;
+        if (n && out[n - 1].type == type && out[n - 1].base + out[n - 1].length == base) {
+            out[n - 1].length += len;
+            continue;
+        }
+        if (n == cap) break;
+        out[n].base = base;
+        out[n].length = len;
+        out[n].type = type;
+        out[n]._pad = 0;
+        n++;
+    }
+    return n;
+}
+
+typedef void (__attribute__((sysv_abi)) * kernel_entry_t)(struct boot_info *);
+
+EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
+    ST = systab;
+    BS = systab->BootServices;
+    BS->SetWatchdogTimer(0, 0, 0, 0);
+    ST->ConOut->ClearScreen(ST->ConOut);
+    con_puts("exs-boot: loading \\kernel.elf\n");
+
+    uint64_t file_size;
+    uint8_t *file = read_file(image, u"\\kernel.elf", &file_size);
+    uint64_t entry, kvbase, kspan;
+    uint64_t kphys = load_kernel(file, file_size, &entry, &kvbase, &kspan);
+    BS->FreePool(file);
+
+    struct boot_info *bi = alloc_pages(1, EXS_MEM_BOOTLOADER);
+    bi->magic = BOOT_MAGIC;
+    setup_framebuffer(&bi->fb);
+    bi->rsdp_phys = find_rsdp();
+    bi->kernel_phys = kphys;
+    bi->kernel_size = kspan;
+    bi->phys_top = compute_phys_top(&bi->fb);
+    bi->fb.virt = HHDM_BASE + bi->fb.phys;
+
+    uint64_t *pml4 = build_page_tables(bi->phys_top, kphys, kvbase, kspan);
+
+    // Size the buffers for the final memory map now: nothing may be allocated
+    // between the last GetMemoryMap and ExitBootServices.
+    UINTN map_size = 0, map_key, dsize;
+    uint32_t dver;
+    BS->GetMemoryMap(&map_size, 0, &map_key, &dsize, &dver);
+    UINTN map_cap = map_size + 16 * dsize;
+    uint64_t region_cap = map_cap / dsize;
+    struct mem_region *regions = alloc_pages(PAGES(region_cap * sizeof(struct mem_region)),
+                                             EXS_MEM_BOOTLOADER);
+    uint8_t *map = alloc_pages(PAGES(map_cap), EXS_MEM_BOOTLOADER);
+
+    con_puts("exs-boot: starting kernel\n");
+    EFI_STATUS st;
+    for (int tries = 0;; tries++) {
+        map_size = map_cap;
+        CHECK(BS->GetMemoryMap(&map_size, (EFI_MEMORY_DESCRIPTOR *)map, &map_key, &dsize, &dver),
+              "GetMemoryMap");
+        st = BS->ExitBootServices(image, map_key);
+        if (!EFI_ERROR(st)) break;
+        if (tries == 2) fail("ExitBootServices", st); // console still usable on failure
+    }
+
+    // Boot services are gone: no more firmware calls from here on.
+    __asm__ volatile("cli");
+    bi->mmap_count = convert_mmap(map, map_size, dsize, regions, region_cap);
+    bi->mmap = (struct mem_region *)(HHDM_BASE + (uint64_t)regions);
+
+    __asm__ volatile("mov %0, %%cr3" ::"r"(pml4) : "memory");
+    kernel_entry_t kentry = (kernel_entry_t)entry;
+    kentry((struct boot_info *)(HHDM_BASE + (uint64_t)bi));
+    for (;;) __asm__ volatile("hlt");
+}
