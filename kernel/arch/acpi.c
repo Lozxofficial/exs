@@ -1,0 +1,126 @@
+// ACPI: walks RSDP -> XSDT (or RSDT) and reads the MADT and MCFG.
+#include "kernel.h"
+#include "arch/acpi.h"
+#include "mm/mm.h"
+
+struct __attribute__((packed)) rsdp {
+    char sig[8];
+    uint8_t checksum;
+    char oem[6];
+    uint8_t revision;
+    uint32_t rsdt;
+    uint32_t length;
+    uint64_t xsdt;
+    uint8_t ext_checksum;
+    uint8_t _r[3];
+};
+
+struct __attribute__((packed)) sdt_header {
+    char sig[4];
+    uint32_t length;
+    uint8_t revision, checksum;
+    char oem[6], oem_table[8];
+    uint32_t oem_rev, creator, creator_rev;
+};
+
+struct __attribute__((packed)) madt {
+    struct sdt_header h;
+    uint32_t lapic_addr;
+    uint32_t flags;
+    uint8_t entries[];
+};
+
+struct __attribute__((packed)) mcfg {
+    struct sdt_header h;
+    uint64_t _r;
+    struct __attribute__((packed)) {
+        uint64_t base;
+        uint16_t segment;
+        uint8_t bus_start, bus_end;
+        uint32_t _r;
+    } alloc[];
+};
+
+struct acpi_info acpi;
+static struct sdt_header *root;
+static bool use_xsdt;
+
+static bool checksum_ok(const void *p, uint64_t len) {
+    uint8_t sum = 0;
+    for (uint64_t i = 0; i < len; i++) sum += ((const uint8_t *)p)[i];
+    return sum == 0;
+}
+
+void *acpi_find_table(const char *sig) {
+    if (!root) return 0;
+    uint64_t n = (root->length - sizeof(*root)) / (use_xsdt ? 8 : 4);
+    for (uint64_t i = 0; i < n; i++) {
+        uint64_t phys = use_xsdt ? ((uint64_t *)(root + 1))[i] : ((uint32_t *)(root + 1))[i];
+        struct sdt_header *h = P2V(phys);
+        if (!memcmp(h->sig, sig, 4) && checksum_ok(h, h->length)) return h;
+    }
+    return 0;
+}
+
+static void parse_madt(void) {
+    struct madt *m = acpi_find_table("APIC");
+    if (!m) return;
+    acpi.lapic_addr = m->lapic_addr;
+    for (uint8_t *e = m->entries; e < (uint8_t *)m + m->h.length; e += e[1]) {
+        if (e[1] < 2) break;
+        switch (e[0]) {
+        case 0: // processor local APIC: [2]=processor id, [3]=apic id, [4..7]=flags
+            if ((*(uint32_t *)(e + 4) & 3) && acpi.ncpus < MAX_CPUS) acpi.cpu_apic_ids[acpi.ncpus++] = e[3];
+            break;
+        case 1: // IOAPIC
+            if (acpi.nioapics < MAX_IOAPICS)
+                acpi.ioapics[acpi.nioapics++] = (struct ioapic_info){
+                    .id = e[2], .addr = *(uint32_t *)(e + 4), .gsi_base = *(uint32_t *)(e + 8)};
+            break;
+        case 2: // interrupt source override
+            if (acpi.noverrides < MAX_OVERRIDES)
+                acpi.overrides[acpi.noverrides++] = (struct irq_override){
+                    .isa_irq = e[3], .gsi = *(uint32_t *)(e + 4), .flags = *(uint16_t *)(e + 8)};
+            break;
+        case 5: // 64-bit local APIC address override
+            acpi.lapic_addr = *(uint64_t *)(e + 4);
+            break;
+        }
+    }
+}
+
+static void parse_mcfg(void) {
+    struct mcfg *m = acpi_find_table("MCFG");
+    if (!m) return;
+    int n = (m->h.length - sizeof(*m)) / sizeof(m->alloc[0]);
+    for (int i = 0; i < n; i++)
+        if (m->alloc[i].segment == 0) {
+            acpi.ecam_base = m->alloc[i].base;
+            acpi.ecam_bus_start = m->alloc[i].bus_start;
+            acpi.ecam_bus_end = m->alloc[i].bus_end;
+        }
+}
+
+void acpi_init(uint64_t rsdp_phys) {
+    if (!rsdp_phys) {
+        kprintf("acpi: no RSDP from firmware\n");
+        return;
+    }
+    struct rsdp *r = P2V(rsdp_phys);
+    if (memcmp(r->sig, "RSD PTR ", 8) || !checksum_ok(r, 20)) {
+        kprintf("acpi: bad RSDP\n");
+        return;
+    }
+    use_xsdt = r->revision >= 2 && r->xsdt;
+    root = P2V(use_xsdt ? r->xsdt : r->rsdt);
+    if (!checksum_ok(root, root->length)) {
+        kprintf("acpi: bad %s checksum\n", use_xsdt ? "XSDT" : "RSDT");
+        root = 0;
+        return;
+    }
+    acpi.present = true;
+    parse_madt();
+    parse_mcfg();
+    kprintf("acpi: %d CPU%s, %d IOAPIC%s, PCIe ECAM %s\n", acpi.ncpus, acpi.ncpus == 1 ? "" : "s",
+            acpi.nioapics, acpi.nioapics == 1 ? "" : "s", acpi.ecam_base ? "yes" : "no");
+}

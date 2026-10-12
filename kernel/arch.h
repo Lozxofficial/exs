@@ -32,12 +32,20 @@ typedef void (*irq_handler_t)(struct int_frame *);
 
 void gdt_init(void);
 void idt_init(void);
+// Legacy ISA interrupt line (0-15), routed through the IOAPIC or the PIC.
 void irq_register(int irq, irq_handler_t handler);
+// Any vector, e.g. the APIC timer.
+void irq_set_vector_handler(uint8_t vector, irq_handler_t handler);
+// A free vector for a device with MSI; 0 when none is left.
+uint8_t irq_alloc_vector(irq_handler_t handler);
 
 void pic_init(void);
+void pic_disable(void);
 void pic_unmask(int irq);
 void pic_eoi(int irq);
+void pit_start_periodic(uint32_t hz);
+void pit_wait_us(uint32_t us);
 
-void pit_init(uint32_t hz);
+void timer_init(uint32_t hz);
 uint64_t timer_ticks(void);
 uint32_t timer_hz(void);

@@ -50,6 +50,13 @@ QEMU_FLAGS := -machine q35 -m 512M -no-reboot \
     -drive if=pflash,format=raw,file=$(BUILD)/ovmf_vars.fd \
     -drive format=raw,file=fat:rw:$(ESP)
 
+# Extra disks for `make test`: an NVMe disk formatted FAT32 without a partition
+# table, and a SATA disk with GPT and one FAT32 partition.
+TEST_DISKS := $(BUILD)/disks/nvme.img $(BUILD)/disks/sata.img
+TEST_QEMU_FLAGS := $(QEMU_FLAGS) \
+    -drive file=$(BUILD)/disks/nvme.img,format=raw,if=none,id=nv -device nvme,serial=exs1,drive=nv \
+    -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1
+
 .PHONY: all run run-nographic test img clean check-ovmf
 
 USER_LIB_OBJS := $(BUILD)/user/lib/crt0.o $(BUILD)/user/lib/ulib.o
@@ -118,16 +125,35 @@ run: all $(BUILD)/ovmf_vars.fd
 run-nographic: all $(BUILD)/ovmf_vars.fd
 	$(QEMU) $(QEMU_FLAGS) -nographic
 
-test: all $(BUILD)/ovmf_vars.fd
-	python3 tools/qemu_test.py --qemu "$(QEMU) $(QEMU_FLAGS)" --out $(BUILD)/test
+$(BUILD)/disks/nvme.img: $(BUILD)/rootfs/bin/echo
+	@mkdir -p $(dir $@)
+	rm -f $@
+	dd if=/dev/zero of=$@ bs=1M count=64 status=none
+	mformat -i $@ -F -v NVMEDATA ::
+	mmd -i $@ ::/bin
+	mcopy -i $@ $(BUILD)/rootfs/bin/echo ::/bin/hello
+	printf 'hello from the nvme disk\n' > $(BUILD)/disks/hello.txt
+	mcopy -i $@ $(BUILD)/disks/hello.txt "::/Hello World.txt"
 
+$(BUILD)/disks/sata.img: tools/mkgpt.py
+	@mkdir -p $(dir $@)
+	rm -f $@
+	python3 tools/mkgpt.py $@ 64
+	mformat -i $@@@1M -T 126976 -F -v SATADATA ::
+	printf 'a file on a GPT partition\n' > $(BUILD)/disks/notes.txt
+	mcopy -i $@@@1M $(BUILD)/disks/notes.txt ::/notes.txt
+
+test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS)
+	python3 tools/qemu_test.py --qemu "$(QEMU) $(TEST_QEMU_FLAGS)" --out $(BUILD)/test
+
+# A GPT disk image with an EFI system partition, ready to dd onto a USB stick.
 img: all
 	rm -f $(BUILD)/exs.img
-	dd if=/dev/zero of=$(BUILD)/exs.img bs=1M count=64 status=none
-	mformat -i $(BUILD)/exs.img -F ::
-	mmd -i $(BUILD)/exs.img ::/EFI ::/EFI/BOOT
-	mcopy -i $(BUILD)/exs.img $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
-	mcopy -i $(BUILD)/exs.img $(ESP)/kernel.elf $(ESP)/initrd.tar ::/
+	python3 tools/mkgpt.py $(BUILD)/exs.img 128 --type esp --name "EFI system"
+	mformat -i $(BUILD)/exs.img@@1M -T 258048 -F -v EXS ::
+	mmd -i $(BUILD)/exs.img@@1M ::/EFI ::/EFI/BOOT
+	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
+	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/kernel.elf $(ESP)/initrd.tar ::/
 	@echo "wrote $(BUILD)/exs.img"
 
 -include $(KERNEL_OBJS:.o=.d)

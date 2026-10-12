@@ -2,6 +2,8 @@
 #include "kernel.h"
 #include "arch.h"
 #include "proc/sched.h"
+#include "arch/apic.h"
+#include "lib/spinlock.h"
 
 #define IRQ_BASE 32
 
@@ -19,7 +21,7 @@ struct __attribute__((packed)) idtr {
 
 extern const uint8_t isr_stubs[]; // 256 stubs, 16 bytes apart (isr.S)
 static struct idt_entry idt[256];
-static irq_handler_t irq_handlers[16];
+static irq_handler_t handlers[256];
 
 static const char *const exc_names[32] = {
     "divide error", "debug", "NMI", "breakpoint", "overflow", "bound range exceeded",
@@ -49,8 +51,23 @@ void idt_init(void) {
 }
 
 void irq_register(int irq, irq_handler_t handler) {
-    irq_handlers[irq] = handler;
-    pic_unmask(irq);
+    handlers[IRQ_BASE + irq] = handler;
+    if (apic_active()) ioapic_route_isa(irq, IRQ_BASE + irq);
+    else pic_unmask(irq);
+}
+
+void irq_set_vector_handler(uint8_t vector, irq_handler_t handler) { handlers[vector] = handler; }
+
+uint8_t irq_alloc_vector(irq_handler_t handler) {
+    uint64_t fl = irq_save();
+    for (int v = VEC_MSI_FIRST; v <= VEC_MSI_LAST; v++)
+        if (!handlers[v]) {
+            handlers[v] = handler;
+            irq_restore(fl);
+            return v;
+        }
+    irq_restore(fl);
+    return 0;
 }
 
 static noreturn void exception(struct int_frame *f) {
@@ -73,7 +90,9 @@ void interrupt_dispatch(struct int_frame *f) {
         exception(f);
     }
 
-    if (f->vector < IRQ_BASE + 16) {
+    if (f->vector == VEC_SPURIOUS) return; // no EOI for APIC spurious interrupts
+
+    if (!apic_active() && f->vector < IRQ_BASE + 16) {
         int irq = f->vector - IRQ_BASE;
         // Spurious IRQ 7/15: the PIC raised and then withdrew the line.
         if (irq == 7 || irq == 15) {
@@ -84,10 +103,17 @@ void interrupt_dispatch(struct int_frame *f) {
                 return;
             }
         }
-        if (irq_handlers[irq]) irq_handlers[irq](f);
+        if (handlers[f->vector]) handlers[f->vector](f);
         pic_eoi(irq);
         sched_maybe_preempt();
         return;
     }
+    if (f->vector < 256 && handlers[f->vector]) {
+        handlers[f->vector](f);
+        lapic_eoi();
+        sched_maybe_preempt();
+        return;
+    }
+    if (apic_active()) lapic_eoi();
     kprintf("warning: unexpected interrupt vector %lu\n", f->vector);
 }

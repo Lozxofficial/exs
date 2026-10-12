@@ -17,7 +17,7 @@
 #define O_DIRECTORY 0200000
 #define O_CLOEXEC 02000000
 
-enum vtype { VREG = 1, VDIR, VCHR };
+enum vtype { VREG = 1, VDIR, VCHR, VBLK };
 
 struct vnode;
 
@@ -86,3 +86,7 @@ int vfs_normalize(const char *cwd_path, const char *path, char *out, uint64_t si
 struct vnode *ramfs_create_root(void);
 int ramfs_link(struct vnode *dir, const char *name, struct vnode *child);
 int tar_unpack(struct vnode *root, const uint8_t *data, uint64_t size);
+struct blockdev;
+struct vnode *fat_mount(struct blockdev *bd); // root vnode, or ERR_PTR
+// Mount every recognisable filesystem found on block devices at /mnt/<name>.
+void vfs_automount(void);

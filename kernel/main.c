@@ -3,7 +3,11 @@
 #include "kernel.h"
 #include "arch.h"
 #include "arch/cpu.h"
+#include "arch/acpi.h"
+#include "arch/apic.h"
+#include "dev/block.h"
 #include "dev/console.h"
+#include "dev/pci.h"
 #include "dev/devices.h"
 #include "dev/keyboard.h"
 #include "fs/vfs.h"
@@ -32,6 +36,9 @@ void kmain(struct boot_info *bi) {
     kprintf("memory: %llu MiB free of %llu MiB\n", pmm_free_pages() * PAGE_SIZE >> 20,
             pmm_total_pages() * PAGE_SIZE >> 20);
 
+    uint64_t rsdp = bi->rsdp_phys;
+    acpi_init(rsdp);
+
     vfs_init();
     int files = tar_unpack(vfs_root(), P2V(bi->initrd_phys), bi->initrd_size);
     if (files < 0) panic("initrd is not a valid tar archive");
@@ -41,11 +48,19 @@ void kmain(struct boot_info *bi) {
     bi = 0;
 
     sched_init();
-    pic_init();
-    pit_init(100);
+    pic_init(); // remapped even when unused, so stray legacy interrupts land on harmless vectors
+    apic_init();
+    timer_init(100);
     keyboard_init();
     serial_enable_input();
-    kprintf("timer at %u Hz, PS/2 keyboard and serial input\n\n", timer_hz());
+    kprintf("timer at %u Hz (%s), PS/2 keyboard and serial input\n", timer_hz(),
+            apic_active() ? "local APIC" : "PIT");
+
+    pci_init();
+    ahci_init();
+    nvme_init();
+    vfs_automount();
+    kprintf("\n");
 
     proc_spawn_init("/bin/init");
     irq_enable();

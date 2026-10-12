@@ -74,6 +74,7 @@
 #define PROT_EXEC 0x4
 
 #define S_IFCHR 0020000
+#define S_IFBLK 0060000
 #define S_IFDIR 0040000
 #define S_IFREG 0100000
 
@@ -160,6 +161,7 @@ static int64_t sys_lseek(int fd, int64_t off, int whence) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
     if (f->vn->type == VCHR) return -ESPIPE;
+    if (f->vn->type == VDIR && whence == SEEK_SET && off == 0) return f->off = 0; // rewinddir
     int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? (int64_t)f->off
                  : whence == SEEK_END ? (int64_t)f->vn->size : -1;
     if (base < 0 || base + off < 0) return -EINVAL;
@@ -181,8 +183,11 @@ static int fill_stat(struct vnode *vn, void *ubuf) {
     st.dev = 1;
     st.ino = vn->ino;
     st.nlink = 1;
-    st.mode = vn->mode | (vn->type == VDIR ? S_IFDIR : vn->type == VCHR ? S_IFCHR : S_IFREG);
-    st.size = vn->type == VREG ? vn->size : 0;
+    st.mode = vn->mode | (vn->type == VDIR   ? S_IFDIR
+                          : vn->type == VCHR ? S_IFCHR
+                          : vn->type == VBLK ? S_IFBLK
+                                             : S_IFREG);
+    st.size = vn->type == VREG || vn->type == VBLK ? vn->size : 0;
     st.blksize = 4096;
     st.blocks = (st.size + 511) / 512;
     st.atime = st.mtime = st.ctime = vn->mtime;
@@ -265,7 +270,7 @@ static int64_t sys_getdents64(int fd, uint8_t *ubuf, uint64_t len) {
         d->ino = vn->ino;
         d->off = f->off + 1;
         d->reclen = reclen;
-        d->type = vn->type == VDIR ? 4 : vn->type == VCHR ? 2 : 8; // DT_DIR, DT_CHR, DT_REG
+        d->type = vn->type == VDIR ? 4 : vn->type == VCHR ? 2 : vn->type == VBLK ? 6 : 8; // DT_*
         memcpy(d->name, name, namelen + 1);
         used += reclen;
         f->off++;

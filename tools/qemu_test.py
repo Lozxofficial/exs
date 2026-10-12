@@ -125,6 +125,14 @@ def main():
             ("crash\n", "killed: page fault", "a crashing program is killed, not the kernel"),
             ("uname -a\n", "exs exs", "the shell still works after the crash"),
             ("nonsense\n", "command not found", "unknown commands are reported"),
+            ("ls /mnt\n", "nvme0/", None),
+            ('cat "/mnt/nvme0/Hello World.txt"\n', "hello from the nvme disk", "NVMe disk: FAT32 long file names read"),
+            ("/mnt/nvme0/bin/hello runs from disk\n", "runs from disk\n", "a program runs from the NVMe disk"),
+            ("echo written by exs > /mnt/nvme0/out.txt\n", None, None),
+            ("cat /mnt/nvme0/out.txt\n", "written by exs\n", "NVMe disk: file written and read back"),
+            ("cat /mnt/sata1p1/notes.txt\n", "a file on a GPT partition", "SATA disk: GPT partition mounted"),
+            ("mkdir /mnt/sata1p1/A_Long_Directory_Name\n", None, None),
+            ("ls /mnt/sata1p1\n", "A_Long_Directory_Name/", "SATA disk: directory with a long name created"),
         ]
         for typed, expect, label in checks:
             qmp.type(typed)
@@ -150,6 +158,7 @@ def main():
     for p in passed:
         print(f"PASS  {p}")
     print(f"all {len(passed)} checks passed")
+    return passed
 
 
 if __name__ == "__main__":

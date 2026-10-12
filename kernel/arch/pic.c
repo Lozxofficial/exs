@@ -1,11 +1,9 @@
 // Legacy 8259A PIC pair and the 8253/8254 PIT.
 //
-// These are the simplest way to get a timer and keyboard interrupts going.
-// Step 2 replaces them with the local APIC and IOAPIC, found through ACPI,
-// which multi-core support needs anyway.
+// Used only when ACPI reports no APIC; otherwise the PIC is remapped and fully
+// masked, and the PIT just calibrates the local APIC timer.
 #include "kernel.h"
 #include "arch.h"
-#include "proc/sched.h"
 
 #define PIC1_CMD 0x20
 #define PIC1_DATA 0x21
@@ -33,6 +31,11 @@ void pic_init(void) {
     outb(PIC2_DATA, 0xFF);
 }
 
+void pic_disable(void) {
+    outb(PIC1_DATA, 0xFF);
+    outb(PIC2_DATA, 0xFF);
+}
+
 void pic_unmask(int irq) {
     uint16_t port = irq < 8 ? PIC1_DATA : PIC2_DATA;
     outb(port, inb(port) & ~(1 << (irq & 7)));
@@ -43,27 +46,29 @@ void pic_eoi(int irq) {
     outb(PIC1_CMD, 0x20);
 }
 
-// --- PIT -------------------------------------------------------------------
+// --- PIT ---------------------------------------------------------------------
 
 #define PIT_FREQ 1193182
 
-static volatile uint64_t ticks;
-static uint32_t hz;
-
-static void pit_irq(struct int_frame *f) {
-    (void)f;
-    ticks++;
-    sched_tick();
-}
-
-void pit_init(uint32_t freq) {
-    hz = freq;
-    uint32_t div = PIT_FREQ / freq;
+void pit_start_periodic(uint32_t hz) {
+    uint32_t div = PIT_FREQ / hz;
     outb(0x43, 0x36); // channel 0, lo/hi byte, mode 3 (square wave)
     outb(0x40, div & 0xFF);
     outb(0x40, div >> 8);
-    irq_register(0, pit_irq);
 }
 
-uint64_t timer_ticks(void) { return ticks; }
-uint32_t timer_hz(void) { return hz; }
+// Busy-waits using PIT channel 2 (the speaker channel, gated through port
+// 0x61), which works with interrupts off. Used to calibrate the APIC timer.
+void pit_wait_us(uint32_t us) {
+    uint32_t count = (uint64_t)PIT_FREQ * us / 1000000;
+    uint8_t gate = inb(0x61);
+    outb(0x61, (gate & ~0x02) | 0x01); // speaker off, gate on
+    outb(0x43, 0xB0);                  // channel 2, lo/hi byte, mode 0
+    outb(0x42, count & 0xFF);
+    outb(0x42, count >> 8);
+    outb(0x61, gate & ~0x01); // restart the count by toggling the gate
+    outb(0x61, (gate & ~0x02) | 0x01);
+    while (!(inb(0x61) & 0x20)) {
+    }
+    outb(0x61, gate);
+}

@@ -2,6 +2,7 @@
 #include "fs/vfs.h"
 #include "lib/errno.h"
 #include "mm/mm.h"
+#include "dev/block.h"
 
 static struct vnode *root;
 static uint64_t ino_counter = 1;
@@ -131,7 +132,7 @@ int64_t file_read(struct file *f, void *buf, uint64_t len) {
     if (f->vn->type == VDIR) return -EISDIR;
     if (!f->vn->ops->read) return -EINVAL;
     int64_t n = f->vn->ops->read(f->vn, buf, len, f->off);
-    if (n > 0 && f->vn->type == VREG) f->off += n;
+    if (n > 0 && f->vn->type != VCHR) f->off += n;
     return n;
 }
 
@@ -140,7 +141,7 @@ int64_t file_write(struct file *f, const void *buf, uint64_t len) {
     if (!f->vn->ops->write) return -EINVAL;
     if ((f->flags & O_APPEND) && f->vn->type == VREG) f->off = f->vn->size;
     int64_t n = f->vn->ops->write(f->vn, buf, len, f->off);
-    if (n > 0 && f->vn->type == VREG) f->off += n;
+    if (n > 0 && f->vn->type != VCHR) f->off += n;
     return n;
 }
 
@@ -203,4 +204,18 @@ int vfs_normalize(const char *cwd_path, const char *path, char *out, uint64_t si
     if (len == 0) out[len++] = '/';
     out[len] = 0;
     return 0;
+}
+
+void vfs_automount(void) {
+    for (struct blockdev *bd = block_list(); bd; bd = bd->next) {
+        struct vnode *fsroot = fat_mount(bd);
+        if (IS_ERR(fsroot)) continue;
+        char path[64];
+        snprintf(path, sizeof(path), "/mnt/%s", bd->name);
+        vfs_mkdir("/mnt", 0);
+        struct vnode *dir;
+        if (vfs_mkdir(path, 0) && vfs_mkdir(path, 0) != -EEXIST) continue;
+        if (vfs_lookup(path, 0, &dir) || vfs_mount(dir, fsroot)) continue;
+        kprintf("mounted %s on %s\n", bd->name, path);
+    }
 }

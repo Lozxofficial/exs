@@ -16,6 +16,7 @@ int memcmp(const void *a, const void *b, size_t n);
 size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t n);
+char *strchr(const char *s, int c);
 
 // printk.c: writes to the serial port and the framebuffer console.
 int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
