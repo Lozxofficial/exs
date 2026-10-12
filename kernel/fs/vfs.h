@@ -1,0 +1,88 @@
+// Virtual filesystem: vnodes, open files and path lookup.
+#pragma once
+#include "kernel.h"
+
+#define NAME_MAX 255
+#define PATH_MAX 1024
+
+// open() flags (Linux values)
+#define O_RDONLY 0
+#define O_WRONLY 1
+#define O_RDWR 2
+#define O_ACCMODE 3
+#define O_CREAT 0100
+#define O_EXCL 0200
+#define O_TRUNC 01000
+#define O_APPEND 02000
+#define O_DIRECTORY 0200000
+#define O_CLOEXEC 02000000
+
+enum vtype { VREG = 1, VDIR, VCHR };
+
+struct vnode;
+
+struct vnode_ops {
+    // Files and devices. For devices `off` is ignored and reads may block.
+    int64_t (*read)(struct vnode *vn, void *buf, uint64_t len, uint64_t off);
+    int64_t (*write)(struct vnode *vn, const void *buf, uint64_t len, uint64_t off);
+    int (*truncate)(struct vnode *vn, uint64_t size);
+    int (*ioctl)(struct vnode *vn, uint64_t req, uint64_t arg);
+    // Directories. readdir returns 0 and fills name/out for entry `index`,
+    // or -1 past the end.
+    struct vnode *(*lookup)(struct vnode *dir, const char *name);
+    int (*readdir)(struct vnode *dir, uint64_t index, char *name, struct vnode **out);
+    // Make a new file or directory; returns it or a negative errno cast.
+    struct vnode *(*create)(struct vnode *dir, const char *name, enum vtype type);
+    int (*unlink)(struct vnode *dir, const char *name);
+};
+
+struct vnode {
+    enum vtype type;
+    uint32_t mode; // permission bits
+    uint64_t ino;
+    uint64_t size;
+    uint64_t mtime; // seconds since boot, until there is a clock
+    const struct vnode_ops *ops;
+    void *data;            // filesystem private
+    struct vnode *parent;  // for "..", directories only
+    struct vnode *mounted; // root of a filesystem mounted on this directory
+};
+
+struct file {
+    struct vnode *vn;
+    uint64_t off;
+    int flags;
+    int refs;
+};
+
+#define IS_ERR(p) ((uint64_t)(p) >= (uint64_t)-4095)
+#define ERR_PTR(e) ((void *)(int64_t)(e))
+#define PTR_ERR(p) ((int)(int64_t)(p))
+
+void vfs_init(void);
+struct vnode *vfs_root(void);
+uint64_t vfs_next_ino(void);
+
+// Resolve a path relative to `cwd` (or the root for absolute paths).
+// With want_parent, stop at the parent directory and copy the last component
+// into `last` (which may not exist yet).
+int vfs_lookup(const char *path, struct vnode *cwd, struct vnode **out);
+int vfs_lookup_parent(const char *path, struct vnode *cwd, struct vnode **parent, char *last);
+
+int vfs_open(const char *path, int flags, struct vnode *cwd, struct file **out);
+struct file *file_open_vnode(struct vnode *vn, int flags);
+int64_t file_read(struct file *f, void *buf, uint64_t len);
+int64_t file_write(struct file *f, const void *buf, uint64_t len);
+void file_get(struct file *f);
+void file_put(struct file *f);
+
+int vfs_mkdir(const char *path, struct vnode *cwd);
+int vfs_unlink(const char *path, struct vnode *cwd);
+int vfs_mount(struct vnode *dir, struct vnode *root);
+// Canonical absolute path for `path` relative to `cwd_path`, no ".", "..", "//".
+int vfs_normalize(const char *cwd_path, const char *path, char *out, uint64_t size);
+
+// Filesystems
+struct vnode *ramfs_create_root(void);
+int ramfs_link(struct vnode *dir, const char *name, struct vnode *child);
+int tar_unpack(struct vnode *root, const uint8_t *data, uint64_t size);

@@ -1,6 +1,7 @@
 // Interrupt descriptor table, CPU exception reporting and IRQ dispatch.
 #include "kernel.h"
 #include "arch.h"
+#include "proc/sched.h"
 
 #define IRQ_BASE 32
 
@@ -67,7 +68,10 @@ static noreturn void exception(struct int_frame *f) {
 }
 
 void interrupt_dispatch(struct int_frame *f) {
-    if (f->vector < 32) exception(f);
+    if (f->vector < 32) {
+        if ((f->cs & 3) && f->vector != 8 && f->vector != 18) proc_fault(f, exc_names[f->vector]);
+        exception(f);
+    }
 
     if (f->vector < IRQ_BASE + 16) {
         int irq = f->vector - IRQ_BASE;
@@ -82,6 +86,7 @@ void interrupt_dispatch(struct int_frame *f) {
         }
         if (irq_handlers[irq]) irq_handlers[irq](f);
         pic_eoi(irq);
+        sched_maybe_preempt();
         return;
     }
     kprintf("warning: unexpected interrupt vector %lu\n", f->vector);

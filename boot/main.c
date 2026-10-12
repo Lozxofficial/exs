@@ -98,7 +98,7 @@ static void *read_file(EFI_HANDLE image, const CHAR16 *path, uint64_t *size_out)
     CHECK(BS->HandleProtocol(image, &li_guid, (void **)&li), "loaded image protocol");
     CHECK(BS->HandleProtocol(li->DeviceHandle, &fs_guid, (void **)&fs), "boot volume filesystem");
     CHECK(fs->OpenVolume(fs, &root), "open boot volume");
-    CHECK(root->Open(root, &file, path, EFI_FILE_MODE_READ, 0), "open \\kernel.elf");
+    CHECK(root->Open(root, &file, path, EFI_FILE_MODE_READ, 0), "open file on boot volume");
 
     uint8_t info_buf[256];
     UINTN info_size = sizeof(info_buf);
@@ -334,7 +334,13 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     uint64_t kphys = load_kernel(file, file_size, &entry, &kvbase, &kspan);
     BS->FreePool(file);
 
+    con_puts("exs-boot: loading \\initrd.tar\n");
+    uint64_t initrd_size;
+    uint8_t *initrd = read_file(image, u"\\initrd.tar", &initrd_size);
+
     struct boot_info *bi = alloc_pages(1, EXS_MEM_BOOTLOADER);
+    bi->initrd_phys = (uint64_t)initrd; // pool memory: reported as bootloader-reclaimable
+    bi->initrd_size = initrd_size;
     bi->magic = BOOT_MAGIC;
     setup_framebuffer(&bi->fb);
     bi->rsdp_phys = find_rsdp();

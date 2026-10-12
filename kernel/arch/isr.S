@@ -24,6 +24,10 @@ ROW(a); ROW(b); ROW(c); ROW(d); ROW(e); ROW(f)
 
 isr_common:
     cld
+    testb $3, 24(%rsp) // came from user mode? (CS of the CPU frame)
+    jz 1f
+    swapgs
+1:
     pushq %rax
     pushq %rbx
     pushq %rcx
@@ -45,6 +49,11 @@ isr_common:
     and $~15, %rsp
     call interrupt_dispatch
     mov %rbx, %rsp
+
+// Restores a struct int_frame at %rsp and returns from the interrupt. Also the
+// first stop of every new user thread and the way out of every syscall.
+.global isr_exit
+isr_exit:
     popq %r15
     popq %r14
     popq %r13
@@ -61,5 +70,9 @@ isr_common:
     popq %rbx
     popq %rax
     add $16, %rsp // vector + error code
+    testb $3, 8(%rsp)
+    jz 2f
+    swapgs
+2:
     iretq
 

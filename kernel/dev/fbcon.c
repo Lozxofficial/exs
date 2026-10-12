@@ -4,12 +4,15 @@
 // than reading the framebuffer back (reads from video memory are very slow on
 // real hardware).
 #include "kernel.h"
-#include "console.h"
+#include "dev/console.h"
 
 #define CW 8
 #define CH 16
 #define MAX_COLS 256
 #define MAX_ROWS 128
+
+#define DEFAULT_FG 0xD0D0D0
+#define DEFAULT_BG 0x101418
 
 extern const uint8_t font8x16[128][16];
 
@@ -72,8 +75,15 @@ void fbcon_init(const struct framebuffer *info) {
     if (cols > MAX_COLS) cols = MAX_COLS;
     if (rows > MAX_ROWS) rows = MAX_ROWS;
     ready = 1;
-    fbcon_set_color(0xD0D0D0, 0x101418);
+    fbcon_set_color(DEFAULT_FG, DEFAULT_BG);
     fbcon_clear();
+}
+
+// Switch to a new virtual address for the same framebuffer (the kernel maps
+// it write-combining once its own page tables are up).
+void fbcon_remap(void *virt) {
+    fb.virt = (uint64_t)virt;
+    redraw_all();
 }
 
 static void scroll(void) {
@@ -82,9 +92,95 @@ static void scroll(void) {
     redraw_all();
 }
 
+int fbcon_cols(void) { return cols; }
+int fbcon_rows(void) { return rows; }
+
+// --- a small subset of ANSI escape sequences: colours (m), clear (J), cursor
+// position (H) and erase to end of line (K)
+
+static const uint32_t palette[16] = {
+    0x101418, 0xD04040, 0x40B040, 0xC0A030, 0x4070D0, 0xB050C0, 0x30A0B0, 0xD0D0D0,
+    0x606870, 0xFF6060, 0x60E060, 0xFFE060, 0x6CC3FF, 0xF080FF, 0x60E0F0, 0xFFFFFF,
+};
+
+static int esc_state, esc_params[8], esc_nparams;
+static uint32_t cur_fg_rgb = DEFAULT_FG, cur_bg_rgb = DEFAULT_BG;
+static int bold;
+
+static void apply_sgr(void) {
+    if (esc_nparams == 0) esc_params[esc_nparams++] = 0;
+    for (int i = 0; i < esc_nparams; i++) {
+        int p = esc_params[i];
+        if (p == 0) cur_fg_rgb = DEFAULT_FG, cur_bg_rgb = DEFAULT_BG, bold = 0;
+        else if (p == 1) bold = 1;
+        else if (p == 22) bold = 0;
+        else if (p >= 30 && p <= 37) cur_fg_rgb = palette[p - 30 + (bold ? 8 : 0)];
+        else if (p == 39) cur_fg_rgb = DEFAULT_FG;
+        else if (p >= 40 && p <= 47) cur_bg_rgb = palette[p - 40];
+        else if (p == 49) cur_bg_rgb = DEFAULT_BG;
+        else if (p >= 90 && p <= 97) cur_fg_rgb = palette[p - 90 + 8];
+    }
+    fbcon_set_color(cur_fg_rgb, cur_bg_rgb);
+}
+
+static void handle_escape(char final) {
+    switch (final) {
+    case 'm':
+        apply_sgr();
+        break;
+    case 'J':
+        if (esc_params[0] == 2) fbcon_clear();
+        break;
+    case 'H':
+        cy = esc_nparams > 0 && esc_params[0] > 0 ? esc_params[0] - 1 : 0;
+        cx = esc_nparams > 1 && esc_params[1] > 0 ? esc_params[1] - 1 : 0;
+        if (cy >= rows) cy = rows - 1;
+        if (cx >= cols) cx = cols - 1;
+        break;
+    case 'K':
+        for (int c = cx; c < cols; c++) {
+            grid[cy][c] = (struct cell){' ', fg, bg};
+            draw_cell(c, cy, 0);
+        }
+        break;
+    }
+}
+
+// Returns true if ch was consumed by an escape sequence.
+static bool escape_putc(char ch) {
+    if (esc_state == 0) {
+        if (ch != 0x1B) return false;
+        esc_state = 1;
+        return true;
+    }
+    if (esc_state == 1) {
+        esc_state = ch == '[' ? 2 : 0;
+        esc_nparams = 0;
+        memset(esc_params, 0, sizeof(esc_params));
+        return true;
+    }
+    if (ch >= '0' && ch <= '9') {
+        if (esc_nparams == 0) esc_nparams = 1;
+        esc_params[esc_nparams - 1] = esc_params[esc_nparams - 1] * 10 + (ch - '0');
+    } else if (ch == ';') {
+        if (esc_nparams == 0) esc_nparams = 1;
+        if (esc_nparams < 8) esc_nparams++;
+    } else if (ch == '?') {
+        // private modes (e.g. cursor show/hide) are ignored
+    } else {
+        esc_state = 0;
+        handle_escape(ch);
+    }
+    return true;
+}
+
 void fbcon_putc(char ch) {
     if (!ready) return;
     draw_cell(cx, cy, 0); // erase cursor
+    if (escape_putc(ch)) {
+        draw_cell(cx, cy, 1);
+        return;
+    }
     switch (ch) {
     case '\n':
         cx = 0;

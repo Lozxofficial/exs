@@ -17,13 +17,23 @@ import sys
 import tempfile
 import time
 
-KEYS = {" ": "spc", "\n": "ret", "-": "minus", ".": "dot", "/": "slash", "'": "apostrophe"}
+KEYS = {" ": "spc", "\n": "ret", "-": "minus", ".": "dot", "/": "slash", "'": "apostrophe",
+        ",": "comma", ";": "semicolon", "=": "equal"}
+SHIFTED = {">": "dot", "<": "comma", '"': "apostrophe", "_": "minus", ":": "semicolon", "|": "backslash"}
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
-def qcode(ch):
+def keys_for(ch):
     if ch.isalnum():
-        return ch.lower()
-    return KEYS[ch]
+        return ch.isupper(), ch.lower()
+    if ch in SHIFTED:
+        return True, SHIFTED[ch]
+    return False, KEYS[ch]
+
+
+def read_log(path):
+    with open(path, errors="replace") as f:
+        return ANSI.sub("", f.read()).replace("\r", "")
 
 
 class QMP:
@@ -51,8 +61,9 @@ class QMP:
 
     def type(self, text):
         for ch in text:
-            keys = [{"type": "qcode", "data": qcode(ch)}]
-            if ch.isupper():
+            shift, code = keys_for(ch)
+            keys = [{"type": "qcode", "data": code}]
+            if shift:
                 keys.insert(0, {"type": "qcode", "data": "shift"})
             self.cmd("send-key", keys=keys)
             time.sleep(0.03)
@@ -61,14 +72,12 @@ class QMP:
 def wait_for(log_path, needle, start, timeout=30):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        with open(log_path, errors="replace") as f:
-            data = f.read()
+        data = read_log(log_path)
         idx = data.find(needle, start)
         if idx >= 0:
             return idx + len(needle)
         time.sleep(0.1)
-    with open(log_path, errors="replace") as f:
-        tail = f.read()[-2000:]
+    tail = read_log(log_path)[-2000:]
     raise AssertionError(f"timed out waiting for {needle!r}; serial log tail:\n{tail}")
 
 
@@ -97,34 +106,33 @@ def main():
                 break
             time.sleep(0.1)
         qmp = QMP(sock)
-        pos = wait_for(log, "exs> ", 0, timeout=60)
-        passed.append("boots to the exs> prompt")
+        prompt = "$ "
+        pos = wait_for(log, "exs:/$ ", 0, timeout=60)
+        passed.append("boots to the shell prompt")
 
         checks = [
-            ("echo hello from exs\n", "hello from exs\n"),
-            ("help\n", "physical memory map"),
-            ("mem\n", "usable RAM:"),
-            ("uptime\n", "ticks)"),
-            ("nonsense\n", "unknown command: nonsense"),
+            ("echo hello from exs\n", "hello from exs\n", "echo runs as a separate program"),
+            ("ls /bin\n", "memtest\n", "ls lists /bin"),
+            ("echo saved text > /note.txt\n", None, None),
+            ("cat /note.txt\n", "saved text\n", "redirect to a file and read it back"),
+            ("mkdir /work\n", None, None),
+            ("cd /work\n", None, None),
+            ("pwd\n", "/work\n", "mkdir, cd and pwd"),
+            ("ps\n", " init\n", "ps lists processes"),
+            ("free\n", "Mem:", "free reports memory"),
+            ("memtest 8\n", "memtest: 8 MiB ok", "a program can allocate and use 8 MiB"),
+            ("sleep 1\n", None, None),
+            ("crash\n", "killed: page fault", "a crashing program is killed, not the kernel"),
+            ("uname -a\n", "exs exs", "the shell still works after the crash"),
+            ("nonsense\n", "command not found", "unknown commands are reported"),
         ]
-        for typed, expect in checks:
+        for typed, expect, label in checks:
             qmp.type(typed)
-            pos = wait_for(log, expect, pos)
-            pos = wait_for(log, "exs> ", pos)
-            passed.append(f"{typed.strip()!r} -> {expect.strip()!r}")
-
-        # timer must actually advance
-        def last_ticks():
-            with open(log, errors="replace") as f:
-                return int(re.findall(r"\((\d+) ticks\)", f.read())[-1])
-
-        first = last_ticks()
-        time.sleep(1)
-        qmp.type("uptime\n")
-        pos = wait_for(log, "ticks)", pos)
-        second = last_ticks()
-        assert second > first + 50, f"timer did not advance ({first} -> {second})"
-        passed.append(f"timer advances ({first} -> {second} ticks)")
+            if expect:
+                pos = wait_for(log, expect, pos)
+            pos = wait_for(log, prompt, pos)
+            if label:
+                passed.append(label)
 
         ppm = os.path.join(args.out, "screen.ppm")
         qmp.cmd("screendump", filename=os.path.abspath(ppm))
@@ -135,10 +143,6 @@ def main():
         except ImportError:
             pass
 
-        qmp.type("fault\n")
-        pos = wait_for(log, "CPU exception 14 (page fault)", pos)
-        wait_for(log, "KERNEL PANIC", pos)
-        passed.append("page fault is caught and reported")
     finally:
         qemu.kill()
         qemu.wait()

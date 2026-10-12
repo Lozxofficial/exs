@@ -1,6 +1,7 @@
 // Global descriptor table and task state segment.
 #include "kernel.h"
 #include "arch.h"
+#include "arch/cpu.h"
 
 struct __attribute__((packed)) tss {
     uint32_t _r0;
@@ -63,3 +64,5 @@ void gdt_init(void) {
         : "m"(gdtr), "i"(SEL_KCODE), "i"(SEL_KDATA), "i"(SEL_TSS)
         : "rax", "memory");
 }
+
+void tss_set_kernel_stack(uint64_t top) { tss.rsp[0] = top; }

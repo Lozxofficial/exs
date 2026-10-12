@@ -27,7 +27,7 @@ def main():
             for y in range(H):
                 bits = 0
                 for px in range(W):
-                    if img.getpixel((px, y)) >= 110:
+                    if img.getpixel((px, y)) >= 80:
                         bits |= 0x80 >> px
                 glyph[y] = bits
         rows.append(glyph)

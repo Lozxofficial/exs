@@ -1,7 +1,7 @@
-// Minimal printf: %d %i %u %x %X %p %s %c %%, with '-', '0', width and the
-// l / ll / z length modifiers.
+// Minimal printf: %d %i %u %x %X %p %s %c %%, with '-', '0', width, precision
+// (strings only) and the l / ll / z length modifiers.
 #include "kernel.h"
-#include "console.h"
+#include "dev/console.h"
 #include "arch.h"
 
 struct out {
@@ -48,6 +48,11 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap) {
             else break;
         }
         while (*fmt >= '0' && *fmt <= '9') width = width * 10 + (*fmt++ - '0');
+        int prec = -1;
+        if (*fmt == '.') {
+            prec = 0;
+            for (fmt++; *fmt >= '0' && *fmt <= '9'; fmt++) prec = prec * 10 + (*fmt - '0');
+        }
         while (*fmt == 'l' || *fmt == 'z') lng++, fmt++;
 
         switch (*fmt) {
@@ -76,10 +81,11 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap) {
         case 's': {
             const char *s = va_arg(ap, const char *);
             if (!s) s = "(null)";
-            int len = (int)strlen(s);
+            int len = 0;
+            while (s[len] && (prec < 0 || len < prec)) len++;
             if (!left)
                 for (int i = len; i < width; i++) emit(&o, ' ');
-            while (*s) emit(&o, *s++);
+            for (int i = 0; i < len; i++) emit(&o, s[i]);
             if (left)
                 for (int i = len; i < width; i++) emit(&o, ' ');
             break;

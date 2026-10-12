@@ -1,0 +1,206 @@
+// Path lookup and open-file handling shared by every filesystem.
+#include "fs/vfs.h"
+#include "lib/errno.h"
+#include "mm/mm.h"
+
+static struct vnode *root;
+static uint64_t ino_counter = 1;
+
+uint64_t vfs_next_ino(void) { return __atomic_fetch_add(&ino_counter, 1, __ATOMIC_RELAXED); }
+
+void vfs_init(void) { root = ramfs_create_root(); }
+
+struct vnode *vfs_root(void) { return root; }
+
+static struct vnode *follow_mounts(struct vnode *vn) {
+    while (vn->mounted) vn = vn->mounted;
+    return vn;
+}
+
+// Copies the next path component of *p into name; returns its length, 0 at the end.
+static int next_component(const char **p, char *name) {
+    const char *s = *p;
+    while (*s == '/') s++;
+    int n = 0;
+    while (*s && *s != '/') {
+        if (n >= NAME_MAX) return -ENAMETOOLONG;
+        name[n++] = *s++;
+    }
+    name[n] = 0;
+    *p = s;
+    return n;
+}
+
+static int step(struct vnode *dir, const char *name, struct vnode **out) {
+    if (dir->type != VDIR) return -ENOTDIR;
+    if (!strcmp(name, ".")) {
+        *out = dir;
+    } else if (!strcmp(name, "..")) {
+        *out = dir->parent ? dir->parent : dir;
+    } else {
+        struct vnode *vn = dir->ops->lookup ? dir->ops->lookup(dir, name) : 0;
+        if (!vn) return -ENOENT;
+        *out = vn;
+    }
+    *out = follow_mounts(*out);
+    return 0;
+}
+
+int vfs_lookup(const char *path, struct vnode *cwd, struct vnode **out) {
+    if (!*path) return -ENOENT;
+    struct vnode *vn = follow_mounts(*path == '/' || !cwd ? root : cwd);
+    char name[NAME_MAX + 1];
+    int n;
+    while ((n = next_component(&path, name)) > 0) {
+        int err = step(vn, name, &vn);
+        if (err) return err;
+    }
+    if (n < 0) return n;
+    *out = vn;
+    return 0;
+}
+
+int vfs_lookup_parent(const char *path, struct vnode *cwd, struct vnode **parent, char *last) {
+    if (!*path) return -ENOENT;
+    struct vnode *vn = follow_mounts(*path == '/' || !cwd ? root : cwd);
+    char name[NAME_MAX + 1];
+    int n = next_component(&path, name);
+    if (n < 0) return n;
+    if (n == 0) return -EEXIST; // the path was "/"
+    for (;;) {
+        char next[NAME_MAX + 1];
+        const char *save = path;
+        int m = next_component(&path, next);
+        if (m < 0) return m;
+        if (m == 0) {
+            path = save;
+            break;
+        }
+        int err = step(vn, name, &vn);
+        if (err) return err;
+        memcpy(name, next, m + 1);
+    }
+    if (vn->type != VDIR) return -ENOTDIR;
+    *parent = vn;
+    memcpy(last, name, strlen(name) + 1);
+    return 0;
+}
+
+struct file *file_open_vnode(struct vnode *vn, int flags) {
+    struct file *f = kzalloc(sizeof(*f));
+    if (!f) return 0;
+    f->vn = vn;
+    f->flags = flags;
+    f->refs = 1;
+    return f;
+}
+
+int vfs_open(const char *path, int flags, struct vnode *cwd, struct file **out) {
+    struct vnode *vn;
+    int err = vfs_lookup(path, cwd, &vn);
+    if (err == -ENOENT && (flags & O_CREAT)) {
+        struct vnode *dir;
+        char name[NAME_MAX + 1];
+        err = vfs_lookup_parent(path, cwd, &dir, name);
+        if (err) return err;
+        if (!dir->ops->create) return -EROFS;
+        vn = dir->ops->create(dir, name, VREG);
+        if (IS_ERR(vn)) return PTR_ERR(vn);
+    } else if (err) {
+        return err;
+    } else if ((flags & O_CREAT) && (flags & O_EXCL)) {
+        return -EEXIST;
+    }
+
+    int acc = flags & O_ACCMODE;
+    if (vn->type == VDIR && acc != O_RDONLY) return -EISDIR;
+    if ((flags & O_DIRECTORY) && vn->type != VDIR) return -ENOTDIR;
+    if ((flags & O_TRUNC) && vn->type == VREG && acc != O_RDONLY) {
+        if (!vn->ops->truncate) return -EROFS;
+        err = vn->ops->truncate(vn, 0);
+        if (err) return err;
+    }
+    struct file *f = file_open_vnode(vn, flags);
+    if (!f) return -ENOMEM;
+    *out = f;
+    return 0;
+}
+
+int64_t file_read(struct file *f, void *buf, uint64_t len) {
+    if ((f->flags & O_ACCMODE) == O_WRONLY) return -EBADF;
+    if (f->vn->type == VDIR) return -EISDIR;
+    if (!f->vn->ops->read) return -EINVAL;
+    int64_t n = f->vn->ops->read(f->vn, buf, len, f->off);
+    if (n > 0 && f->vn->type == VREG) f->off += n;
+    return n;
+}
+
+int64_t file_write(struct file *f, const void *buf, uint64_t len) {
+    if ((f->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
+    if (!f->vn->ops->write) return -EINVAL;
+    if ((f->flags & O_APPEND) && f->vn->type == VREG) f->off = f->vn->size;
+    int64_t n = f->vn->ops->write(f->vn, buf, len, f->off);
+    if (n > 0 && f->vn->type == VREG) f->off += n;
+    return n;
+}
+
+void file_get(struct file *f) { __atomic_fetch_add(&f->refs, 1, __ATOMIC_RELAXED); }
+
+void file_put(struct file *f) {
+    if (__atomic_sub_fetch(&f->refs, 1, __ATOMIC_ACQ_REL) == 0) kfree(f);
+}
+
+int vfs_mkdir(const char *path, struct vnode *cwd) {
+    struct vnode *dir, *vn;
+    char name[NAME_MAX + 1];
+    int err = vfs_lookup_parent(path, cwd, &dir, name);
+    if (err) return err;
+    if (!step(dir, name, &vn)) return -EEXIST;
+    if (!dir->ops->create) return -EROFS;
+    vn = dir->ops->create(dir, name, VDIR);
+    return IS_ERR(vn) ? PTR_ERR(vn) : 0;
+}
+
+int vfs_unlink(const char *path, struct vnode *cwd) {
+    struct vnode *dir;
+    char name[NAME_MAX + 1];
+    int err = vfs_lookup_parent(path, cwd, &dir, name);
+    if (err) return err;
+    if (!dir->ops->unlink) return -EROFS;
+    return dir->ops->unlink(dir, name);
+}
+
+int vfs_mount(struct vnode *dir, struct vnode *fsroot) {
+    if (dir->type != VDIR) return -ENOTDIR;
+    if (dir->mounted) return -EBUSY;
+    fsroot->parent = dir->parent;
+    dir->mounted = fsroot;
+    return 0;
+}
+
+int vfs_normalize(const char *cwd_path, const char *path, char *out, uint64_t size) {
+    char buf[PATH_MAX];
+    if (*path == '/') snprintf(buf, sizeof(buf), "%s", path);
+    else snprintf(buf, sizeof(buf), "%s/%s", cwd_path, path);
+
+    uint64_t len = 0;
+    const char *p = buf;
+    char name[NAME_MAX + 1];
+    int n;
+    while ((n = next_component(&p, name)) > 0) {
+        if (!strcmp(name, ".")) continue;
+        if (!strcmp(name, "..")) {
+            while (len > 0 && out[len - 1] != '/') len--;
+            if (len > 0) len--; // drop the slash too
+            continue;
+        }
+        if (len + 1 + n + 1 > size) return -ENAMETOOLONG;
+        out[len++] = '/';
+        memcpy(out + len, name, n);
+        len += n;
+    }
+    if (n < 0) return n;
+    if (len == 0) out[len++] = '/';
+    out[len] = 0;
+    return 0;
+}

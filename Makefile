@@ -35,10 +35,13 @@ BOOT_CFLAGS := -target x86_64-unknown-windows -std=c11 -O2 $(WARN) \
 KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 -g $(WARN) \
     -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-builtin \
     -mcmodel=kernel -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mno-avx \
-    -fno-omit-frame-pointer -I include
+    -fno-omit-frame-pointer -MMD -MP -I include -I kernel
+
+USER_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 $(WARN) \
+    -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -I user/lib
 
 BOOT_SRCS   := $(wildcard boot/*.c)
-KERNEL_SRCS := $(wildcard kernel/*.c) $(wildcard kernel/*.S)
+KERNEL_SRCS := $(shell find kernel -name '*.c' -o -name '*.S')
 BOOT_OBJS   := $(BOOT_SRCS:%.c=$(BUILD)/%.o)
 KERNEL_OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(KERNEL_SRCS)))
 
@@ -49,7 +52,11 @@ QEMU_FLAGS := -machine q35 -m 512M -no-reboot \
 
 .PHONY: all run run-nographic test img clean check-ovmf
 
-all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(ESP)/kernel.elf
+USER_LIB_OBJS := $(BUILD)/user/lib/crt0.o $(BUILD)/user/lib/ulib.o
+USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/bin/*.c))
+ROOTFS_FILES  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f))
+
+all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(ESP)/kernel.elf $(ESP)/initrd.tar
 
 $(BUILD)/boot/%.o: boot/%.c boot/efi.h include/bootinfo.h include/elf.h
 	@mkdir -p $(dir $@)
@@ -59,7 +66,7 @@ $(ESP)/EFI/BOOT/BOOTX64.EFI: $(BOOT_OBJS)
 	@mkdir -p $(dir $@)
 	$(EFILD) -subsystem:efi_application -entry:efi_main -nodefaultlib -out:$@ $^
 
-$(BUILD)/kernel/%.o: kernel/%.c $(wildcard kernel/*.h) include/bootinfo.h
+$(BUILD)/kernel/%.o: kernel/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
 
@@ -70,6 +77,33 @@ $(BUILD)/kernel/%.o: kernel/%.S
 $(ESP)/kernel.elf: $(KERNEL_OBJS) kernel/linker.ld
 	@mkdir -p $(dir $@)
 	$(LD) -T kernel/linker.ld -nostdlib -static -z max-page-size=0x1000 -o $@ $(KERNEL_OBJS)
+
+# --- user space and the initrd ---
+
+$(BUILD)/user/lib/%.o: user/lib/%.c user/lib/ulib.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/user/lib/%.o: user/lib/%.S
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/user/bin/%.o: user/bin/%.c user/lib/ulib.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/rootfs/bin/%: $(BUILD)/user/bin/%.o $(USER_LIB_OBJS)
+	@mkdir -p $(dir $@)
+	$(LD) -static -nostdlib -e _start --image-base=0x400000 -z max-page-size=0x1000 -o $@ $(USER_LIB_OBJS) $<
+
+$(BUILD)/rootfs/%: rootfs/%
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+$(ESP)/initrd.tar: $(USER_PROGS) $(ROOTFS_FILES)
+	@mkdir -p $(dir $@)
+	tar --format=ustar --owner=0 --group=0 -cf $@ -C $(BUILD)/rootfs --exclude=./bin .
+	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs ./bin
 
 check-ovmf:
 	@test -n "$(OVMF_CODE)" || { echo "OVMF not found: install edk2-ovmf (Arch/CachyOS) or ovmf (Debian/Ubuntu), or pass OVMF_CODE=... OVMF_VARS=..."; exit 1; }
@@ -93,8 +127,10 @@ img: all
 	mformat -i $(BUILD)/exs.img -F ::
 	mmd -i $(BUILD)/exs.img ::/EFI ::/EFI/BOOT
 	mcopy -i $(BUILD)/exs.img $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
-	mcopy -i $(BUILD)/exs.img $(ESP)/kernel.elf ::/
+	mcopy -i $(BUILD)/exs.img $(ESP)/kernel.elf $(ESP)/initrd.tar ::/
 	@echo "wrote $(BUILD)/exs.img"
+
+-include $(KERNEL_OBJS:.o=.d)
 
 clean:
 	rm -rf $(BUILD)

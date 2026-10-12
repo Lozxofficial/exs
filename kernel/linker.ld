@@ -11,13 +11,24 @@ SECTIONS {
     . = 0xFFFFFFFF80000000;
     __kernel_start = .;
 
-    .text : { *(.text .text.*) } :text
+    .text : {
+        __text_start = .;
+        *(.text .text.*)
+        __text_end = .;
+    } :text
 
     . = ALIGN(4096);
-    .rodata : { *(.rodata .rodata.*) } :rodata
+    .rodata : {
+        __rodata_start = .;
+        *(.rodata .rodata.*)
+        __rodata_end = .;
+    } :rodata
 
     . = ALIGN(4096);
-    .data : { *(.data .data.*) } :data
+    .data : {
+        __data_start = .;
+        *(.data .data.*)
+    } :data
     .bss : { *(COMMON) *(.bss .bss.*) } :data
 
     __kernel_end = .;

@@ -5,6 +5,7 @@
 // which multi-core support needs anyway.
 #include "kernel.h"
 #include "arch.h"
+#include "proc/sched.h"
 
 #define PIC1_CMD 0x20
 #define PIC1_DATA 0x21
@@ -52,6 +53,7 @@ static uint32_t hz;
 static void pit_irq(struct int_frame *f) {
     (void)f;
     ticks++;
+    sched_tick();
 }
 
 void pit_init(uint32_t freq) {

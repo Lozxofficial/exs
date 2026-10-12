@@ -52,4 +52,6 @@ struct boot_info {
     uint64_t kernel_phys;
     uint64_t kernel_size;
     uint64_t phys_top; // end of the identity / HHDM mapping
+    uint64_t initrd_phys; // \initrd.tar from the boot volume (bootloader-reclaimable memory)
+    uint64_t initrd_size;
 };

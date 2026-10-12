@@ -4,7 +4,8 @@
 // emulation only until ExitBootServices. A USB (xHCI) driver comes in step 2.
 #include "kernel.h"
 #include "arch.h"
-#include "keyboard.h"
+#include "dev/keyboard.h"
+#include "dev/devices.h"
 
 #define PS2_DATA 0x60
 #define PS2_STATUS 0x64
@@ -30,17 +31,6 @@ static const char keymap_shift[128] = {
 #define SC_CAPS 0x3A
 
 static bool shift, ctrl, caps, extended;
-
-#define BUF_SIZE 256
-static volatile char buf[BUF_SIZE];
-static volatile uint32_t head, tail;
-
-static void push(char c) {
-    uint32_t next = (head + 1) % BUF_SIZE;
-    if (next == tail) return; // full: drop
-    buf[head] = c;
-    head = next;
-}
 
 static void kbd_irq(struct int_frame *f) {
     (void)f;
@@ -75,7 +65,7 @@ static void kbd_irq(struct int_frame *f) {
     if (caps && c >= 'a' && c <= 'z' && !shift) c -= 32;
     else if (caps && c >= 'A' && c <= 'Z' && shift) c += 32;
     if (ctrl && ((c | 32) >= 'a' && (c | 32) <= 'z')) c = (c | 32) - 'a' + 1; // ^A..^Z
-    push(c);
+    tty_input(c);
 }
 
 static void ps2_wait_write(void) {
@@ -108,11 +98,4 @@ void keyboard_init(void) {
     ps2_wait_write();
     outb(PS2_CMD, 0xAE); // enable port 1
     irq_register(1, kbd_irq);
-}
-
-int keyboard_getc(void) {
-    if (head == tail) return -1;
-    char c = buf[tail];
-    tail = (tail + 1) % BUF_SIZE;
-    return (uint8_t)c;
 }
