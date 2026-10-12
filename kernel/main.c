@@ -53,12 +53,13 @@ void kmain(struct boot_info *bi) {
     timer_init(100);
     keyboard_init();
     serial_enable_input();
-    kprintf("timer at %u Hz (%s), PS/2 keyboard and serial input\n", timer_hz(),
+    kprintf("timer at %u Hz (%s)\n", timer_hz(),
             apic_active() ? "local APIC" : "PIT");
 
     pci_init();
     ahci_init();
     nvme_init();
+    xhci_init();
     vfs_automount();
     kprintf("\n");
 

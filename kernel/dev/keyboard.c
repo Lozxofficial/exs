@@ -79,9 +79,14 @@ static void ps2_wait_read(void) {
 }
 
 void keyboard_init(void) {
+    // Machines without a PS/2 controller read back all ones from its ports.
+    if (inb(PS2_STATUS) == 0xFF) {
+        kprintf("ps2: no controller\n");
+        return;
+    }
     ps2_wait_write();
     outb(PS2_CMD, 0xAD); // disable port 1 while configuring
-    while (inb(PS2_STATUS) & 1) inb(PS2_DATA); // flush
+    for (int i = 0; i < 64 && (inb(PS2_STATUS) & 1); i++) inb(PS2_DATA); // flush
 
     ps2_wait_write();
     outb(PS2_CMD, 0x20); // read config byte

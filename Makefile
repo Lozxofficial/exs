@@ -4,7 +4,8 @@
 #   make          build build/esp (EFI/BOOT/BOOTX64.EFI + kernel.elf)
 #   make run      boot in QEMU with a window, serial log in the terminal
 #   make run-nographic   boot headless, serial only
-#   make test     automated boot test (tools/qemu_test.py)
+#   make test     automated boot test (tools/qemu_test.py), USB keyboard
+#   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
 
 CC      := clang
@@ -50,14 +51,17 @@ QEMU_FLAGS := -machine q35 -m 512M -no-reboot \
     -drive if=pflash,format=raw,file=$(BUILD)/ovmf_vars.fd \
     -drive format=raw,file=fat:rw:$(ESP)
 
-# Extra disks for `make test`: an NVMe disk formatted FAT32 without a partition
-# table, and a SATA disk with GPT and one FAT32 partition.
+# Extra hardware for `make test`: an NVMe disk formatted FAT32 without a
+# partition table, a SATA disk with GPT and one FAT32 partition, and a USB
+# keyboard. `make test` also removes the PS/2 controller, so typing has to go
+# over USB; `make test-ps2` runs the same checks typing on PS/2 instead.
 TEST_DISKS := $(BUILD)/disks/nvme.img $(BUILD)/disks/sata.img
-TEST_QEMU_FLAGS := $(QEMU_FLAGS) \
+TEST_DISK_FLAGS := \
     -drive file=$(BUILD)/disks/nvme.img,format=raw,if=none,id=nv -device nvme,serial=exs1,drive=nv \
     -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1
+TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
 
-.PHONY: all run run-nographic test img clean check-ovmf
+.PHONY: all run run-nographic test test-ps2 img clean check-ovmf
 
 USER_LIB_OBJS := $(BUILD)/user/lib/crt0.o $(BUILD)/user/lib/ulib.o
 USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/bin/*.c))
@@ -144,7 +148,10 @@ $(BUILD)/disks/sata.img: tools/mkgpt.py
 	mcopy -i $@@@1M $(BUILD)/disks/notes.txt ::/notes.txt
 
 test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS)
-	python3 tools/qemu_test.py --qemu "$(QEMU) $(TEST_QEMU_FLAGS)" --out $(BUILD)/test
+	python3 tools/qemu_test.py --qemu "$(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS) $(TEST_USB_FLAGS)" --out $(BUILD)/test
+
+test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS)
+	python3 tools/qemu_test.py --qemu "$(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS)" --out $(BUILD)/test-ps2
 
 # A GPT disk image with an EFI system partition, ready to dd onto a USB stick.
 img: all

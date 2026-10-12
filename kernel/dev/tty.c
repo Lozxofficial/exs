@@ -35,8 +35,16 @@ static void commit(void) {
     wake_all(&readers);
 }
 
-// Called from the keyboard and serial interrupt handlers.
+static void input_locked(char c);
+
+// Called from the keyboard and serial interrupt handlers and the USB thread.
 void tty_input(char c) {
+    uint64_t fl = irq_save();
+    input_locked(c);
+    irq_restore(fl);
+}
+
+static void input_locked(char c) {
     switch (c) {
     case '\r':
     case '\n':
