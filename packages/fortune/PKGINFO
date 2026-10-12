@@ -1,0 +1,4 @@
+name: fortune
+version: 1.0
+description: Prints a random saying (needs fortune-data)
+depends: fortune-data

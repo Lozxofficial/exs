@@ -1,0 +1,4 @@
+name: grep
+version: 1.0
+description: Search text for lines matching a regular expression
+depends:

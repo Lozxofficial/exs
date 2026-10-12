@@ -646,10 +646,11 @@ static void run_pipeline(struct cmd *cmds, int n) {
     }
 }
 
-// Runs a whole line: pipelines joined by ; && ||.
-static void run_line(const char *line) {
+// Runs one pipeline (no ; && || inside), expanding variables now so that
+// earlier commands on the line (export) are seen.
+static void run_segment(const char *text) {
     static struct token toks[MAX_ARGS * 2];
-    int nt = tokenize(line, toks, MAX_ARGS * 2);
+    int nt = tokenize(text, toks, MAX_ARGS * 2);
     if (nt < 0) {
         fprintf(stderr, "sh: unterminated quote\n");
         last_status = 2;
@@ -657,9 +658,8 @@ static void run_line(const char *line) {
     }
     struct cmd cmds[16];
     int ncmd = 0;
-    enum tok joiner = T_SEMI; // how the next pipeline connects to the previous one
     memset(&cmds[0], 0, sizeof(cmds[0]));
-    for (int i = 0; i <= nt; i++) {
+    for (int i = 0; i < nt; i++) {
         struct token *t = &toks[i];
         struct cmd *c = &cmds[ncmd];
         switch (t->type) {
@@ -689,21 +689,55 @@ static void run_line(const char *line) {
             }
             memset(&cmds[++ncmd], 0, sizeof(cmds[0]));
             break;
-        case T_AND:
-        case T_OR:
-        case T_SEMI:
-        case T_END: {
-            c->argv[c->argc] = 0;
-            int count = ncmd + (c->argc || c->in || c->out ? 1 : 0);
-            bool go = joiner == T_SEMI || (joiner == T_AND && last_status == 0) ||
-                      (joiner == T_OR && last_status != 0);
-            if (count && go) run_pipeline(cmds, count);
-            joiner = t->type;
-            ncmd = 0;
-            memset(&cmds[0], 0, sizeof(cmds[0]));
-            break;
+        default: break;
         }
+    }
+    struct cmd *last = &cmds[ncmd];
+    last->argv[last->argc] = 0;
+    int count = ncmd + (last->argc || last->in || last->out ? 1 : 0);
+    if (count) run_pipeline(cmds, count);
+}
+
+// Runs a whole line: pipelines joined by ; && ||, split outside quotes.
+static void run_line(const char *line) {
+    char seg[MAX_LINE];
+    int n = 0;
+    char quote = 0;
+    enum tok joiner = T_SEMI; // how the next pipeline connects to the previous one
+    for (const char *r = line;; r++) {
+        enum tok sep = T_END;
+        if (*r && quote) {
+            if (*r == quote) quote = 0;
+        } else if (*r == '\'' || *r == '"') {
+            quote = *r;
+        } else if (*r == '\\' && r[1]) {
+            if (n < MAX_LINE - 2) seg[n++] = *r;
+            r++;
+        } else if (*r == ';') {
+            sep = T_SEMI;
+        } else if (r[0] == '&' && r[1] == '&') {
+            sep = T_AND;
+        } else if (r[0] == '|' && r[1] == '|') {
+            sep = T_OR;
+        } else if (*r == '#' && (r == line || r[-1] == ' ')) {
+            break; // comment
         }
+        if (*r && sep == T_END) {
+            if (n < MAX_LINE - 1) seg[n++] = *r;
+            continue;
+        }
+        seg[n] = 0;
+        bool go = joiner == T_SEMI || (joiner == T_AND && last_status == 0) || (joiner == T_OR && last_status != 0);
+        if (go) run_segment(seg);
+        n = 0;
+        if (!*r) break;
+        joiner = sep;
+        if (sep != T_SEMI) r++; // two-character operator
+    }
+    if (n) { // a trailing comment cut the line short
+        seg[n] = 0;
+        bool go = joiner == T_SEMI || (joiner == T_AND && last_status == 0) || (joiner == T_OR && last_status != 0);
+        if (go) run_segment(seg);
     }
 }
 

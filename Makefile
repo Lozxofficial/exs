@@ -1,5 +1,5 @@
-# exs build. Needs: clang, lld (ld.lld + lld-link), make, qemu-system-x86_64,
-# OVMF firmware; mtools only for `make img`.
+# exs build. Needs: clang, lld (ld.lld + lld-link), llvm-ar, make, qemu-system-x86_64,
+# OVMF firmware, python3 and mtools.
 #
 #   make          build build/esp (EFI/BOOT/BOOTX64.EFI + kernel.elf)
 #   make run      boot in QEMU with a window, serial log in the terminal
@@ -7,6 +7,11 @@
 #   make test     automated boot test (tools/qemu_test.py), USB keyboard
 #   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
+#
+# Packages (packages/*) are built into a repository at build/esp/repo, which
+# exs sees on its boot disk as /mnt/<disk>/repo. `make run` also attaches
+# build/disks/data.img (label EXSDATA), which exs mounts as /usr: installed
+# packages live there and survive reboots.
 
 CC      := clang
 LD      := ld.lld
@@ -57,6 +62,7 @@ QEMU_FLAGS := -machine q35 -m 512M -no-reboot \
     -drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
     -drive if=pflash,format=raw,file=$(BUILD)/ovmf_vars.fd \
     -drive format=raw,file=fat:rw:$(ESP)
+DATA_DISK_FLAGS = -drive file=$(1),format=raw,if=none,id=data -device ide-hd,drive=data,bus=ide.2
 
 # Extra hardware for `make test`: an NVMe disk formatted FAT32 without a
 # partition table, a SATA disk with GPT and one FAT32 partition, and a USB
@@ -69,15 +75,19 @@ TEST_DISK_FLAGS := \
 TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
 
 .PHONY: all run run-nographic test test-ps2 img clean check-ovmf
+.SECONDARY:
 
 LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
 LIBC_OBJS     := $(patsubst %,$(BUILD)/%.o,$(basename $(LIBC_SRCS)))
 LIBC          := $(BUILD)/sysroot/lib/libc.a
 CRT0          := $(BUILD)/sysroot/lib/crt0.o
-USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/bin/*.c))
+USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/bin/*.c)) $(BUILD)/rootfs/bin/pkg
+PKG_OBJS      := $(patsubst user/pkg/%.c,$(BUILD)/user/pkg/%.o,$(wildcard user/pkg/*.c))
+PKG_BINS      := $(patsubst packages/%.c,$(BUILD)/pkgbin/%,$(wildcard packages/*/src/*.c))
+REPO_INDEX    := $(ESP)/repo/INDEX
 ROOTFS_FILES  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f))
 
-all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(ESP)/kernel.elf $(ESP)/initrd.tar
+all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(ESP)/kernel.elf $(ESP)/initrd.tar $(REPO_INDEX)
 
 $(BUILD)/boot/%.o: boot/%.c boot/efi.h include/bootinfo.h include/elf.h
 	@mkdir -p $(dir $@)
@@ -126,6 +136,34 @@ $(BUILD)/rootfs/bin/%: $(BUILD)/user/bin/%.o $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
+$(BUILD)/user/pkg/%.o: user/pkg/%.c user/pkg/pkg.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/rootfs/bin/pkg: $(PKG_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(PKG_OBJS) $(LIBC)
+
+# --- packages and the repository ---
+
+$(BUILD)/pkgobj/%.o: packages/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/pkgbin/%: $(BUILD)/pkgobj/%.o $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
+
+$(REPO_INDEX): $(PKG_BINS) $(shell find packages -type f) tools/mkrepo.py
+	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(ESP)/repo $(wildcard packages/*)
+
+# hello 1.0, an older release for testing upgrades
+$(BUILD)/oldpkg/hello-1.0.pkg: packages/hello/src/hello.c packages/hello/PKGINFO $(CRT0) $(LIBC) tools/mkrepo.py
+	@mkdir -p $(BUILD)/oldbin/hello/src $(dir $@)
+	$(CC) $(USER_CFLAGS) -DVERSION='"1.0"' -c $< -o $(BUILD)/oldbin/hello/src/hello.o
+	$(LD) $(USER_LDFLAGS) -o $(BUILD)/oldbin/hello/src/hello $(CRT0) $(BUILD)/oldbin/hello/src/hello.o $(LIBC)
+	python3 tools/mkrepo.py --bins $(BUILD)/oldbin --out $(dir $@) --set-version 1.0 --no-index packages/hello
+
 $(BUILD)/rootfs/%: rootfs/%
 	@mkdir -p $(dir $@)
 	cp $< $@
@@ -142,13 +180,19 @@ $(BUILD)/ovmf_vars.fd: | check-ovmf
 	@mkdir -p $(BUILD)
 	cp $(OVMF_VARS) $@
 
-run: all $(BUILD)/ovmf_vars.fd
-	$(QEMU) $(QEMU_FLAGS) -serial stdio
+# The disk for /usr: created once, then kept so installed packages persist.
+$(BUILD)/disks/data.img:
+	@mkdir -p $(dir $@)
+	dd if=/dev/zero of=$@ bs=1M count=128 status=none
+	mformat -i $@ -F -v EXSDATA ::
 
-run-nographic: all $(BUILD)/ovmf_vars.fd
-	$(QEMU) $(QEMU_FLAGS) -nographic
+run: all $(BUILD)/ovmf_vars.fd $(BUILD)/disks/data.img
+	$(QEMU) $(QEMU_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/data.img) -serial stdio
 
-$(BUILD)/disks/nvme.img: $(BUILD)/rootfs/bin/echo
+run-nographic: all $(BUILD)/ovmf_vars.fd $(BUILD)/disks/data.img
+	$(QEMU) $(QEMU_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/data.img) -nographic
+
+$(BUILD)/disks/nvme.img: $(BUILD)/rootfs/bin/echo $(BUILD)/oldpkg/hello-1.0.pkg
 	@mkdir -p $(dir $@)
 	rm -f $@
 	dd if=/dev/zero of=$@ bs=1M count=64 status=none
@@ -157,6 +201,7 @@ $(BUILD)/disks/nvme.img: $(BUILD)/rootfs/bin/echo
 	mcopy -i $@ $(BUILD)/rootfs/bin/echo ::/bin/hello
 	printf 'hello from the nvme disk\n' > $(BUILD)/disks/hello.txt
 	mcopy -i $@ $(BUILD)/disks/hello.txt "::/Hello World.txt"
+	mcopy -i $@ $(BUILD)/oldpkg/hello-1.0.pkg ::/hello-1.0.pkg
 
 $(BUILD)/disks/sata.img: tools/mkgpt.py
 	@mkdir -p $(dir $@)
@@ -166,11 +211,20 @@ $(BUILD)/disks/sata.img: tools/mkgpt.py
 	printf 'a file on a GPT partition\n' > $(BUILD)/disks/notes.txt
 	mcopy -i $@@@1M $(BUILD)/disks/notes.txt ::/notes.txt
 
-test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS)
-	python3 tools/qemu_test.py --qemu "$(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS) $(TEST_USB_FLAGS)" --out $(BUILD)/test
+# A blank /usr disk for each test run (the test reboots once to check persistence).
+.PHONY: test-data-disk
+test-data-disk:
+	@mkdir -p $(BUILD)/disks
+	dd if=/dev/zero of=$(BUILD)/disks/test-data.img bs=1M count=64 status=none
+	mformat -i $(BUILD)/disks/test-data.img -F -v EXSDATA ::
 
-test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS)
-	python3 tools/qemu_test.py --qemu "$(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS)" --out $(BUILD)/test-ps2
+TEST_QEMU = $(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img)
+
+test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test
+
+test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-ps2
 
 # A GPT disk image with an EFI system partition, ready to dd onto a USB stick.
 img: all
@@ -180,9 +234,10 @@ img: all
 	mmd -i $(BUILD)/exs.img@@1M ::/EFI ::/EFI/BOOT
 	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
 	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/kernel.elf $(ESP)/initrd.tar ::/
+	mcopy -s -i $(BUILD)/exs.img@@1M $(ESP)/repo ::/
 	@echo "wrote $(BUILD)/exs.img"
 
--include $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS))
+-include $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS))
 
 clean:
 	rm -rf $(BUILD)

@@ -18,8 +18,9 @@ import tempfile
 import time
 
 KEYS = {" ": "spc", "\n": "ret", "-": "minus", ".": "dot", "/": "slash", "'": "apostrophe",
-        ",": "comma", ";": "semicolon", "=": "equal"}
-SHIFTED = {">": "dot", "<": "comma", '"': "apostrophe", "_": "minus", ":": "semicolon", "|": "backslash"}
+        ",": "comma", ";": "semicolon", "=": "equal", "\\": "backslash"}
+SHIFTED = {">": "dot", "<": "comma", '"': "apostrophe", "_": "minus", ":": "semicolon", "|": "backslash",
+           "*": "8", "^": "6", "+": "equal", "(": "9", ")": "0", "&": "7", "%": "5", "$": "4"}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -90,92 +91,148 @@ def wait_for(log_path, needle, start, timeout=30):
     raise AssertionError(f"timed out waiting for {needle!r}; serial log tail:\n{tail}")
 
 
+class Machine:
+    """One QEMU run: serial log in a file, keyboard through QMP."""
+
+    def __init__(self, qemu, out, name):
+        self.log = os.path.join(out, f"{name}.log")
+        sock = os.path.join(tempfile.mkdtemp(), "qmp.sock")  # unix sockets need a local fs
+        if os.path.exists(self.log):
+            os.remove(self.log)
+        cmd = shlex.split(qemu) + [
+            "-display", "none",
+            "-serial", f"file:{self.log}",
+            "-qmp", f"unix:{sock},server=on,wait=off",
+        ]
+        self.proc = subprocess.Popen(cmd)
+        for _ in range(100):
+            if os.path.exists(sock):
+                break
+            time.sleep(0.1)
+        self.qmp = QMP(sock)
+        self.pos = wait_for(self.log, "exs:/$ ", 0, timeout=60)
+
+    def run(self, checks, passed):
+        for typed, expect, label in checks:
+            self.qmp.type(typed)
+            if "{" not in typed:
+                self.pos = wait_for(self.log, typed.rstrip("\n"), self.pos)  # the shell has drawn the line
+            if expect:
+                self.pos = wait_for(self.log, expect, self.pos)
+            self.pos = wait_for(self.log, "$ ", self.pos)
+            if label:
+                passed.append(label)
+
+    def screenshot(self, out):
+        ppm = os.path.join(out, "screen.ppm")
+        self.qmp.cmd("screendump", filename=os.path.abspath(ppm))
+        time.sleep(0.5)
+        try:
+            from PIL import Image
+            Image.open(ppm).save(os.path.join(out, "screen.png"))
+        except ImportError:
+            pass
+
+    def stop(self):
+        self.proc.kill()
+        self.proc.wait()
+
+
+BASICS = [
+    ("echo hello from exs\n", "hello from exs\n", "echo runs as a separate program"),
+    ("ls /bin\n", "memtest\n", "ls lists /bin"),
+    ("echo saved text > /note.txt\n", None, None),
+    ("cat /note.txt\n", "saved text\n", "redirect to a file and read it back"),
+    ("mkdir /work\n", None, None),
+    ("cd /work\n", None, None),
+    ("pwd\n", "/work\n", "mkdir, cd and pwd"),
+    ("ps\n", " init\n", "ps lists processes"),
+    ("free\n", "Mem:", "free reports memory"),
+    ("memtest 8\n", "memtest: 8 MiB ok", "a program can allocate and use 8 MiB"),
+    ("sleep 1\n", None, None),
+    ("crash\n", "killed: page fault", "a crashing program is killed, not the kernel"),
+    ("uname -a\n", "exs exs", "the shell still works after the crash"),
+    ("nonsense\n", "command not found", "unknown commands are reported"),
+    ("ls /mnt\n", "nvme0/", None),
+    ('cat "/mnt/nvme0/Hello World.txt"\n', "hello from the nvme disk", "NVMe disk: FAT32 long file names read"),
+    ("/mnt/nvme0/bin/hello runs from disk\n", "runs from disk\n", "a program runs from the NVMe disk"),
+    ("echo written by exs > /mnt/nvme0/out.txt\n", None, None),
+    ("cat /mnt/nvme0/out.txt\n", "written by exs\n", "NVMe disk: file written and read back"),
+    ("cat /mnt/sata1p1/notes.txt\n", "a file on a GPT partition", "SATA disk: GPT partition mounted"),
+    ("mkdir /mnt/sata1p1/A_Long_Directory_Name\n", None, None),
+    ("ls /mnt/sata1p1\n", "A_Long_Directory_Name/", "SATA disk: directory with a long name created"),
+]
+
+HISTORY = [
+    ("echo fish style\n", "\nfish style\n", None),
+    ("uname\n", "\nexs\n", None),
+    ("{up}{up}\n", "\nfish style\n", "Up recalls earlier commands"),
+    ("ech{right}\n", "\nfish style\n", "Right accepts the grey suggestion"),
+    ("uname{left}{left}{left}{left}{left}{end} -s\n", "\nexs\n", "the cursor moves with the arrow keys"),
+    ("hello{up}\n", "\nruns from disk\n", "Up searches history for what is typed"),
+    ("history uname\n", "\nuname -s\nuname\n", "history lists matching commands, newest first"),
+    ("cat /.sh_history\n", "\necho fish style\n", "history is saved to a file"),
+]
+
+LIBC_AND_SHELL = [
+    ("echo one two three | wc -w\n", "\n      3 \n", "pipes connect programs"),
+    ("false || echo fallback && echo chained\n", "\nfallback\nchained\n", "&& and || chain commands"),
+    ("export GREETING=hi; echo $GREETING there\n", "\nhi there\n", "variables expand"),
+    ("date +%Y\n", "\n20", "date reads the real-time clock"),
+    ("cp /note.txt /mnt/nvme0/copy.txt; mv /mnt/nvme0/copy.txt /mnt/nvme0/moved.txt\n", None, None),
+    ("cat /mnt/nvme0/moved.txt\n", "\nsaved text\n", "cp and mv (rename on FAT)"),
+    ("head -n 1 /mnt/sata1p1/notes.txt\n", "\na file on a GPT partition\n", None),
+]
+
+PACKAGES = [
+    ("pkg repos\n", "(6 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg search fortune\n", "fortune-data", "pkg search"),
+    ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
+    ("fortune | wc -l\n", None, None),
+    ("pkg list\n", "fortune-data     1.0        Sayings for fortune (dependency)", "pkg list marks dependencies"),
+    ("pkg -y install grep calc hexdump\n", "(3/3) installing hexdump 1.0... done", None),
+    ("calc '2^10 + 3*4'\n", "\n1036\n", "calc (from a package) does arithmetic"),
+    ("calc 'sqrt(2)'\n", "\n1.414213562\n", "libc math and float printing"),
+    ("cat /mnt/sata1p1/notes.txt | grep -n GPT\n", "\n1:a file on a GPT partition\n", "grep (from a package) in a pipeline"),
+    ("hexdump -n 4 /bin/sh\n", "7f 45 4c 46", "hexdump shows an ELF header"),
+    ("pkg owner /usr/bin/grep\n", "belongs to grep", "pkg owner"),
+    ("pkg -y install /mnt/nvme0/hello-1.0.pkg\n", "installing hello 1.0... done", "pkg installs a package file"),
+    ("hello\n", "(hello 1.0,", None),
+    ("pkg -y upgrade\n", "upgrading hello 1.1... done", "pkg upgrade finds the newer version"),
+    ("hello exs\n", "Hello, exs! (hello 1.1,", "the upgraded program runs"),
+    ("pkg remove fortune-data\n", "needed by fortune", "pkg refuses to break dependencies"),
+    ("pkg -y remove fortune; pkg autoremove\n", "removing fortune-data 1.0... done", "pkg autoremove"),
+    ("ls /usr/bin\n", "hexdump", None),
+]
+
+AFTER_REBOOT = [
+    ("pkg list\n", "hexdump", "installed packages are still there after a reboot"),
+    ("calc 6*7\n", "\n42\n", "installed programs still run after a reboot"),
+]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--qemu", required=True)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    log = os.path.join(args.out, "serial.log")
-    sock = os.path.join(tempfile.mkdtemp(), "qmp.sock")  # unix sockets need a local fs
-    for p in (log, sock):
-        if os.path.exists(p):
-            os.remove(p)
-
-    cmd = shlex.split(args.qemu) + [
-        "-display", "none",
-        "-serial", f"file:{log}",
-        "-qmp", f"unix:{sock},server=on,wait=off",
-    ]
-    qemu = subprocess.Popen(cmd)
     passed = []
+    m = Machine(args.qemu, args.out, "serial")
     try:
-        for _ in range(100):
-            if os.path.exists(sock):
-                break
-            time.sleep(0.1)
-        qmp = QMP(sock)
-        prompt = "$ "
-        pos = wait_for(log, "exs:/$ ", 0, timeout=60)
         passed.append("boots to the shell prompt")
-
-        checks = [
-            ("echo hello from exs\n", "hello from exs\n", "echo runs as a separate program"),
-            ("ls /bin\n", "memtest\n", "ls lists /bin"),
-            ("echo saved text > /note.txt\n", None, None),
-            ("cat /note.txt\n", "saved text\n", "redirect to a file and read it back"),
-            ("mkdir /work\n", None, None),
-            ("cd /work\n", None, None),
-            ("pwd\n", "/work\n", "mkdir, cd and pwd"),
-            ("ps\n", " init\n", "ps lists processes"),
-            ("free\n", "Mem:", "free reports memory"),
-            ("memtest 8\n", "memtest: 8 MiB ok", "a program can allocate and use 8 MiB"),
-            ("sleep 1\n", None, None),
-            ("crash\n", "killed: page fault", "a crashing program is killed, not the kernel"),
-            ("uname -a\n", "exs exs", "the shell still works after the crash"),
-            ("nonsense\n", "command not found", "unknown commands are reported"),
-            ("ls /mnt\n", "nvme0/", None),
-            ('cat "/mnt/nvme0/Hello World.txt"\n', "hello from the nvme disk", "NVMe disk: FAT32 long file names read"),
-            ("/mnt/nvme0/bin/hello runs from disk\n", "runs from disk\n", "a program runs from the NVMe disk"),
-            ("echo written by exs > /mnt/nvme0/out.txt\n", None, None),
-            ("cat /mnt/nvme0/out.txt\n", "written by exs\n", "NVMe disk: file written and read back"),
-            ("cat /mnt/sata1p1/notes.txt\n", "a file on a GPT partition", "SATA disk: GPT partition mounted"),
-            ("mkdir /mnt/sata1p1/A_Long_Directory_Name\n", None, None),
-            ("ls /mnt/sata1p1\n", "A_Long_Directory_Name/", "SATA disk: directory with a long name created"),
-            # fish-style history
-            ("echo fish style\n", "\nfish style\n", None),
-            ("uname\n", "\nexs\n", None),
-            ("{up}{up}\n", "\nfish style\n", "Up recalls earlier commands"),
-            ("ech{right}\n", "\nfish style\n", "Right accepts the grey suggestion"),
-            ("uname{left}{left}{left}{left}{left}{end} -s\n", "\nexs\n", "the cursor moves with the arrow keys"),
-            ("hello{up}\n", "\nruns from disk\n", "Up searches history for what is typed"),
-            ("history uname\n", "\nuname -s\nuname\n", "history lists matching commands, newest first"),
-            ("cat /.sh_history\n", "\necho fish style\n", "history is saved to a file"),
-        ]
-        for typed, expect, label in checks:
-            qmp.type(typed)
-            if "{" not in typed:
-                pos = wait_for(log, typed.rstrip("\n"), pos)  # the shell has drawn the whole line
-            if expect:
-                pos = wait_for(log, expect, pos)
-            pos = wait_for(log, prompt, pos)
-            if label:
-                passed.append(label)
-
-        qmp.type("echo f")  # leave a grey suggestion on screen for the screenshot
-        time.sleep(0.5)
-        ppm = os.path.join(args.out, "screen.ppm")
-        qmp.cmd("screendump", filename=os.path.abspath(ppm))
-        time.sleep(0.5)
-        try:
-            from PIL import Image
-            Image.open(ppm).save(os.path.join(args.out, "screen.png"))
-        except ImportError:
-            pass
-
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + PACKAGES, passed)
+        m.qmp.type("pkg list -a")  # leave a listing on screen for the screenshot
+        m.qmp.type("\n")
+        time.sleep(2)
+        m.screenshot(args.out)
     finally:
-        qemu.kill()
-        qemu.wait()
+        m.stop()
+    m = Machine(args.qemu, args.out, "serial-reboot")
+    try:
+        m.run(AFTER_REBOOT, passed)
+    finally:
+        m.stop()
 
     for p in passed:
         print(f"PASS  {p}")

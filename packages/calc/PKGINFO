@@ -1,0 +1,4 @@
+name: calc
+version: 1.0
+description: A calculator: calc '2^10 + sqrt(2)', or interactive
+depends:

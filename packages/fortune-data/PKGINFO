@@ -1,0 +1,4 @@
+name: fortune-data
+version: 1.0
+description: Sayings for fortune
+depends:

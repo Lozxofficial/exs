@@ -1,0 +1,2 @@
+# Package repositories, one directory per line. Each holds an INDEX file and
+# the .pkg files it lists. Besides these, pkg also uses /mnt/*/repo.
