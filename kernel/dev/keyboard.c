@@ -41,9 +41,20 @@ static void kbd_irq(struct int_frame *f) {
     }
     bool release = sc & 0x80;
     sc &= 0x7F;
-    if (extended) { // arrows, right ctrl, keypad enter... only ctrl matters for now
+    if (extended) { // right ctrl, arrows and the editing block
         extended = false;
         if (sc == SC_CTRL) ctrl = !release;
+        if (release) return;
+        switch (sc) {
+        case 0x48: tty_input_key(KEY_UP); break;
+        case 0x50: tty_input_key(KEY_DOWN); break;
+        case 0x4B: tty_input_key(KEY_LEFT); break;
+        case 0x4D: tty_input_key(KEY_RIGHT); break;
+        case 0x47: tty_input_key(KEY_HOME); break;
+        case 0x4F: tty_input_key(KEY_END); break;
+        case 0x53: tty_input_key(KEY_DELETE); break;
+        case 0x1C: tty_input('\n'); break; // keypad enter
+        }
         return;
     }
     switch (sc) {

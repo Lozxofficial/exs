@@ -60,6 +60,15 @@ class QMP:
                 return msg["return"]
 
     def type(self, text):
+        # {up}, {right}... press keys that have no character
+        for part in re.split(r"(\{[a-z]+\})", text):
+            if part.startswith("{"):
+                self.cmd("send-key", keys=[{"type": "qcode", "data": part[1:-1]}])
+                time.sleep(0.05)
+                continue
+            self.type_chars(part)
+
+    def type_chars(self, text):
         for ch in text:
             shift, code = keys_for(ch)
             keys = [{"type": "qcode", "data": code}]
@@ -133,15 +142,28 @@ def main():
             ("cat /mnt/sata1p1/notes.txt\n", "a file on a GPT partition", "SATA disk: GPT partition mounted"),
             ("mkdir /mnt/sata1p1/A_Long_Directory_Name\n", None, None),
             ("ls /mnt/sata1p1\n", "A_Long_Directory_Name/", "SATA disk: directory with a long name created"),
+            # fish-style history
+            ("echo fish style\n", "\nfish style\n", None),
+            ("uname\n", "\nexs\n", None),
+            ("{up}{up}\n", "\nfish style\n", "Up recalls earlier commands"),
+            ("ech{right}\n", "\nfish style\n", "Right accepts the grey suggestion"),
+            ("uname{left}{left}{left}{left}{left}{end} -s\n", "\nexs\n", "the cursor moves with the arrow keys"),
+            ("hello{up}\n", "\nruns from disk\n", "Up searches history for what is typed"),
+            ("history uname\n", "\nuname -s\nuname\n", "history lists matching commands, newest first"),
+            ("cat /.sh_history\n", "\necho fish style\n", "history is saved to a file"),
         ]
         for typed, expect, label in checks:
             qmp.type(typed)
+            if "{" not in typed:
+                pos = wait_for(log, typed.rstrip("\n"), pos)  # the shell has drawn the whole line
             if expect:
                 pos = wait_for(log, expect, pos)
             pos = wait_for(log, prompt, pos)
             if label:
                 passed.append(label)
 
+        qmp.type("echo f")  # leave a grey suggestion on screen for the screenshot
+        time.sleep(0.5)
         ppm = os.path.join(args.out, "screen.ppm")
         qmp.cmd("screendump", filename=os.path.abspath(ppm))
         time.sleep(0.5)

@@ -50,6 +50,9 @@ int stat(const char *path, struct stat *st) { return ret(SC2(4, path, st)); }
 int fstat(int fd, struct stat *st) { return ret(SC2(5, fd, st)); }
 int64_t lseek(int fd, int64_t off, int whence) { return ret(SC3(8, fd, off, whence)); }
 int dup2(int oldfd, int newfd) { return ret(SC2(33, oldfd, newfd)); }
+int ioctl(int fd, unsigned long req, void *arg) { return ret(SC3(16, fd, req, arg)); }
+int tcgetattr(int fd, struct termios *t) { return ioctl(fd, TCGETS, t); }
+int tcsetattr(int fd, int when, const struct termios *t) { return ioctl(fd, TCSETS + when, (void *)t); }
 pid_t fork(void) { return ret(SC0(57)); }
 int execve(const char *path, char *const argv[], char *const envp[]) { return ret(SC3(59, path, argv, envp)); }
 pid_t waitpid(pid_t pid, int *status, int options) { return ret(sc(61, pid, (int64_t)status, options, 0, 0, 0)); }
@@ -117,6 +120,12 @@ char *strchr(const char *s, int c) {
         if (*s == (char)c) return (char *)s;
         if (!*s) return 0;
     }
+}
+char *strstr(const char *h, const char *n) {
+    size_t len = strlen(n);
+    for (; *h; h++)
+        if (!strncmp(h, n, len)) return (char *)h;
+    return len ? 0 : (char *)h;
 }
 char *strrchr(const char *s, int c) {
     const char *last = 0;

@@ -77,6 +77,25 @@ struct procinfo {
     char name[32];
 };
 
+// terminal control (Linux termios layout)
+struct termios {
+    uint32_t c_iflag, c_oflag, c_cflag, c_lflag;
+    uint8_t c_line;
+    uint8_t c_cc[19];
+};
+struct winsize {
+    uint16_t ws_row, ws_col, ws_xpixel, ws_ypixel;
+};
+#define ISIG 0000001
+#define ICANON 0000002
+#define ECHO 0000010
+#define TCGETS 0x5401
+#define TCSETS 0x5402
+#define TIOCGWINSZ 0x5413
+#define TCSANOW 0
+#define TCSADRAIN 1
+#define TCSAFLUSH 2
+
 extern char **environ;
 extern int errno;
 
@@ -89,6 +108,9 @@ int stat(const char *path, struct stat *st);
 int fstat(int fd, struct stat *st);
 int64_t lseek(int fd, int64_t off, int whence);
 int dup2(int oldfd, int newfd);
+int ioctl(int fd, unsigned long req, void *arg);
+int tcgetattr(int fd, struct termios *t);
+int tcsetattr(int fd, int when, const struct termios *t);
 pid_t fork(void);
 int execve(const char *path, char *const argv[], char *const envp[]);
 pid_t waitpid(pid_t pid, int *status, int options);
@@ -114,6 +136,7 @@ int strncmp(const char *a, const char *b, size_t n);
 char *strcpy(char *d, const char *s);
 char *strchr(const char *s, int c);
 char *strrchr(const char *s, int c);
+char *strstr(const char *haystack, const char *needle);
 char *strdup(const char *s);
 void *memset(void *d, int c, size_t n);
 void *memcpy(void *d, const void *s, size_t n);

@@ -124,12 +124,36 @@ static void apply_sgr(void) {
 }
 
 static void handle_escape(char final) {
+    int n = esc_params[0] > 0 ? esc_params[0] : 1; // count for cursor movement
     switch (final) {
     case 'm':
         apply_sgr();
         break;
     case 'J':
-        if (esc_params[0] == 2) fbcon_clear();
+        if (esc_params[0] == 2) {
+            fbcon_clear();
+        } else if (esc_params[0] == 0) { // cursor to end of screen
+            for (int y = cy; y < rows; y++)
+                for (int c = y == cy ? cx : 0; c < cols; c++) {
+                    grid[y][c] = (struct cell){' ', fg, bg};
+                    draw_cell(c, y, 0);
+                }
+        }
+        break;
+    case 'A': // cursor up, down, forward, back, to column
+        cy -= n < cy ? n : cy;
+        break;
+    case 'B':
+        cy = cy + n < rows ? cy + n : rows - 1;
+        break;
+    case 'C':
+        cx = cx + n < cols ? cx + n : cols - 1;
+        break;
+    case 'D':
+        cx -= n < cx ? n : cx;
+        break;
+    case 'G':
+        cx = n - 1 < cols ? n - 1 : cols - 1;
         break;
     case 'H':
         cy = esc_nparams > 0 && esc_params[0] > 0 ? esc_params[0] - 1 : 0;

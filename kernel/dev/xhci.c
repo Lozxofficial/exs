@@ -257,6 +257,22 @@ static char usage_to_char(uint8_t usage, uint8_t mods) {
     return c;
 }
 
+// Delivers one key press: printable keys and control characters as ASCII,
+// arrows and the editing block as tty keys.
+static void send_key(uint8_t usage, uint8_t mods) {
+    switch (usage) {
+    case 0x4A: tty_input_key(KEY_HOME); return;
+    case 0x4C: tty_input_key(KEY_DELETE); return;
+    case 0x4D: tty_input_key(KEY_END); return;
+    case 0x4F: tty_input_key(KEY_RIGHT); return;
+    case 0x50: tty_input_key(KEY_LEFT); return;
+    case 0x51: tty_input_key(KEY_DOWN); return;
+    case 0x52: tty_input_key(KEY_UP); return;
+    }
+    char c = usage_to_char(usage, mods);
+    if (c) tty_input(c);
+}
+
 static void kbd_queue(struct usb_kbd *k) {
     ring_push(&k->ring, k->buf_phys, 8, (TRB_NORMAL << 10) | TRB_IOC);
     k->hc->db[k->slot] = k->dci;
@@ -275,8 +291,7 @@ static void kbd_report(struct usb_kbd *k, const uint8_t *r) {
             caps_lock = !caps_lock;
             continue;
         }
-        char c = usage_to_char(u, mods);
-        if (c) tty_input(c);
+        send_key(u, mods);
         k->held_key = u;
         k->held_since = k->last_repeat = timer_ticks();
     }
@@ -302,8 +317,7 @@ static void key_repeat(struct usb_kbd *k) {
     uint64_t now = timer_ticks(), hz = timer_hz();
     if (now - k->held_since < hz / 2 || now - k->last_repeat < hz / 30) return; // 500 ms delay, ~30/s
     k->last_repeat = now;
-    char c = usage_to_char(k->held_key, k->prev[0]);
-    if (c) tty_input(c);
+    send_key(k->held_key, k->prev[0]);
 }
 
 // Parses the configuration descriptor for a boot keyboard interface.

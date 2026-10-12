@@ -20,10 +20,27 @@ processes, from the initrd or from disk.
   mounted at `/mnt/<device>` on boot.
 - Hardware: ACPI, local APIC + IOAPIC, PCI, AHCI (SATA) and NVMe disks with
   GPT/MBR partitions, USB 3 (xHCI) keyboards, PS/2 keyboard, serial console.
-- User space: `init`, `sh` (quotes, `>`, `>>`, `<`, `cd`), `ls`, `cat`,
+- User space: `init`, `sh` (quotes, `>`, `>>`, `<`, `cd`, fish-style
+  history), `ls`, `cat`,
   `echo`, `mkdir`, `rm`, `ps`, `free`, `uptime`, `uname`, `sleep`, `clear`,
   `memtest`, `crash`. They use `ulib`, a tiny stand-in C library that step 3
   replaces.
+
+### Shell history
+
+The shell edits lines like fish. As you type, the newest earlier command that
+starts with the same text appears in grey; Right, End or Ctrl+F accepts it.
+Up and Down step through earlier commands containing what you typed (with
+nothing typed, through all of them). Left, Right, Home, End, Delete and
+Ctrl+A/E/K/U/W/L edit the line. `history` lists past commands newest first,
+`history text` only those containing `text`, and `history clear` empties it.
+Commands starting with a space are not saved. History lives in
+`$HOME/.sh_history` (`/.sh_history` for now), so it survives the shell
+restarting but not a reboot until there is a disk to keep it on.
+
+The terminal supports this with a raw mode (`termios`: `ICANON`/`ECHO` off)
+and sends the usual VT100 sequences for arrow and editing keys, on both USB
+and PS/2 keyboards.
 
 Known limits, to address as later steps need them: one CPU core; disk and USB
 I/O are polled; no USB hubs or hot-plug; no signals (Ctrl+C only clears the

@@ -13,7 +13,8 @@ int main(int argc, char **argv) {
         pid_t sh = fork();
         if (sh == 0) {
             char *args[] = {"/bin/sh", 0};
-            execve("/bin/sh", args, environ);
+            char *env[] = {"HOME=/", "PATH=/bin", "TERM=vt100", 0};
+            execve("/bin/sh", args, env);
             perror("cannot run /bin/sh");
             _exit(127);
         }
