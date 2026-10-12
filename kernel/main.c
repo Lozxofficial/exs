@@ -14,7 +14,7 @@
 #include "mm/mm.h"
 #include "proc/sched.h"
 
-#define EXS_VERSION "0.2.0"
+#define EXS_VERSION "0.3.0"
 
 void kmain(struct boot_info *bi) {
     serial_init();
@@ -51,6 +51,7 @@ void kmain(struct boot_info *bi) {
     pic_init(); // remapped even when unused, so stray legacy interrupts land on harmless vectors
     apic_init();
     timer_init(100);
+    rtc_init();
     keyboard_init();
     serial_enable_input();
     kprintf("timer at %u Hz (%s)\n", timer_hz(),

@@ -49,3 +49,6 @@ void pit_wait_us(uint32_t us);
 void timer_init(uint32_t hz);
 uint64_t timer_ticks(void);
 uint32_t timer_hz(void);
+// rtc.c: reads the CMOS clock once at boot; seconds since 1970 (UTC) after.
+void rtc_init(void);
+uint64_t time_now(void);

@@ -1,15 +1,30 @@
-// exs shell: runs programs from /bin with arguments, quoting and redirection.
-//   cmd args...    "quoted words"   > file   >> file   < file
-// Built-ins: cd, pwd, exit, history, help.
+// exs shell.
+//   cmd args...   "double" and 'single' quotes, $VAR, $?, ~
+//   a | b         pipelines
+//   a ; b   a && b   a || b
+//   > file   >> file   < file   2> file   2>&1
+// Built-ins: cd, pwd, exit, export, unset, history, help.
+// Usage: sh [-c command | script]
 //
 // On a terminal it edits lines like fish: arrow keys move and recall history
 // (Up searches for entries containing what is typed), and the newest matching
 // history entry is suggested in grey; Right or End accepts it. History is
 // kept in $HOME/.sh_history.
-#include "../lib/ulib.h"
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <unistd.h>
 
 #define MAX_LINE 1024
-#define MAX_ARGS 64
+#define MAX_ARGS 128
 #define HIST_MAX 500
 
 static int last_status;
@@ -345,159 +360,373 @@ static int edit_line(char *line, const char *prompt) {
     }
 }
 
-static int read_line(char *buf, int max) {
-    int n = 0;
-    while (n < max - 1) {
-        char c;
-        ssize_t r = read(0, &c, 1);
-        if (r <= 0) return n ? n : -1; // ^D on an empty line
-        if (c == '\n') break;
-        buf[n++] = c;
-    }
-    buf[n] = 0;
+static int read_line(FILE *in, char *buf, int max) {
+    if (!fgets(buf, max, in)) return -1;
+    size_t n = strlen(buf);
+    if (n && buf[n - 1] == '\n') buf[--n] = 0;
     return n;
 }
 
-// Splits line into words stored in `store`; handles "double" and 'single'
-// quotes, and makes > >> < separate words.
-static int split(const char *line, char *store, char **words, int max) {
+// --- parsing ----------------------------------------------------------------------
+
+enum tok { T_WORD, T_PIPE, T_AND, T_OR, T_SEMI, T_IN, T_OUT, T_APPEND, T_ERR, T_ERR_TO_OUT, T_END };
+
+struct token {
+    enum tok type;
+    char *text; // T_WORD only, in the word store
+};
+
+static char store[MAX_LINE * 4];
+static size_t store_len;
+
+static void store_put(char c) {
+    if (store_len < sizeof(store) - 1) store[store_len++] = c;
+}
+
+static void store_str(const char *s) {
+    while (*s) store_put(*s++);
+}
+
+// Expands $NAME, ${NAME} and $? at *p into the word store.
+static void expand_var(const char **p) {
+    const char *r = *p + 1;
+    char name[64];
     int n = 0;
-    const char *r = line;
-    char *w = store;
+    if (*r == '?') {
+        char num[16];
+        snprintf(num, sizeof(num), "%d", last_status);
+        store_str(num);
+        *p = r + 1;
+        return;
+    }
+    bool brace = *r == '{';
+    if (brace) r++;
+    while ((*r == '_' || (*r >= 'a' && *r <= 'z') || (*r >= 'A' && *r <= 'Z') || (n && *r >= '0' && *r <= '9')) &&
+           n < 63)
+        name[n++] = *r++;
+    name[n] = 0;
+    if (brace && *r == '}') r++;
+    if (!n) { // a lone '$'
+        store_put('$');
+        *p = *p + 1;
+        return;
+    }
+    const char *v = getenv(name);
+    if (v) store_str(v);
+    *p = r;
+}
+
+// Splits a line into tokens. Returns the count, or -1 on a syntax error.
+static int tokenize(const char *r, struct token *toks, int max) {
+    int n = 0;
+    store_len = 0;
     while (n < max - 1) {
         while (*r == ' ' || *r == '\t') r++;
-        if (!*r) break;
-        words[n++] = w;
-        if (*r == '>' || *r == '<') {
-            *w++ = *r++;
-            if (r[-1] == '>' && *r == '>') *w++ = *r++;
-        } else {
-            while (*r && *r != ' ' && *r != '\t' && *r != '>' && *r != '<') {
-                if (*r == '"' || *r == '\'') {
-                    char q = *r++;
-                    while (*r && *r != q) *w++ = *r++;
-                    if (*r) r++;
+        if (!*r || *r == '#') break;
+        struct token *t = &toks[n++];
+        t->text = 0;
+        if (r[0] == '|' && r[1] == '|') t->type = T_OR, r += 2;
+        else if (r[0] == '&' && r[1] == '&') t->type = T_AND, r += 2;
+        else if (*r == '|') t->type = T_PIPE, r++;
+        else if (*r == ';') t->type = T_SEMI, r++;
+        else if (*r == '<') t->type = T_IN, r++;
+        else if (r[0] == '>' && r[1] == '>') t->type = T_APPEND, r += 2;
+        else if (*r == '>') t->type = T_OUT, r++;
+        else if (!strncmp(r, "2>&1", 4)) t->type = T_ERR_TO_OUT, r += 4;
+        else if (r[0] == '2' && r[1] == '>') t->type = T_ERR, r += 2;
+        else {
+            t->type = T_WORD;
+            t->text = store + store_len;
+            if (*r == '~' && (r[1] == '/' || !r[1] || r[1] == ' ')) {
+                const char *home = getenv("HOME");
+                store_str(home ? home : "/");
+                r++;
+            }
+            while (*r && !strchr(" \t|;<>&", *r)) {
+                if (*r == '\'') {
+                    for (r++; *r && *r != '\''; r++) store_put(*r);
+                    if (!*r) return -1;
+                    r++;
+                } else if (*r == '"') {
+                    for (r++; *r && *r != '"';) {
+                        if (*r == '$') expand_var(&r);
+                        else if (*r == '\\' && (r[1] == '"' || r[1] == '\\' || r[1] == '$')) store_put(r[1]), r += 2;
+                        else store_put(*r++);
+                    }
+                    if (!*r) return -1;
+                    r++;
+                } else if (*r == '$') {
+                    expand_var(&r);
+                } else if (*r == '\\' && r[1]) {
+                    store_put(r[1]);
+                    r += 2;
                 } else {
-                    *w++ = *r++;
+                    store_put(*r++);
                 }
             }
+            store_put(0);
         }
-        *w++ = 0;
     }
-    words[n] = 0;
+    toks[n].type = T_END;
     return n;
 }
+
+// --- running commands ------------------------------------------------------------
+
+struct cmd {
+    char *argv[MAX_ARGS];
+    int argc;
+    char *in, *out, *err;
+    bool append, err_to_out;
+};
 
 static void cmd_help(void) {
     printf("exs shell built-ins:\n"
-           "  cd [dir]   change directory      pwd    print it\n"
-           "  exit [n]   leave the shell       help   this text\n"
+           "  cd [dir]   change directory      pwd            print it\n"
+           "  exit [n]   leave the shell       help           this text\n"
+           "  export NAME=value                unset NAME\n"
            "  history [text]   list past commands (or ones containing text); history clear\n"
+           "Combine commands with  a | b   a ; b   a && b   a || b\n"
+           "Redirect with  > file  >> file  < file  2> file  2>&1\n"
            "Keys: Up/Down search history for what is typed, Right or End accepts the grey\n"
            "suggestion, Ctrl+A/E/K/U/W/L edit like other shells. Start a command with a\n"
            "space to keep it out of history.\n"
-           "Programs in /bin:\n ");
-    int fd = open("/bin", O_RDONLY | O_DIRECTORY);
-    char buf[2048];
-    int n;
-    while (fd >= 0 && (n = getdents64(fd, buf, sizeof(buf))) > 0) {
-        for (int off = 0; off < n;) {
-            struct dirent *d = (struct dirent *)(buf + off);
-            if (d->d_name[0] != '.') printf(" %s", d->d_name);
-            off += d->d_reclen;
-        }
+           "Programs in $PATH:\n");
+    const char *path = getenv("PATH");
+    char dirs[512];
+    snprintf(dirs, sizeof(dirs), "%s", path ? path : "/bin");
+    for (char *save, *dir = strtok_r(dirs, ":", &save); dir; dir = strtok_r(0, ":", &save)) {
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        printf(" %s:", dir);
+        for (struct dirent *e; (e = readdir(d));)
+            if (e->d_name[0] != '.') printf(" %s", e->d_name);
+        closedir(d);
+        printf("\n");
     }
-    close(fd);
-    printf("\nRedirection: cmd > file, cmd >> file, cmd < file\n");
 }
 
-static void run(char **words, int n) {
-    // pull redirections out of the argument list
-    char *in = 0, *out = 0;
-    int append = 0, argc = 0;
-    char *argv[MAX_ARGS];
-    for (int i = 0; i < n; i++) {
-        if (!strcmp(words[i], ">") || !strcmp(words[i], ">>") || !strcmp(words[i], "<")) {
-            if (i + 1 >= n) {
-                dprintf(2, "sh: missing file name after %s\n", words[i]);
-                last_status = 2;
-                return;
-            }
-            if (words[i][0] == '<') in = words[i + 1];
-            else out = words[i + 1], append = words[i][1] == '>';
-            i++;
-        } else {
-            argv[argc++] = words[i];
-        }
+// Finds a program in $PATH; returns false if there is none.
+static bool find_program(const char *name, char *out, size_t size) {
+    struct stat st;
+    if (strchr(name, '/')) {
+        snprintf(out, size, "%s", name);
+        return stat(out, &st) == 0;
     }
-    argv[argc] = 0;
-    if (!argc) return;
+    const char *path = getenv("PATH");
+    char dirs[512];
+    snprintf(dirs, sizeof(dirs), "%s", path ? path : "/bin:/usr/bin");
+    for (char *save, *dir = strtok_r(dirs, ":", &save); dir; dir = strtok_r(0, ":", &save)) {
+        snprintf(out, size, "%s/%s", dir, name);
+        if (stat(out, &st) == 0 && S_ISREG(st.st_mode)) return true;
+    }
+    return false;
+}
 
+// Built-ins; returns true if argv[0] was one (its status in last_status).
+static bool builtin(struct cmd *c) {
+    char **argv = c->argv;
+    int argc = c->argc;
     if (!strcmp(argv[0], "cd")) {
-        const char *dir = argc > 1 ? argv[1] : "/";
-        if (chdir(dir) < 0) dprintf(2, "cd: %s: %s\n", dir, strerror(errno)), last_status = 1;
-        else last_status = 0;
-        return;
+        const char *dir = argc > 1 ? argv[1] : getenv("HOME") ? getenv("HOME") : "/";
+        last_status = chdir(dir) < 0;
+        if (last_status) fprintf(stderr, "cd: %s: %s\n", dir, strerror(errno));
+        return true;
     }
     if (!strcmp(argv[0], "pwd")) {
         char cwd[256];
         printf("%s\n", getcwd(cwd, sizeof(cwd)) ? cwd : "?");
-        return;
+        last_status = 0;
+        return true;
     }
-    if (!strcmp(argv[0], "exit")) exit(argc > 1 ? atol(argv[1]) : last_status);
+    if (!strcmp(argv[0], "exit")) exit(argc > 1 ? atoi(argv[1]) : last_status);
     if (!strcmp(argv[0], "help")) {
         cmd_help();
-        return;
+        last_status = 0;
+        return true;
     }
     if (!strcmp(argv[0], "history")) {
         cmd_history(argc, argv);
-        return;
+        last_status = 0;
+        return true;
     }
-
-    char path[256];
-    if (strchr(argv[0], '/')) snprintf(path, sizeof(path), "%s", argv[0]);
-    else snprintf(path, sizeof(path), "/bin/%s", argv[0]);
-    struct stat st;
-    if (stat(path, &st) < 0) {
-        dprintf(2, "sh: %s: command not found\n", argv[0]);
-        last_status = 127;
-        return;
-    }
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        perror("fork");
-        return;
-    }
-    if (pid == 0) {
-        if (in) {
-            int fd = open(in, O_RDONLY);
-            if (fd < 0) dprintf(2, "sh: %s: %s\n", in, strerror(errno)), _exit(1);
-            dup2(fd, 0);
-            close(fd);
+    if (!strcmp(argv[0], "export")) {
+        last_status = 0;
+        for (int i = 1; i < argc; i++) {
+            char *eq = strchr(argv[i], '=');
+            if (!eq) continue;
+            *eq = 0;
+            setenv(argv[i], eq + 1, 1);
         }
-        if (out) {
-            int fd = open(out, O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC));
-            if (fd < 0) dprintf(2, "sh: %s: %s\n", out, strerror(errno)), _exit(1);
-            dup2(fd, 1);
-            close(fd);
-        }
-        execve(path, argv, environ);
-        dprintf(2, "sh: %s: %s\n", path, strerror(errno));
-        _exit(126);
+        return true;
     }
-    int status = 0;
-    waitpid(pid, &status, 0);
-    if (WIFEXITED(status)) {
-        last_status = WEXITSTATUS(status);
-    } else {
-        last_status = 128 + WTERMSIG(status);
-        dprintf(2, "sh: %s terminated by signal %d\n", argv[0], WTERMSIG(status));
+    if (!strcmp(argv[0], "unset")) {
+        for (int i = 1; i < argc; i++) unsetenv(argv[i]);
+        last_status = 0;
+        return true;
+    }
+    return false;
+}
+
+static void redirect(struct cmd *c) {
+    struct {
+        const char *path;
+        int fd, flags;
+    } r[] = {
+        {c->in, 0, O_RDONLY},
+        {c->out, 1, O_WRONLY | O_CREAT | (c->append ? O_APPEND : O_TRUNC)},
+        {c->err, 2, O_WRONLY | O_CREAT | O_TRUNC},
+    };
+    for (int i = 0; i < 3; i++) {
+        if (!r[i].path) continue;
+        int fd = open(r[i].path, r[i].flags, 0644);
+        if (fd < 0) {
+            fprintf(stderr, "sh: %s: %s\n", r[i].path, strerror(errno));
+            _exit(1);
+        }
+        dup2(fd, r[i].fd);
+        close(fd);
+    }
+    if (c->err_to_out) dup2(1, 2);
+}
+
+// Runs one pipeline of n commands; sets last_status from the last one.
+static void run_pipeline(struct cmd *cmds, int n) {
+    if (n == 1 && cmds[0].argc && !cmds[0].in && !cmds[0].out && !cmds[0].err && builtin(&cmds[0])) return;
+    fflush(stdout);
+    pid_t pids[16];
+    int prev_read = -1;
+    for (int i = 0; i < n; i++) {
+        int fds[2] = {-1, -1};
+        if (i + 1 < n && pipe(fds) < 0) {
+            perror("sh: pipe");
+            last_status = 1;
+            break;
+        }
+        pid_t pid = fork();
+        if (pid < 0) {
+            perror("sh: fork");
+            last_status = 1;
+            break;
+        }
+        if (pid == 0) {
+            if (prev_read >= 0) dup2(prev_read, 0), close(prev_read);
+            if (fds[1] >= 0) dup2(fds[1], 1), close(fds[1]), close(fds[0]);
+            redirect(&cmds[i]);
+            if (!cmds[i].argc) _exit(0);
+            if (builtin(&cmds[i])) {
+                fflush(stdout);
+                _exit(last_status);
+            }
+            char path[512];
+            if (!find_program(cmds[i].argv[0], path, sizeof(path))) {
+                fprintf(stderr, "sh: %s: command not found\n", cmds[i].argv[0]);
+                _exit(127);
+            }
+            execve(path, cmds[i].argv, environ);
+            fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));
+            _exit(126);
+        }
+        pids[i] = pid;
+        if (prev_read >= 0) close(prev_read);
+        if (fds[1] >= 0) close(fds[1]);
+        prev_read = fds[0];
+    }
+    if (prev_read >= 0) close(prev_read);
+    for (int i = 0; i < n; i++) {
+        int status = 0;
+        if (waitpid(pids[i], &status, 0) < 0) continue;
+        if (i + 1 < n) continue;
+        if (WIFEXITED(status)) {
+            last_status = WEXITSTATUS(status);
+        } else {
+            last_status = 128 + WTERMSIG(status);
+            fprintf(stderr, "sh: %s: %s\n", cmds[i].argv[0], strsignal(WTERMSIG(status)));
+        }
     }
 }
 
+// Runs a whole line: pipelines joined by ; && ||.
+static void run_line(const char *line) {
+    static struct token toks[MAX_ARGS * 2];
+    int nt = tokenize(line, toks, MAX_ARGS * 2);
+    if (nt < 0) {
+        fprintf(stderr, "sh: unterminated quote\n");
+        last_status = 2;
+        return;
+    }
+    struct cmd cmds[16];
+    int ncmd = 0;
+    enum tok joiner = T_SEMI; // how the next pipeline connects to the previous one
+    memset(&cmds[0], 0, sizeof(cmds[0]));
+    for (int i = 0; i <= nt; i++) {
+        struct token *t = &toks[i];
+        struct cmd *c = &cmds[ncmd];
+        switch (t->type) {
+        case T_WORD:
+            if (c->argc < MAX_ARGS - 1) c->argv[c->argc++] = t->text;
+            break;
+        case T_IN:
+        case T_OUT:
+        case T_APPEND:
+        case T_ERR:
+            if (toks[i + 1].type != T_WORD) {
+                fprintf(stderr, "sh: missing file name after redirection\n");
+                last_status = 2;
+                return;
+            }
+            if (t->type == T_IN) c->in = toks[i + 1].text;
+            else if (t->type == T_ERR) c->err = toks[i + 1].text;
+            else c->out = toks[i + 1].text, c->append = t->type == T_APPEND;
+            i++;
+            break;
+        case T_ERR_TO_OUT: c->err_to_out = true; break;
+        case T_PIPE:
+            if (!c->argc || ncmd == 15) {
+                fprintf(stderr, "sh: syntax error near |\n");
+                last_status = 2;
+                return;
+            }
+            memset(&cmds[++ncmd], 0, sizeof(cmds[0]));
+            break;
+        case T_AND:
+        case T_OR:
+        case T_SEMI:
+        case T_END: {
+            c->argv[c->argc] = 0;
+            int count = ncmd + (c->argc || c->in || c->out ? 1 : 0);
+            bool go = joiner == T_SEMI || (joiner == T_AND && last_status == 0) ||
+                      (joiner == T_OR && last_status != 0);
+            if (count && go) run_pipeline(cmds, count);
+            joiner = t->type;
+            ncmd = 0;
+            memset(&cmds[0], 0, sizeof(cmds[0]));
+            break;
+        }
+        }
+    }
+}
+
+static void run_file(FILE *in) {
+    char line[MAX_LINE];
+    while (read_line(in, line, sizeof(line)) >= 0) run_line(line);
+}
+
 int main(int argc, char **argv) {
-    char line[MAX_LINE], store[MAX_LINE * 2], *words[MAX_ARGS], cwd[256], prompt[320];
+    if (argc > 2 && !strcmp(argv[1], "-c")) {
+        run_line(argv[2]);
+        return last_status;
+    }
+    if (argc > 1) {
+        FILE *f = fopen(argv[1], "r");
+        if (!f) {
+            fprintf(stderr, "sh: %s: %s\n", argv[1], strerror(errno));
+            return 127;
+        }
+        run_file(f);
+        return last_status;
+    }
+    char line[MAX_LINE], cwd[256], prompt[320];
     struct termios cooked, raw;
     bool tty = tcgetattr(0, &cooked) == 0;
     raw = cooked;
@@ -508,13 +737,13 @@ int main(int argc, char **argv) {
         snprintf(prompt, sizeof(prompt), "\033[92mexs\033[0m:\033[94m%s\033[0m%s ", cwd,
                  last_status ? "\033[91m$\033[0m" : "$");
         int n;
+        fflush(stdout);
         if (tty) {
             tcsetattr(0, TCSANOW, &raw);
             n = edit_line(line, prompt);
             tcsetattr(0, TCSANOW, &cooked); // programs we run get a normal terminal
         } else {
-            printf("%s", prompt);
-            n = read_line(line, sizeof(line));
+            n = read_line(stdin, line, sizeof(line));
         }
         if (n < 0) {
             printf("exit\n");
@@ -524,7 +753,6 @@ int main(int argc, char **argv) {
             hist_add(line);
             hist_save();
         }
-        int nw = split(line, store, words, MAX_ARGS);
-        if (nw) run(words, nw);
+        run_line(line);
     }
 }

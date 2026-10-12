@@ -1,0 +1,43 @@
+// Raw system calls (Linux x86_64 numbers and registers) and errno handling.
+#pragma once
+#include <stdint.h>
+#include <errno.h>
+
+static inline long __syscall6(long n, long a, long b, long c, long d, long e, long f) {
+    register long r10 __asm__("r10") = d;
+    register long r8 __asm__("r8") = e;
+    register long r9 __asm__("r9") = f;
+    long ret;
+    __asm__ volatile("syscall"
+                     : "=a"(ret)
+                     : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9)
+                     : "rcx", "r11", "memory");
+    return ret;
+}
+#define __sc0(n) __syscall6(n, 0, 0, 0, 0, 0, 0)
+#define __sc1(n, a) __syscall6(n, (long)(a), 0, 0, 0, 0, 0)
+#define __sc2(n, a, b) __syscall6(n, (long)(a), (long)(b), 0, 0, 0, 0)
+#define __sc3(n, a, b, c) __syscall6(n, (long)(a), (long)(b), (long)(c), 0, 0, 0)
+#define __sc4(n, a, b, c, d) __syscall6(n, (long)(a), (long)(b), (long)(c), (long)(d), 0, 0)
+
+// Turns a raw kernel result into the libc convention: -1 and errno.
+static inline long __ret(long r) {
+    if (r < 0 && r > -4096) {
+        errno = (int)-r;
+        return -1;
+    }
+    return r;
+}
+
+enum {
+    SYS_read = 0, SYS_write = 1, SYS_open = 2, SYS_close = 3, SYS_stat = 4, SYS_fstat = 5,
+    SYS_lstat = 6, SYS_lseek = 8, SYS_mmap = 9, SYS_mprotect = 10, SYS_munmap = 11, SYS_brk = 12,
+    SYS_ioctl = 16, SYS_access = 21, SYS_pipe = 22, SYS_sched_yield = 24, SYS_dup = 32,
+    SYS_dup2 = 33, SYS_nanosleep = 35, SYS_getpid = 39, SYS_fork = 57, SYS_execve = 59,
+    SYS_exit = 60, SYS_wait4 = 61, SYS_kill = 62, SYS_uname = 63, SYS_fcntl = 72, SYS_fsync = 74,
+    SYS_truncate = 76, SYS_ftruncate = 77, SYS_getcwd = 79, SYS_chdir = 80, SYS_rename = 82,
+    SYS_mkdir = 83, SYS_rmdir = 84, SYS_unlink = 87, SYS_readlink = 89, SYS_chmod = 90,
+    SYS_umask = 95, SYS_gettimeofday = 96, SYS_sysinfo = 99, SYS_getuid = 102, SYS_getgid = 104,
+    SYS_geteuid = 107, SYS_getegid = 108, SYS_getppid = 110, SYS_getdents64 = 217,
+    SYS_clock_gettime = 228, SYS_exit_group = 231, SYS_exs_proclist = 1000,
+};

@@ -17,9 +17,10 @@
 #define O_DIRECTORY 0200000
 #define O_CLOEXEC 02000000
 
-enum vtype { VREG = 1, VDIR, VCHR, VBLK };
+enum vtype { VREG = 1, VDIR, VCHR, VBLK, VFIFO };
 
 struct vnode;
+struct file;
 
 struct vnode_ops {
     // Files and devices. For devices `off` is ignored and reads may block.
@@ -34,6 +35,11 @@ struct vnode_ops {
     // Make a new file or directory; returns it or a negative errno cast.
     struct vnode *(*create)(struct vnode *dir, const char *name, enum vtype type);
     int (*unlink)(struct vnode *dir, const char *name);
+    // Moves olddir/oldname to newdir/newname, replacing a file there. Both
+    // directories belong to the filesystem whose op is called; -EXDEV if not.
+    int (*rename)(struct vnode *olddir, const char *oldname, struct vnode *newdir, const char *newname);
+    // Called when the last reference to an open file goes away (pipes).
+    void (*release)(struct vnode *vn, struct file *f);
 };
 
 struct vnode {
@@ -78,6 +84,9 @@ void file_put(struct file *f);
 
 int vfs_mkdir(const char *path, struct vnode *cwd);
 int vfs_unlink(const char *path, struct vnode *cwd);
+int vfs_rename(const char *from, const char *to, struct vnode *cwd);
+// A pipe: a read end and a write end sharing one buffer.
+int pipe_create(struct file **read_end, struct file **write_end);
 int vfs_mount(struct vnode *dir, struct vnode *root);
 // Canonical absolute path for `path` relative to `cwd_path`, no ".", "..", "//".
 int vfs_normalize(const char *cwd_path, const char *path, char *out, uint64_t size);
@@ -87,6 +96,7 @@ struct vnode *ramfs_create_root(void);
 int ramfs_link(struct vnode *dir, const char *name, struct vnode *child);
 int tar_unpack(struct vnode *root, const uint8_t *data, uint64_t size);
 struct blockdev;
-struct vnode *fat_mount(struct blockdev *bd); // root vnode, or ERR_PTR
+// Root vnode, or ERR_PTR. label (12 bytes) gets the volume label, trimmed.
+struct vnode *fat_mount(struct blockdev *bd, char *label);
 // Mount every recognisable filesystem found on block devices at /mnt/<name>.
 void vfs_automount(void);

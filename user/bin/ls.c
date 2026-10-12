@@ -1,7 +1,14 @@
-// ls [-l] [path...]
-#include "../lib/ulib.h"
+// ls [-la] [path...]
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
-static int long_fmt;
+static int long_fmt, show_all;
 
 static void show(const char *dir, const char *name, int type) {
     const char *color = type == DT_DIR ? "\033[94m" : type == DT_CHR ? "\033[93m" : "";
@@ -17,43 +24,61 @@ static void show(const char *dir, const char *name, int type) {
     char perms[10];
     for (int i = 0; i < 9; i++) perms[i] = (st.st_mode >> (8 - i)) & 1 ? "rwxrwxrwx"[i] : '-';
     perms[9] = 0;
-    printf("%c%s %8ld  %s%s\033[0m\n", kind, perms, st.st_size, color, name);
+    char when[32] = "";
+    time_t t = st.st_mtime;
+    if (t > 86400 * 365) strftime(when, sizeof(when), "%Y-%m-%d %H:%M", gmtime(&t));
+    printf("%c%s %8ld %16s  %s%s\033[0m\n", kind, perms, (long)st.st_size, when, color, name);
 }
+
+static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 static int list(const char *path) {
     struct stat st;
     if (stat(path, &st) < 0) {
-        dprintf(2, "ls: %s: %s\n", path, strerror(errno));
+        fprintf(stderr, "ls: %s: %s\n", path, strerror(errno));
         return 1;
     }
-    if ((st.st_mode & S_IFMT) != S_IFDIR) {
-        show(".", path, (st.st_mode & S_IFMT) == S_IFCHR ? DT_CHR : DT_REG);
+    if (!S_ISDIR(st.st_mode)) {
+        show(".", path, S_ISCHR(st.st_mode) ? DT_CHR : DT_REG);
         return 0;
     }
-    int fd = open(path, O_RDONLY | O_DIRECTORY);
-    if (fd < 0) {
-        dprintf(2, "ls: %s: %s\n", path, strerror(errno));
+    DIR *d = opendir(path);
+    if (!d) {
+        fprintf(stderr, "ls: %s: %s\n", path, strerror(errno));
         return 1;
     }
-    char buf[4096];
-    int n;
-    while ((n = getdents64(fd, buf, sizeof(buf))) > 0) {
-        for (int off = 0; off < n;) {
-            struct dirent *d = (struct dirent *)(buf + off);
-            if (d->d_name[0] != '.') show(path, d->d_name, d->d_type);
-            off += d->d_reclen;
-        }
+    // collect "<type><name>" strings so the listing can be sorted
+    char **names = 0;
+    size_t n = 0, cap = 0;
+    for (struct dirent *e; (e = readdir(d));) {
+        if (e->d_name[0] == '.' && !show_all) continue;
+        if (n == cap) names = realloc(names, (cap = cap ? cap * 2 : 32) * sizeof(char *));
+        size_t len = strlen(e->d_name);
+        names[n] = malloc(len + 2);
+        names[n][0] = (char)e->d_type;
+        memcpy(names[n] + 1, e->d_name, len + 1);
+        n++;
     }
-    close(fd);
+    closedir(d);
+    qsort(names, n, sizeof(char *), by_name);
+    for (size_t i = 0; i < n; i++) {
+        show(path, names[i] + 1, names[i][0]);
+        free(names[i]);
+    }
+    free(names);
     return 0;
 }
 
 int main(int argc, char **argv) {
-    int i = 1, rc = 0;
-    if (i < argc && !strcmp(argv[i], "-l")) long_fmt = 1, i++;
-    if (i == argc) return list(".");
-    int many = argc - i > 1;
-    for (; i < argc; i++) {
+    int opt;
+    while ((opt = getopt(argc, argv, "la")) != -1) {
+        if (opt == 'l') long_fmt = 1;
+        else if (opt == 'a') show_all = 1;
+        else return 2;
+    }
+    if (optind == argc) return list(".");
+    int rc = 0, many = argc - optind > 1;
+    for (int i = optind; i < argc; i++) {
         if (many) printf("%s:\n", argv[i]);
         rc |= list(argv[i]);
     }

@@ -1,11 +1,12 @@
 // ps: list processes
-#include "../lib/ulib.h"
+#include <exs.h>
+#include <stdio.h>
 
 int main(void) {
-    struct procinfo p[128];
-    int n = proclist(p, 128);
+    struct exs_procinfo p[128];
+    int n = exs_proclist(p, 128);
     if (n < 0) {
-        perror("proclist");
+        perror("ps");
         return 1;
     }
     printf("  PID  PPID STATE  NAME\n");

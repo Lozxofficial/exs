@@ -26,6 +26,7 @@
 #define SYS_readv 19
 #define SYS_writev 20
 #define SYS_access 21
+#define SYS_pipe 22
 #define SYS_sched_yield 24
 #define SYS_dup 32
 #define SYS_dup2 33
@@ -36,13 +37,23 @@
 #define SYS_execve 59
 #define SYS_exit 60
 #define SYS_wait4 61
+#define SYS_kill 62
 #define SYS_uname 63
 #define SYS_fcntl 72
+#define SYS_fsync 74
+#define SYS_fdatasync 75
+#define SYS_truncate 76
+#define SYS_ftruncate 77
 #define SYS_getcwd 79
 #define SYS_chdir 80
+#define SYS_rename 82
 #define SYS_mkdir 83
 #define SYS_rmdir 84
 #define SYS_unlink 87
+#define SYS_readlink 89
+#define SYS_chmod 90
+#define SYS_fchmod 91
+#define SYS_umask 95
 #define SYS_gettimeofday 96
 #define SYS_sysinfo 99
 #define SYS_getuid 102
@@ -58,6 +69,8 @@
 #define SYS_exit_group 231
 #define SYS_openat 257
 #define SYS_newfstatat 262
+#define SYS_renameat 264
+#define SYS_pipe2 293
 // exs extensions, far from Linux's range
 #define SYS_exs_proclist 1000
 
@@ -77,6 +90,12 @@
 #define S_IFBLK 0060000
 #define S_IFDIR 0040000
 #define S_IFREG 0100000
+#define S_IFIFO 0010000
+#define F_GETFD 1
+#define F_SETFD 2
+#define F_GETFL 3
+#define F_SETFL 4
+#define CLOCK_REALTIME 0
 
 static struct process *cur(void) { return thread_current()->proc; }
 
@@ -160,7 +179,7 @@ static int64_t sys_close(int fd) {
 static int64_t sys_lseek(int fd, int64_t off, int whence) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
-    if (f->vn->type == VCHR) return -ESPIPE;
+    if (f->vn->type == VCHR || f->vn->type == VFIFO) return -ESPIPE;
     if (f->vn->type == VDIR && whence == SEEK_SET && off == 0) return f->off = 0; // rewinddir
     int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? (int64_t)f->off
                  : whence == SEEK_END ? (int64_t)f->vn->size : -1;
@@ -186,6 +205,7 @@ static int fill_stat(struct vnode *vn, void *ubuf) {
     st.mode = vn->mode | (vn->type == VDIR   ? S_IFDIR
                           : vn->type == VCHR ? S_IFCHR
                           : vn->type == VBLK ? S_IFBLK
+                          : vn->type == VFIFO ? S_IFIFO
                                              : S_IFREG);
     st.size = vn->type == VREG || vn->type == VBLK ? vn->size : 0;
     st.blksize = 4096;
@@ -306,9 +326,88 @@ static int64_t sys_mkdir(const char *upath) {
     return vfs_mkdir(path, cur()->cwd);
 }
 
-static int64_t sys_unlink(const char *upath) {
+// unlink removes files, rmdir directories; the filesystems do either.
+static int64_t sys_unlink(const char *upath, bool dir) {
     GET_PATH(path, upath);
+    struct vnode *vn;
+    int err = vfs_lookup(path, cur()->cwd, &vn);
+    if (err) return err;
+    if (dir && vn->type != VDIR) return -ENOTDIR;
+    if (!dir && vn->type == VDIR) return -EISDIR;
     return vfs_unlink(path, cur()->cwd);
+}
+
+static int64_t sys_rename(const char *ufrom, const char *uto) {
+    GET_PATH(from, ufrom);
+    GET_PATH(to, uto);
+    return vfs_rename(from, to, cur()->cwd);
+}
+
+static int64_t sys_pipe(int *ufds) {
+    struct file *r, *w;
+    int err = pipe_create(&r, &w);
+    if (err) return err;
+    int fds[2] = {alloc_fd(r, 0), -1};
+    if (fds[0] >= 0) fds[1] = alloc_fd(w, 0);
+    if (fds[1] < 0) {
+        if (fds[0] >= 0) cur()->fds[fds[0]] = 0;
+        file_put(r);
+        file_put(w);
+        return -EMFILE;
+    }
+    err = copy_to_user(ufds, fds, sizeof(fds));
+    if (err) {
+        sys_close(fds[0]);
+        sys_close(fds[1]);
+    }
+    return err;
+}
+
+static int64_t sys_truncate_vn(struct vnode *vn, int64_t len) {
+    if (len < 0) return -EINVAL;
+    if (vn->type == VDIR) return -EISDIR;
+    if (vn->type != VREG) return -EINVAL;
+    return vn->ops->truncate ? vn->ops->truncate(vn, len) : -EROFS;
+}
+
+static int64_t sys_truncate(const char *upath, int64_t len) {
+    GET_PATH(path, upath);
+    struct vnode *vn;
+    int err = vfs_lookup(path, cur()->cwd, &vn);
+    return err ? err : sys_truncate_vn(vn, len);
+}
+
+static int64_t sys_ftruncate(int fd, int64_t len) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    if ((f->flags & O_ACCMODE) == O_RDONLY) return -EINVAL;
+    return sys_truncate_vn(f->vn, len);
+}
+
+static int64_t sys_chmod(const char *upath, uint32_t mode) {
+    GET_PATH(path, upath);
+    struct vnode *vn;
+    int err = vfs_lookup(path, cur()->cwd, &vn);
+    if (err) return err;
+    vn->mode = mode & 07777; // kept in memory only; FAT has no permission bits
+    return 0;
+}
+
+static int64_t sys_fcntl(int fd, int cmd, uint64_t arg) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    switch (cmd) {
+    case F_GETFD:
+    case F_SETFD: return 0; // close-on-exec is not tracked yet
+    case F_GETFL: return f->flags;
+    case F_SETFL: f->flags = (f->flags & ~O_APPEND) | (arg & O_APPEND); return 0;
+    case 0: { // F_DUPFD
+        int nfd = alloc_fd(f, arg);
+        if (nfd >= 0) file_get(f);
+        return nfd;
+    }
+    }
+    return -EINVAL;
 }
 
 // --- memory ----------------------------------------------------------------------
@@ -424,11 +523,12 @@ static int64_t sys_nanosleep(const int64_t *ureq) {
 static int64_t sys_clock_gettime(int clk, int64_t *uts) {
     uint64_t t = timer_ticks(), hz = timer_hz();
     int64_t ts[2] = {(int64_t)(t / hz), (int64_t)((t % hz) * (1000000000 / hz))};
+    if (clk == CLOCK_REALTIME) ts[0] = time_now();
     return copy_to_user(uts, ts, sizeof(ts));
 }
 
 static int64_t sys_uname(void *ubuf) {
-    char u[6][65] = {"exs", "exs", "0.2.0", "#1", "x86_64", "(none)"};
+    char u[6][65] = {"exs", "exs", "0.3.0", "#1", "x86_64", "(none)"};
     return copy_to_user(ubuf, u, sizeof(u));
 }
 
@@ -533,15 +633,37 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_exit_group: proc_exit((a & 0xFF) << 8);
     case SYS_wait4: r = sys_wait4(a, (int *)b, c); break;
     case SYS_uname: r = sys_uname((void *)a); break;
-    case SYS_fcntl: r = get_fd(a) ? 0 : -EBADF; break;
+    case SYS_fcntl: r = sys_fcntl(a, b, c); break;
+    case SYS_pipe:
+    case SYS_pipe2: r = sys_pipe((int *)a); break;
+    case SYS_rename: r = sys_rename((const char *)a, (const char *)b); break;
+    case SYS_renameat:
+        r = (int)a == AT_FDCWD && (int)c == AT_FDCWD ? sys_rename((const char *)b, (const char *)d) : -ENOSYS;
+        break;
+    case SYS_truncate: r = sys_truncate((const char *)a, b); break;
+    case SYS_ftruncate: r = sys_ftruncate(a, b); break;
+    case SYS_fsync:
+    case SYS_fdatasync: r = get_fd(a) ? 0 : -EBADF; break; // the block cache writes through
+    case SYS_chmod: r = sys_chmod((const char *)a, b); break;
+    case SYS_fchmod: r = get_fd(a) ? (get_fd(a)->vn->mode = b & 07777, 0) : -EBADF; break;
+    case SYS_umask: r = 022; break;
+    case SYS_readlink: r = -EINVAL; break; // no symbolic links
+    case SYS_kill:
+        if ((int)a == cur()->pid || (int)a == 0) {
+            if (b == 0) r = 0;
+            else proc_exit(b & 0x7F); // no handlers yet: every signal is fatal
+        } else {
+            r = proc_find(a) ? -ENOSYS : -ESRCH; // signalling other processes comes later
+        }
+        break;
     case SYS_getcwd: r = sys_getcwd((char *)a, b); break;
     case SYS_chdir: r = sys_chdir((const char *)a); break;
     case SYS_mkdir: r = sys_mkdir((const char *)a); break;
-    case SYS_rmdir:
-    case SYS_unlink: r = sys_unlink((const char *)a); break;
+    case SYS_rmdir: r = sys_unlink((const char *)a, true); break;
+    case SYS_unlink: r = sys_unlink((const char *)a, false); break;
     case SYS_gettimeofday: {
         uint64_t t = timer_ticks(), hz = timer_hz();
-        int64_t tv[2] = {(int64_t)(t / hz), (int64_t)((t % hz) * (1000000 / hz))};
+        int64_t tv[2] = {(int64_t)time_now(), (int64_t)((t % hz) * (1000000 / hz))};
         r = a ? copy_to_user((void *)a, tv, sizeof(tv)) : 0;
         break;
     }

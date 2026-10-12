@@ -10,6 +10,7 @@
 
 CC      := clang
 LD      := ld.lld
+AR      := llvm-ar
 EFILD   := lld-link
 QEMU    := qemu-system-x86_64
 BUILD   := build
@@ -38,8 +39,14 @@ KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 -g $(WARN) \
     -mcmodel=kernel -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mno-avx \
     -fno-omit-frame-pointer -MMD -MP -I include -I kernel
 
+# The C library is built freestanding (it is the thing providing memcpy and
+# friends); programs are built hosted against its headers.
+LIBC_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 $(WARN) \
+    -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
+    -nostdlibinc -isystem libc/include -MMD -MP
 USER_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 $(WARN) \
-    -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -I user/lib
+    -fno-stack-protector -fno-pic -fno-pie -nostdlibinc -isystem libc/include -MMD -MP
+USER_LDFLAGS := -static -nostdlib -e _start --image-base=0x400000 -z max-page-size=0x1000
 
 BOOT_SRCS   := $(wildcard boot/*.c)
 KERNEL_SRCS := $(shell find kernel -name '*.c' -o -name '*.S')
@@ -63,7 +70,10 @@ TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-k
 
 .PHONY: all run run-nographic test test-ps2 img clean check-ovmf
 
-USER_LIB_OBJS := $(BUILD)/user/lib/crt0.o $(BUILD)/user/lib/ulib.o
+LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
+LIBC_OBJS     := $(patsubst %,$(BUILD)/%.o,$(basename $(LIBC_SRCS)))
+LIBC          := $(BUILD)/sysroot/lib/libc.a
+CRT0          := $(BUILD)/sysroot/lib/crt0.o
 USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/bin/*.c))
 ROOTFS_FILES  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f))
 
@@ -91,21 +101,30 @@ $(ESP)/kernel.elf: $(KERNEL_OBJS) kernel/linker.ld
 
 # --- user space and the initrd ---
 
-$(BUILD)/user/lib/%.o: user/lib/%.c user/lib/ulib.h
+$(BUILD)/libc/%.o: libc/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBC_CFLAGS) -c $< -o $@
+
+$(BUILD)/libc/%.o: libc/%.S
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBC_CFLAGS) -c $< -o $@
+
+$(LIBC): $(LIBC_OBJS)
+	@mkdir -p $(dir $@)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+$(CRT0): $(BUILD)/libc/src/crt0.o
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+$(BUILD)/user/bin/%.o: user/bin/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -c $< -o $@
 
-$(BUILD)/user/lib/%.o: user/lib/%.S
+$(BUILD)/rootfs/bin/%: $(BUILD)/user/bin/%.o $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)
-	$(CC) $(USER_CFLAGS) -c $< -o $@
-
-$(BUILD)/user/bin/%.o: user/bin/%.c user/lib/ulib.h
-	@mkdir -p $(dir $@)
-	$(CC) $(USER_CFLAGS) -c $< -o $@
-
-$(BUILD)/rootfs/bin/%: $(BUILD)/user/bin/%.o $(USER_LIB_OBJS)
-	@mkdir -p $(dir $@)
-	$(LD) -static -nostdlib -e _start --image-base=0x400000 -z max-page-size=0x1000 -o $@ $(USER_LIB_OBJS) $<
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
 $(BUILD)/rootfs/%: rootfs/%
 	@mkdir -p $(dir $@)
@@ -163,7 +182,7 @@ img: all
 	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/kernel.elf $(ESP)/initrd.tar ::/
 	@echo "wrote $(BUILD)/exs.img"
 
--include $(KERNEL_OBJS:.o=.d)
+-include $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS))
 
 clean:
 	rm -rf $(BUILD)

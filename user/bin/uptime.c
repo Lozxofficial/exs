@@ -1,4 +1,5 @@
-#include "../lib/ulib.h"
+#include <stdio.h>
+#include <sys/sysinfo.h>
 
 int main(void) {
     struct sysinfo si;

@@ -7,6 +7,7 @@
 // Vnodes are cached per (directory entry location) so a file always maps to
 // the same vnode; they are never freed yet (the VFS has no reference counts).
 #include "fs/vfs.h"
+#include "arch.h"
 #include "dev/block.h"
 #include "lib/errno.h"
 #include "lib/spinlock.h"
@@ -95,6 +96,33 @@ static const struct vnode_ops fat_file_ops, fat_dir_ops;
 static uint64_t cluster_sector(struct fatfs *fs, uint32_t c) { return fs->data_start + (uint64_t)(c - 2) * fs->spc; }
 
 static uint32_t eoc(struct fatfs *fs) { return fs->type == 32 ? 0x0FFFFFF8 : 0xFFF8; }
+
+// FAT stores local date and time in DOS format; exs treats it as UTC.
+// Returns the date in the low 16 bits and the time in the high 16.
+static uint32_t to_dos(uint64_t t) {
+    uint64_t days = t / 86400, secs = t % 86400;
+    // civil from days (Howard Hinnant)
+    uint64_t z = days + 719468, era = z / 146097, doe = z - era * 146097;
+    uint64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    uint64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+    uint32_t d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
+    uint32_t y = yoe + era * 400 + (m <= 2);
+    if (y < 1980) y = 1980, m = 1, d = 1;
+    uint32_t date = ((y - 1980) << 9) | (m << 5) | d;
+    uint32_t time = (secs / 3600) << 11 | (secs / 60 % 60) << 5 | (secs % 60) / 2;
+    return date | time << 16;
+}
+
+static uint64_t from_dos(uint16_t date, uint16_t time) {
+    int y = 1980 + (date >> 9), m = (date >> 5) & 15, d = date & 31;
+    if (m < 1 || m > 12 || d < 1) return 0;
+    y -= m <= 2;
+    int era = y / 400, yoe = y - era * 400;
+    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    uint64_t days = (uint64_t)era * 146097 + doe - 719468;
+    return days * 86400 + (time >> 11) * 3600 + ((time >> 5) & 63) * 60 + (time & 31) * 2;
+}
 
 static int fat_get(struct fatfs *fs, uint32_t c, uint32_t *next) {
     uint64_t off = (uint64_t)c * (fs->type == 32 ? 4 : 2);
@@ -343,6 +371,7 @@ static struct fatnode *get_node(struct fatfs *fs, struct fatnode *parent, const 
     n->vn.mode = (dir ? 0755 : 0644) & ~((f->ent.attr & ATTR_RO) ? 0222 : 0);
     n->vn.ino = vfs_next_ino();
     n->vn.size = dir ? 0 : f->ent.size;
+    n->vn.mtime = from_dos(f->ent.mdate, f->ent.mtime);
     n->vn.ops = dir ? &fat_dir_ops : &fat_file_ops;
     n->vn.data = n;
     n->vn.parent = dir ? &parent->vn : 0;
@@ -360,6 +389,11 @@ static int update_entry(struct fatnode *n) {
     d->cluster_lo = n->first_cluster & 0xFFFF;
     d->cluster_hi = n->first_cluster >> 16;
     d->attr |= ATTR_ARCHIVE;
+    n->vn.mtime = time_now();
+    uint32_t dt = to_dos(n->vn.mtime);
+    d->mdate = dt & 0xFFFF;
+    d->mtime = dt >> 16;
+    d->adate = d->mdate;
     return block_write(fs->bd, n->ent_sector, 1, fs->sector);
 }
 
@@ -610,7 +644,11 @@ static int add_entry(struct fatnode *dir, const char *name, uint8_t attr, uint32
     d.attr = attr;
     d.cluster_lo = cluster & 0xFFFF;
     d.cluster_hi = cluster >> 16;
-    d.mdate = d.cdate = d.adate = ((2026 - 1980) << 9) | (1 << 5) | 1; // no real-time clock yet
+    uint32_t dt = to_dos(time_now());
+    d.mdate = dt & 0xFFFF;
+    d.mtime = dt >> 16;
+    d.cdate = d.adate = d.mdate;
+    d.ctime = d.mtime;
     uint64_t s;
     uint32_t o;
     int err = dir_slot(dir, run_start + nlfn, false, &s, &o);
@@ -658,6 +696,51 @@ static struct vnode *fat_create(struct vnode *dirvn, const char *name, enum vtyp
     return n ? &n->vn : ERR_PTR(-ENOMEM);
 }
 
+static bool dir_empty(struct fatfs *fs, uint32_t cluster) {
+    struct fatnode tmp = {.fs = fs, .first_cluster = cluster};
+    uint32_t pos = 0;
+    struct found inner;
+    while (next_entry(&tmp, &pos, &inner) > 0)
+        if (strcmp(inner.name, ".") && strcmp(inner.name, "..")) return false;
+    return true;
+}
+
+// Marks an entry's slots (long name parts and the short entry) deleted.
+static int clear_slots(struct fatnode *dir, const struct found *fd) {
+    struct fatfs *fs = dir->fs;
+    for (uint32_t i = fd->first_index; i <= fd->index; i++) {
+        uint64_t s;
+        uint32_t o;
+        int err = dir_slot(dir, i, false, &s, &o);
+        if (!err) err = block_read(fs->bd, s, 1, fs->sector);
+        if (!err) {
+            fs->sector[o] = 0xE5;
+            err = block_write(fs->bd, s, 1, fs->sector);
+        }
+        if (err) return err;
+    }
+    return 0;
+}
+
+static struct fatnode *cached_node(struct fatfs *fs, const struct found *fd) {
+    for (struct fatnode *n = fs->nodes; n; n = n->next)
+        if (!n->is_root && n->ent_sector == fd->sector && n->ent_offset == fd->offset) return n;
+    return 0;
+}
+
+// Removes an entry and frees its clusters. Caller holds the lock.
+static int remove_entry(struct fatnode *dir, const struct found *fd) {
+    struct fatfs *fs = dir->fs;
+    uint32_t cluster = ((uint32_t)fd->ent.cluster_hi << 16) | fd->ent.cluster_lo;
+    if ((fd->ent.attr & ATTR_DIR) && !dir_empty(fs, cluster)) return -ENOTEMPTY;
+    int err = clear_slots(dir, fd);
+    if (!err) err = free_chain(fs, cluster);
+    // forget the cached vnode so the slot can be reused by a new file
+    struct fatnode *n = cached_node(fs, fd);
+    if (n) n->ent_sector = ~0ULL; // detached; open files keep a harmless stale node
+    return err;
+}
+
 static int fat_unlink(struct vnode *dirvn, const char *name) {
     struct fatnode *dir = dirvn->data;
     struct fatfs *fs = dir->fs;
@@ -665,37 +748,61 @@ static int fat_unlink(struct vnode *dirvn, const char *name) {
     struct found fd;
     int err = find(dir, name, &fd);
     if (err == 0) err = -ENOENT;
-    if (err > 0) {
-        err = 0;
-        uint32_t cluster = ((uint32_t)fd.ent.cluster_hi << 16) | fd.ent.cluster_lo;
-        if (fd.ent.attr & ATTR_DIR) {
-            struct fatnode tmp = {.fs = fs, .first_cluster = cluster};
-            uint32_t pos = 0;
-            struct found inner;
-            int r;
-            while ((r = next_entry(&tmp, &pos, &inner)) > 0)
-                if (strcmp(inner.name, ".") && strcmp(inner.name, "..")) {
-                    err = -ENOTEMPTY;
-                    break;
-                }
+    if (err > 0) err = remove_entry(dir, &fd);
+    spin_unlock(&fs->lock, f);
+    return err;
+}
+
+static int fat_rename(struct vnode *odirvn, const char *oname, struct vnode *ndirvn, const char *nname) {
+    if (ndirvn->ops != odirvn->ops) return -EXDEV;
+    struct fatnode *odir = odirvn->data, *ndir = ndirvn->data;
+    struct fatfs *fs = odir->fs;
+    if (ndir->fs != fs) return -EXDEV;
+    uint64_t f = spin_lock(&fs->lock);
+    struct found src, dst, added;
+    int err = find(odir, oname, &src);
+    if (err == 0) err = -ENOENT;
+    if (err > 0) err = 0;
+    bool is_dir = src.ent.attr & ATTR_DIR;
+    if (!err) {
+        int r = find(ndir, nname, &dst);
+        if (r < 0) err = r;
+        else if (r > 0 && !(dst.sector == src.sector && dst.offset == src.offset)) {
+            bool dst_dir = dst.ent.attr & ATTR_DIR;
+            if (dst_dir && !is_dir) err = -EISDIR;
+            else if (!dst_dir && is_dir) err = -ENOTDIR;
+            else err = remove_entry(ndir, &dst);
         }
-        for (uint32_t i = fd.first_index; !err && i <= fd.index; i++) {
-            uint64_t s;
-            uint32_t o;
-            err = dir_slot(dir, i, false, &s, &o);
-            if (!err) err = block_read(fs->bd, s, 1, fs->sector);
-            if (!err) {
-                fs->sector[o] = 0xE5;
-                err = block_write(fs->bd, s, 1, fs->sector);
-            }
+    }
+    uint32_t cluster = ((uint32_t)src.ent.cluster_hi << 16) | src.ent.cluster_lo;
+    if (!err) err = add_entry(ndir, nname, src.ent.attr, cluster, &added);
+    if (!err) { // carry over size and times
+        err = block_read(fs->bd, added.sector, 1, fs->sector);
+        if (!err) {
+            struct dirent *d = (struct dirent *)(fs->sector + added.offset);
+            d->size = src.ent.size;
+            d->cdate = src.ent.cdate, d->ctime = src.ent.ctime, d->ctime_tenth = src.ent.ctime_tenth;
+            d->mdate = src.ent.mdate, d->mtime = src.ent.mtime, d->adate = src.ent.adate;
+            err = block_write(fs->bd, added.sector, 1, fs->sector);
         }
-        if (!err) err = free_chain(fs, cluster);
-        // forget the cached vnode so the slot can be reused by a new file
-        for (struct fatnode **pp = &fs->nodes; *pp; pp = &(*pp)->next)
-            if ((*pp)->ent_sector == fd.sector && (*pp)->ent_offset == fd.offset) {
-                (*pp)->ent_sector = ~0ULL; // detached; open files keep a harmless stale node
-                break;
-            }
+    }
+    if (!err) err = clear_slots(odir, &src);
+    if (!err && is_dir && odir != ndir) { // point ".." at the new parent
+        err = block_read(fs->bd, cluster_sector(fs, cluster), 1, fs->sector);
+        if (!err) {
+            struct dirent *dots = (struct dirent *)(fs->sector + DIRENT_SIZE);
+            uint32_t up = ndir->is_root ? 0 : ndir->first_cluster;
+            dots->cluster_lo = up & 0xFFFF, dots->cluster_hi = up >> 16;
+            err = block_write(fs->bd, cluster_sector(fs, cluster), 1, fs->sector);
+        }
+    }
+    if (!err) {
+        struct fatnode *n = cached_node(fs, &src);
+        if (n) {
+            n->ent_sector = added.sector;
+            n->ent_offset = added.offset;
+            if (is_dir) n->vn.parent = ndirvn;
+        }
     }
     spin_unlock(&fs->lock, f);
     return err;
@@ -703,11 +810,11 @@ static int fat_unlink(struct vnode *dirvn, const char *name) {
 
 static const struct vnode_ops fat_file_ops = {.read = fat_read, .write = fat_write, .truncate = fat_truncate};
 static const struct vnode_ops fat_dir_ops = {
-    .lookup = fat_lookup, .readdir = fat_readdir, .create = fat_create, .unlink = fat_unlink};
+    .lookup = fat_lookup, .readdir = fat_readdir, .create = fat_create, .unlink = fat_unlink, .rename = fat_rename};
 
 // --- mounting -------------------------------------------------------------------------------
 
-struct vnode *fat_mount(struct blockdev *bd) {
+struct vnode *fat_mount(struct blockdev *bd, char *label) {
     if (bd->sector_size != 512) return ERR_PTR(-EINVAL);
     uint8_t *buf = kmalloc(512);
     if (!buf) return ERR_PTR(-ENOMEM);
@@ -715,6 +822,10 @@ struct vnode *fat_mount(struct blockdev *bd) {
     struct bpb b;
     memcpy(&b, buf, sizeof(b));
     bool sig = buf[510] == 0x55 && buf[511] == 0xAA;
+    // volume label: offset 43 in the FAT16 boot sector, 71 in FAT32's
+    memcpy(label, buf + (((struct bpb *)buf)->fat_size16 ? 43 : 71), 11);
+    label[11] = 0;
+    for (int i = 10; i >= 0 && label[i] == ' '; i--) label[i] = 0;
     kfree(buf);
     if (err) return ERR_PTR(err);
     if (!sig || b.bytes_per_sector != 512 || !b.sectors_per_cluster || !b.num_fats || !b.reserved_sectors)
@@ -755,7 +866,7 @@ struct vnode *fat_mount(struct blockdev *bd) {
     root->vn.ino = vfs_next_ino();
     root->vn.ops = &fat_dir_ops;
     root->vn.data = root;
-    kprintf("fat: %s: FAT%d, %u-byte clusters, %lu MiB\n", bd->name, fs->type, fs->cluster_bytes,
+    kprintf("fat: %s: FAT%d \"%s\", %u-byte clusters, %lu MiB\n", bd->name, fs->type, label, fs->cluster_bytes,
             (uint64_t)fs->clusters * fs->cluster_bytes >> 20);
     return &root->vn;
 }

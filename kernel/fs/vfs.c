@@ -148,7 +148,9 @@ int64_t file_write(struct file *f, const void *buf, uint64_t len) {
 void file_get(struct file *f) { __atomic_fetch_add(&f->refs, 1, __ATOMIC_RELAXED); }
 
 void file_put(struct file *f) {
-    if (__atomic_sub_fetch(&f->refs, 1, __ATOMIC_ACQ_REL) == 0) kfree(f);
+    if (__atomic_sub_fetch(&f->refs, 1, __ATOMIC_ACQ_REL)) return;
+    if (f->vn->ops->release) f->vn->ops->release(f->vn, f);
+    kfree(f);
 }
 
 int vfs_mkdir(const char *path, struct vnode *cwd) {
@@ -169,6 +171,22 @@ int vfs_unlink(const char *path, struct vnode *cwd) {
     if (err) return err;
     if (!dir->ops->unlink) return -EROFS;
     return dir->ops->unlink(dir, name);
+}
+
+int vfs_rename(const char *from, const char *to, struct vnode *cwd) {
+    struct vnode *odir, *ndir, *vn;
+    char oname[NAME_MAX + 1], nname[NAME_MAX + 1];
+    int err = vfs_lookup_parent(from, cwd, &odir, oname);
+    if (!err) err = vfs_lookup_parent(to, cwd, &ndir, nname);
+    if (err) return err;
+    if (!strcmp(oname, ".") || !strcmp(oname, "..") || !strcmp(nname, ".") || !strcmp(nname, ".."))
+        return -EINVAL;
+    if ((err = step(odir, oname, &vn))) return err;
+    // a directory cannot move inside itself
+    for (struct vnode *d = ndir; d; d = d->parent)
+        if (d == vn) return -EINVAL;
+    if (!odir->ops->rename) return -EROFS;
+    return odir->ops->rename(odir, oname, ndir, nname);
 }
 
 int vfs_mount(struct vnode *dir, struct vnode *fsroot) {
@@ -207,9 +225,21 @@ int vfs_normalize(const char *cwd_path, const char *path, char *out, uint64_t si
 }
 
 void vfs_automount(void) {
+    bool have_usr = false;
     for (struct blockdev *bd = block_list(); bd; bd = bd->next) {
-        struct vnode *fsroot = fat_mount(bd);
+        char label[12];
+        struct vnode *fsroot = fat_mount(bd, label);
         if (IS_ERR(fsroot)) continue;
+        // The volume labelled EXSDATA holds installed packages: it becomes /usr.
+        if (!have_usr && !strcmp(label, "EXSDATA")) {
+            struct vnode *usr;
+            vfs_mkdir("/usr", 0);
+            if (!vfs_lookup("/usr", 0, &usr) && !vfs_mount(usr, fsroot)) {
+                kprintf("mounted %s on /usr\n", bd->name);
+                have_usr = true;
+                continue;
+            }
+        }
         char path[64];
         snprintf(path, sizeof(path), "/mnt/%s", bd->name);
         vfs_mkdir("/mnt", 0);

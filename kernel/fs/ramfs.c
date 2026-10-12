@@ -23,7 +23,6 @@ struct ramfile {
 static const struct vnode_ops ramfs_file_ops, ramfs_dir_ops;
 static struct spinlock lock = SPINLOCK_INIT;
 
-static uint64_t now_seconds(void) { return timer_hz() ? timer_ticks() / timer_hz() : 0; }
 
 static struct vnode *new_vnode(enum vtype type, struct vnode *parent) {
     struct vnode *vn = kzalloc(sizeof(*vn));
@@ -31,7 +30,7 @@ static struct vnode *new_vnode(enum vtype type, struct vnode *parent) {
     vn->type = type;
     vn->mode = type == VDIR ? 0755 : 0644;
     vn->ino = vfs_next_ino();
-    vn->mtime = now_seconds();
+    vn->mtime = time_now();
     vn->ops = type == VDIR ? &ramfs_dir_ops : &ramfs_file_ops;
     if (type == VDIR) {
         vn->parent = parent;
@@ -88,7 +87,7 @@ static int64_t file_write_op(struct vnode *vn, const void *buf, uint64_t len, ui
     if (!err) {
         memcpy(rf->buf + off, buf, len);
         if (off + len > vn->size) vn->size = off + len;
-        vn->mtime = now_seconds();
+        vn->mtime = time_now();
     }
     spin_unlock(&lock, f);
     return err ? err : (int64_t)len;
@@ -101,7 +100,7 @@ static int file_truncate_op(struct vnode *vn, uint64_t size) {
     if (!err) {
         if (size < vn->size) memset(rf->buf + size, 0, vn->size - size);
         vn->size = size;
-        vn->mtime = now_seconds();
+        vn->mtime = time_now();
     }
     spin_unlock(&lock, f);
     return err;
@@ -183,6 +182,50 @@ static int dir_unlink(struct vnode *dir, const char *name) {
     return 0;
 }
 
+static int dir_rename(struct vnode *odir, const char *oname, struct vnode *ndir, const char *nname) {
+    if (ndir->ops != &ramfs_dir_ops) return -EXDEV;
+    if (strlen(nname) > NAME_MAX) return -ENAMETOOLONG;
+    struct dirent_node *victim = 0;
+    uint64_t f = spin_lock(&lock);
+    struct dirent_node **op = (struct dirent_node **)&odir->data;
+    while (*op && strcmp((*op)->name, oname)) op = &(*op)->next;
+    struct dirent_node *e = *op;
+    int err = e ? 0 : -ENOENT;
+    struct dirent_node **np = (struct dirent_node **)&ndir->data;
+    while (!err && *np && strcmp((*np)->name, nname)) np = &(*np)->next;
+    if (!err && *np == e) goto out; // renamed onto itself
+    if (!err && *np) { // replace what is there, if the kinds agree
+        struct vnode *t = (*np)->vn;
+        if (t->type == VDIR && e->vn->type != VDIR) err = -EISDIR;
+        else if (t->type != VDIR && e->vn->type == VDIR) err = -ENOTDIR;
+        else if (t->type == VDIR && t->data) err = -ENOTEMPTY;
+        else if (t->mounted || e->vn->mounted) err = -EBUSY;
+        if (!err) {
+            victim = *np;
+            *np = victim->next;
+            ndir->size--;
+        }
+    }
+    if (!err) {
+        op = (struct dirent_node **)&odir->data; // removing the victim may have moved it
+        while (*op != e) op = &(*op)->next;
+        *op = e->next;
+        odir->size--;
+        memcpy(e->name, nname, strlen(nname) + 1);
+        e->next = 0;
+        struct dirent_node **tail = (struct dirent_node **)&ndir->data;
+        while (*tail) tail = &(*tail)->next;
+        *tail = e;
+        ndir->size++;
+        if (e->vn->type == VDIR) e->vn->parent = ndir;
+        e->vn->mtime = time_now();
+    }
+out:
+    spin_unlock(&lock, f);
+    kfree(victim); // its vnode stays, like dir_unlink
+    return err;
+}
+
 static const struct vnode_ops ramfs_file_ops = {
     .read = file_read_op,
     .write = file_write_op,
@@ -194,4 +237,5 @@ static const struct vnode_ops ramfs_dir_ops = {
     .readdir = dir_readdir,
     .create = dir_create,
     .unlink = dir_unlink,
+    .rename = dir_rename,
 };

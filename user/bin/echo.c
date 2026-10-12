@@ -1,7 +1,11 @@
-#include "../lib/ulib.h"
+// echo [-n] [text...]
+#include <stdio.h>
+#include <string.h>
 
 int main(int argc, char **argv) {
-    for (int i = 1; i < argc; i++) printf("%s%s", argv[i], i + 1 < argc ? " " : "");
-    printf("\n");
+    int i = 1, newline = 1;
+    if (i < argc && !strcmp(argv[i], "-n")) newline = 0, i++;
+    for (int first = i; i < argc; i++) printf("%s%s", i > first ? " " : "", argv[i]);
+    if (newline) putchar('\n');
     return 0;
 }
