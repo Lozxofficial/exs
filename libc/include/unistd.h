@@ -63,4 +63,5 @@ long sysconf(int name);
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE 30
 #define _SC_CLK_TCK 2
+#define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84

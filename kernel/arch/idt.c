@@ -106,12 +106,14 @@ void interrupt_dispatch(struct int_frame *f) {
         if (handlers[f->vector]) handlers[f->vector](f);
         pic_eoi(irq);
         sched_maybe_preempt();
+        if (f->cs & 3) proc_check_killed();
         return;
     }
     if (f->vector < 256 && handlers[f->vector]) {
         handlers[f->vector](f);
         lapic_eoi();
         sched_maybe_preempt();
+        if (f->cs & 3) proc_check_killed();
         return;
     }
     if (apic_active()) lapic_eoi();

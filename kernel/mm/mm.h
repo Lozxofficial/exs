@@ -51,6 +51,7 @@ uint64_t vmm_kernel_pml4(void);
 // The upper half (kernel) is shared by all of them.
 uint64_t vmm_new_space(void);
 void vmm_free_space(uint64_t pml4); // frees user pages and page tables
+uint64_t vmm_user_pages(uint64_t pml4); // private user pages mapped (for the system monitor)
 uint64_t vmm_clone_space(uint64_t pml4); // deep copy of user half (for fork)
 void vmm_switch(uint64_t pml4);
 

@@ -7,6 +7,8 @@
 #include "arch/cpu.h"
 #include "mm/mm.h"
 #include "lib/spinlock.h"
+#include "lib/errno.h"
+#include "lib/uaccess.h"
 
 extern void switch_context(uint64_t *save_rsp, uint64_t load_rsp);
 extern void kthread_trampoline(void);
@@ -15,6 +17,8 @@ static struct thread *run_head, *run_tail;
 static struct thread *sleepers;
 // Threads inside poll(): woken by any wake_all, or by the timer at their deadline.
 static struct wait_queue poll_waiters;
+// Threads in futex_wait(), each with its own address and deadline.
+static struct wait_queue futex_q;
 static void wake_list(struct wait_queue *wq);
 static struct thread *dead; // waiting for someone else's stack to free them
 static int next_tid = 1;
@@ -154,7 +158,7 @@ void schedule(void) {
         vmm_switch(next->proc->pml4);
         wrmsr(MSR_FS_BASE, next->fs_base);
     }
-    if (prev->state == T_DEAD && !prev->proc) {
+    if (prev->state == T_DEAD && (!prev->proc || prev->reap_self)) {
         prev->next = dead; // the idle thread frees it once we're off its stack
         dead = prev;
     }
@@ -172,8 +176,15 @@ noreturn void thread_exit(void) {
     panic("dead thread was scheduled");
 }
 
+static uint64_t idle_ticks;
+
+uint64_t sched_idle_ticks(void) { return idle_ticks; }
+
 void sched_tick(void) {
     uint64_t now = timer_ticks();
+    struct thread *cur = thread_current();
+    if (cur == this_cpu()->idle) idle_ticks++;
+    else if (cur->proc) cur->proc->cpu_ticks++;
     struct thread **pp = &sleepers;
     while (*pp) {
         struct thread *t = *pp;
@@ -190,6 +201,17 @@ void sched_tick(void) {
             wake_list(&poll_waiters);
             break;
         }
+    for (struct thread **fp = &futex_q.head; *fp;) {
+        struct thread *t = *fp;
+        if (t->wake_tick <= now) {
+            *fp = t->next;
+            t->wq = 0;
+            t->state = T_RUNNABLE;
+            enqueue(t);
+        } else {
+            fp = &t->next;
+        }
+    }
     this_cpu()->need_resched = 1; // 10 ms time slice
 }
 
@@ -206,14 +228,97 @@ void thread_sleep_ticks(uint64_t ticks) {
     sleepers = t;
     schedule();
     irq_restore(fl);
+    proc_check_killed();
 }
 
-void wait_on(struct wait_queue *wq) {
+void wait_on_uninterruptible(struct wait_queue *wq) {
     struct thread *t = thread_current();
     t->state = T_BLOCKED;
+    t->wq = wq;
     t->next = wq->head;
     wq->head = t;
     schedule();
+    t->wq = 0;
+}
+
+void wait_on(struct wait_queue *wq) {
+    wait_on_uninterruptible(wq);
+    proc_check_killed();
+}
+
+void kmutex_lock(struct kmutex *m) {
+    uint64_t fl = irq_save();
+    while (m->owner) wait_on_uninterruptible(&m->wq);
+    m->owner = thread_current();
+    irq_restore(fl);
+}
+
+void kmutex_unlock(struct kmutex *m) {
+    uint64_t fl = irq_save();
+    m->owner = 0;
+    wake_list(&m->wq);
+    irq_restore(fl);
+}
+
+int futex_wait(struct process *p, uint32_t *uaddr, uint32_t val, uint64_t deadline) {
+    struct thread *t = thread_current();
+    uint64_t fl = irq_save();
+    uint32_t now;
+    if (copy_from_user(&now, uaddr, 4)) {
+        irq_restore(fl);
+        return -EFAULT;
+    }
+    if (now != val) {
+        irq_restore(fl);
+        return -EAGAIN;
+    }
+    t->futex_proc = p;
+    t->futex_addr = (uint64_t)uaddr;
+    t->futex_woken = false;
+    t->wake_tick = deadline;
+    wait_on_uninterruptible(&futex_q);
+    bool woken = t->futex_woken;
+    irq_restore(fl);
+    proc_check_killed();
+    if (woken) return 0;
+    if (deadline != UINT64_MAX && timer_ticks() >= deadline) return -ETIMEDOUT;
+    return -EINTR;
+}
+
+int futex_wake(struct process *p, uint64_t uaddr, int n) {
+    uint64_t fl = irq_save();
+    int woken = 0;
+    for (struct thread **pp = &futex_q.head; *pp && woken < n;) {
+        struct thread *t = *pp;
+        if (t->futex_proc == p && t->futex_addr == uaddr) {
+            *pp = t->next;
+            t->wq = 0;
+            t->futex_woken = true;
+            t->state = T_RUNNABLE;
+            enqueue(t);
+            woken++;
+        } else {
+            pp = &t->next;
+        }
+    }
+    irq_restore(fl);
+    return woken;
+}
+
+void thread_interrupt(struct thread *t) {
+    uint64_t fl = irq_save();
+    if (t->state == T_BLOCKED) {
+        struct thread **pp = t->wq ? &t->wq->head : &sleepers;
+        for (; *pp; pp = &(*pp)->next)
+            if (*pp == t) {
+                *pp = t->next;
+                break;
+            }
+        t->wq = 0;
+        t->state = T_RUNNABLE;
+        enqueue(t);
+    }
+    irq_restore(fl);
 }
 
 void wait_any(uint64_t deadline) {
@@ -234,6 +339,7 @@ static void wake_list(struct wait_queue *wq) {
     wq->head = 0;
     while (t) {
         struct thread *n = t->next;
+        t->wq = 0;
         if (t->state == T_BLOCKED) {
             t->state = T_RUNNABLE;
             enqueue(t);

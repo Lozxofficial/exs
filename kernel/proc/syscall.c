@@ -92,7 +92,17 @@
 #define SYS_accept4 288
 #define SYS_pipe2 293
 // exs extensions, far from Linux's range
+#define SYS_clone 56
+#define SYS_madvise 28
+#define SYS_prctl 157
+#define SYS_tkill 200
+#define SYS_futex 202
+#define SYS_sched_getaffinity 204
+#define SYS_tgkill 234
+#define SYS_set_robust_list 273
+#define SYS_getrandom 318
 #define SYS_exs_proclist 1000
+#define SYS_exs_cpustat 1001
 
 #define AT_FDCWD -100
 #define SEEK_SET 0
@@ -128,11 +138,14 @@ static struct file *get_fd(int fd) {
 
 static int alloc_fd(struct file *f, int min) {
     struct process *p = cur();
+    uint64_t fl = irq_save(); // another thread may be allocating too
     for (int i = min; i < MAX_FDS; i++)
         if (!p->fds[i]) {
             p->fds[i] = f;
+            irq_restore(fl);
             return i;
         }
+    irq_restore(fl);
     return -EMFILE;
 }
 
@@ -899,7 +912,92 @@ static int64_t sys_sysinfo(void *ubuf) {
 struct exs_procinfo {
     int32_t pid, ppid, state, _pad;
     char name[32];
+    uint64_t cpu_ticks; // timer ticks (100 Hz) spent running
+    uint64_t mem_kib;   // private memory
 };
+
+// No signal handlers yet: termination signals end the process, the rest
+// (SIGCHLD, SIGWINCH, SIGCONT...) are ignored.
+static int64_t sys_kill_other(int pid, int sig) {
+    struct process *p = proc_find(pid);
+    if (!p || p->state != P_ALIVE) return -ESRCH;
+    if (sig < 0 || sig > 64) return -EINVAL;
+    if (pid == 1) return -EPERM;
+    bool fatal = sig == 1 || sig == 2 || sig == 3 || sig == 6 || sig == 9 || sig == 13 || sig == 14 || sig == 15;
+    if (!fatal) return 0;
+    if (!p->killed) p->killed = sig;
+    proc_interrupt(p);
+    return 0;
+}
+
+// exs_cpustat(&idle, &total): timer ticks idle and since boot.
+static int64_t sys_cpustat(uint64_t *idle, uint64_t *total) {
+    uint64_t v[2] = {sched_idle_ticks(), timer_ticks()};
+    if (copy_to_user(idle, &v[0], 8) < 0 || copy_to_user(total, &v[1], 8) < 0) return -EFAULT;
+    return 0;
+}
+
+// --- threads ---------------------------------------------------------------------------
+
+static int64_t sys_clone(struct int_frame *f, uint64_t flags, uint64_t sp, int *ptid, int *ctid, uint64_t tls) {
+    if ((flags & (CLONE_VM | CLONE_THREAD)) == (CLONE_VM | CLONE_THREAD))
+        return proc_clone_thread(f, flags, sp, ptid, ctid, tls);
+    if (flags & CLONE_VM && !(flags & CLONE_VFORK)) return -EINVAL; // shared memory without being a thread
+    if (sp) return -EINVAL;
+    return proc_fork(f); // fork and vfork (which just copies, like fork)
+}
+
+#define FUTEX_WAIT 0
+#define FUTEX_WAKE 1
+#define FUTEX_WAIT_BITSET 9
+#define FUTEX_WAKE_BITSET 10
+
+static int64_t sys_futex(uint32_t *uaddr, int op, uint32_t val, const int64_t *uts) {
+    int cmd = op & 0x7F; // without FUTEX_PRIVATE_FLAG and FUTEX_CLOCK_REALTIME
+    if (cmd == FUTEX_WAKE || cmd == FUTEX_WAKE_BITSET) return futex_wake(cur(), (uint64_t)uaddr, (int)val);
+    if (cmd != FUTEX_WAIT && cmd != FUTEX_WAIT_BITSET) return -ENOSYS;
+    uint64_t deadline = UINT64_MAX;
+    if (uts) {
+        int64_t ts[2];
+        if (copy_from_user(ts, uts, sizeof(ts))) return -EFAULT;
+        uint64_t hz = timer_hz(), now = timer_ticks();
+        uint64_t ticks = ts[0] * hz + (ts[1] * hz + 999999999) / 1000000000;
+        if (cmd == FUTEX_WAIT_BITSET) { // an absolute time on the monotonic (or real-time) clock
+            if (op & 256) ticks -= time_now() * hz - (now - now % hz); // CLOCK_REALTIME: shift to ticks
+            deadline = ticks;
+        } else {
+            deadline = now + ticks;
+        }
+        if (deadline <= now) deadline = now + 1;
+    }
+    return futex_wait(cur(), uaddr, val, deadline);
+}
+
+static uint64_t rng_state;
+static int64_t sys_getrandom(uint8_t *ubuf, uint64_t len) {
+    if (!rng_state) {
+        uint32_t lo, hi;
+        __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+        rng_state = ((uint64_t)hi << 32 | lo) ^ 0x9E3779B97F4A7C15ULL ^ (uint64_t)time_now() << 20;
+    }
+    uint8_t chunk[64];
+    uint64_t done = 0;
+    while (done < len) {
+        int n = len - done < sizeof(chunk) ? (int)(len - done) : (int)sizeof(chunk);
+        for (int i = 0; i < n; i++) { // xorshift64*, stirred with the time stamp counter
+            uint32_t lo, hi;
+            __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+            rng_state ^= rng_state >> 12;
+            rng_state ^= rng_state << 25;
+            rng_state ^= rng_state >> 27;
+            rng_state += lo;
+            chunk[i] = (uint8_t)((rng_state * 0x2545F4914F6CDD1DULL) >> 56);
+        }
+        if (copy_to_user(ubuf + done, chunk, n)) return -EFAULT;
+        done += n;
+    }
+    return (int64_t)len;
+}
 
 static int64_t sys_proclist(struct exs_procinfo *ubuf, int max) {
     if (max < 0 || !user_range_ok(ubuf, (uint64_t)max * sizeof(*ubuf), true)) return -EFAULT;
@@ -907,8 +1005,9 @@ static int64_t sys_proclist(struct exs_procinfo *ubuf, int max) {
     for (int pid = 1; pid < 32768 && n < max; pid++) {
         struct process *p = proc_find(pid);
         if (!p) continue;
-        struct exs_procinfo pi = {p->pid, p->parent ? p->parent->pid : 0, p->state, 0, {0}};
+        struct exs_procinfo pi = {p->pid, p->parent ? p->parent->pid : 0, p->state, 0, {0}, p->cpu_ticks, 0};
         memcpy(pi.name, p->name, sizeof(pi.name));
+        if (p->state == P_ALIVE) pi.mem_kib = vmm_user_pages(p->pml4) * 4;
         ubuf[n++] = pi;
     }
     return n;
@@ -963,10 +1062,22 @@ void syscall_dispatch(struct int_frame *f) {
         break;
     case SYS_fstat: r = sys_fstat(a, (void *)b); break;
     case SYS_lseek: r = sys_lseek(a, b, c); break;
-    case SYS_mmap: r = sys_mmap(a, b, c, d, e, g); break;
+    case SYS_mmap:
+        kmutex_lock(&cur()->mm_lock);
+        r = sys_mmap(a, b, c, d, e, g);
+        kmutex_unlock(&cur()->mm_lock);
+        break;
     case SYS_mprotect: r = 0; break; // permissions are fixed at map time for now
-    case SYS_munmap: r = sys_munmap(a, b); break;
-    case SYS_brk: r = sys_brk(a); break;
+    case SYS_munmap:
+        kmutex_lock(&cur()->mm_lock);
+        r = sys_munmap(a, b);
+        kmutex_unlock(&cur()->mm_lock);
+        break;
+    case SYS_brk:
+        kmutex_lock(&cur()->mm_lock);
+        r = sys_brk(a);
+        kmutex_unlock(&cur()->mm_lock);
+        break;
     case SYS_rt_sigaction:
     case SYS_rt_sigprocmask: r = 0; break; // signals come later; accept and ignore
     case SYS_ioctl: r = sys_ioctl(a, b, c); break;
@@ -993,8 +1104,38 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_fork:
     case SYS_vfork: r = proc_fork(f); break;
     case SYS_execve: r = sys_execve(f, (const char *)a, (char *const *)b, (char *const *)c); break;
-    case SYS_exit:
+    case SYS_exit: proc_thread_exit((a & 0xFF) << 8);
     case SYS_exit_group: proc_exit((a & 0xFF) << 8);
+    case SYS_clone: r = sys_clone(f, a, b, (int *)c, (int *)d, e); break;
+    case SYS_futex: r = sys_futex((uint32_t *)a, b, c, (const int64_t *)d); break;
+    case SYS_set_robust_list: r = 0; break; // robust mutexes are not supported
+    case SYS_madvise: r = 0; break;
+    case SYS_prctl:
+        if (a == 15) { // PR_SET_NAME
+            char name[16] = {0};
+            r = copy_from_user(name, (const void *)b, 15) ? -EFAULT : 0;
+            if (!r) snprintf(thread_current()->name, sizeof(thread_current()->name), "%s", name);
+        } else {
+            r = -EINVAL;
+        }
+        break;
+    case SYS_sched_getaffinity: { // one CPU
+        uint8_t mask[8] = {1};
+        r = b < 8 ? -EINVAL : copy_to_user((void *)c, mask, 8) ? -EFAULT : 8;
+        break;
+    }
+    case SYS_tkill:
+    case SYS_tgkill: { // signals go to the whole process; the thread id names it
+        bool tk = f->rax == SYS_tkill;
+        int tid = tk ? (int)a : (int)b, sig = tk ? (int)b : (int)c;
+        bool mine = false;
+        for (struct thread *t = cur()->threads; t; t = t->sibling) mine |= t->tid == tid;
+        if (!mine) r = -ESRCH;
+        else if (sig == 0) r = 0;
+        else proc_exit(sig & 0x7F);
+        break;
+    }
+    case SYS_getrandom: r = sys_getrandom((uint8_t *)a, b); break;
     case SYS_wait4: r = sys_wait4(a, (int *)b, c); break;
     case SYS_uname: r = sys_uname((void *)a); break;
     case SYS_fcntl: r = sys_fcntl(a, b, c); break;
@@ -1017,7 +1158,7 @@ void syscall_dispatch(struct int_frame *f) {
             if (b == 0) r = 0;
             else proc_exit(b & 0x7F); // no handlers yet: every signal is fatal
         } else {
-            r = proc_find(a) ? -ENOSYS : -ESRCH; // signalling other processes comes later
+            r = sys_kill_other(a, b);
         }
         break;
     case SYS_getcwd: r = sys_getcwd((char *)a, b); break;
@@ -1034,10 +1175,15 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_sysinfo: r = sys_sysinfo((void *)a); break;
     case SYS_arch_prctl: r = sys_arch_prctl(a, b); break;
     case SYS_getdents64: r = sys_getdents64(a, (uint8_t *)b, c); break;
-    case SYS_set_tid_address: r = thread_current()->tid; break;
+    case SYS_set_tid_address:
+        thread_current()->clear_tid = a;
+        r = thread_current()->tid;
+        break;
     case SYS_clock_gettime: r = sys_clock_gettime(a, (int64_t *)b); break;
     case SYS_exs_proclist: r = sys_proclist((struct exs_procinfo *)a, b); break;
+    case SYS_exs_cpustat: r = sys_cpustat((uint64_t *)a, (uint64_t *)b); break;
     default: r = -ENOSYS;
     }
     f->rax = r; // after a successful execve this is the new program's initial rax (0)
+    proc_check_killed();
 }

@@ -19,6 +19,7 @@ static inline long __syscall6(long n, long a, long b, long c, long d, long e, lo
 #define __sc2(n, a, b) __syscall6(n, (long)(a), (long)(b), 0, 0, 0, 0)
 #define __sc3(n, a, b, c) __syscall6(n, (long)(a), (long)(b), (long)(c), 0, 0, 0)
 #define __sc4(n, a, b, c, d) __syscall6(n, (long)(a), (long)(b), (long)(c), (long)(d), 0, 0)
+#define __sc6(n, a, b, c, d, e, f) __syscall6(n, (long)(a), (long)(b), (long)(c), (long)(d), (long)(e), (long)(f))
 
 // Turns a raw kernel result into the libc convention: -1 and errno.
 static inline long __ret(long r) {
@@ -42,5 +43,7 @@ enum {
     SYS_clock_gettime = 228, SYS_poll = 7, SYS_select = 23, SYS_socket = 41, SYS_connect = 42,
     SYS_accept = 43, SYS_sendto = 44, SYS_recvfrom = 45, SYS_sendmsg = 46, SYS_recvmsg = 47,
     SYS_shutdown = 48, SYS_bind = 49, SYS_listen = 50, SYS_getsockname = 51, SYS_getpeername = 52,
-    SYS_socketpair = 53, SYS_setsockopt = 54, SYS_getsockopt = 55, SYS_accept4 = 288, SYS_pipe2 = 293, SYS_exit_group = 231, SYS_exs_proclist = 1000,
+    SYS_socketpair = 53, SYS_setsockopt = 54, SYS_getsockopt = 55, SYS_accept4 = 288, SYS_pipe2 = 293, SYS_exit_group = 231, SYS_arch_prctl = 158, SYS_gettid = 186, SYS_futex = 202, SYS_set_tid_address = 218, SYS_tgkill = 234,
+    SYS_getrandom = 318, SYS_prctl = 157, SYS_madvise = 28, SYS_clone = 56, SYS_getrusage = 98,
+    SYS_exs_proclist = 1000, SYS_exs_cpustat = 1001,
 };

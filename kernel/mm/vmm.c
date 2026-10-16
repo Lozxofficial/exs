@@ -141,6 +141,23 @@ static void free_level(uint64_t phys, int level) {
     pmm_free(phys);
 }
 
+static uint64_t count_level(uint64_t phys, int level) {
+    uint64_t *t = table(phys), n = 0;
+    for (int i = 0; i < 512; i++) {
+        if (!(t[i] & PTE_P)) continue;
+        if (level > 1) n += count_level(t[i], level - 1);
+        else if (!(t[i] & PTE_SHARED)) n++;
+    }
+    return n;
+}
+
+uint64_t vmm_user_pages(uint64_t pml4) {
+    uint64_t *t = table(pml4), n = 0;
+    for (int i = 0; i < 256; i++)
+        if (t[i] & PTE_P) n += count_level(t[i], 3);
+    return n;
+}
+
 void vmm_free_space(uint64_t pml4) {
     uint64_t *t = table(pml4);
     for (int i = 0; i < 256; i++)

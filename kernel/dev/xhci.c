@@ -89,8 +89,9 @@ struct usb_hid {
     int slot, dci, len;
     bool mouse;
     struct ring ring;
-    uint8_t *buf;
+    uint8_t *buf; // HID_BUFS report buffers of 64 bytes, all queued at once
     uint64_t buf_phys;
+    int done; // the buffer the next completion fills (they complete in order)
     // keyboards (boot protocol)
     uint8_t prev[8];
     uint8_t held_key; // for key repeat
@@ -265,8 +266,12 @@ static const uint8_t usage_keys[0x66] = {
 // Modifier bits of the boot report: left ctrl, shift, alt, meta, then right.
 static const uint8_t modifier_keys[8] = {29, 42, 56, 125, 97, 54, 100, 126};
 
-static void hid_queue(struct usb_hid *h) {
-    ring_push(&h->ring, h->buf_phys, h->len, (TRB_NORMAL << 10) | TRB_IOC);
+// Several transfers stay queued so a burst of reports (fast typing while the
+// poll thread is behind) is not limited to one per poll.
+#define HID_BUFS 8
+
+static void hid_queue(struct usb_hid *h, int i) {
+    ring_push(&h->ring, h->buf_phys + i * 64, h->len, (TRB_NORMAL << 10) | TRB_IOC);
     h->hc->db[h->slot] = h->dci;
 }
 
@@ -344,11 +349,15 @@ static void hid_event(struct xhci *hc, struct trb *ev) {
         if (h->slot != (int)slot || h->dci != (int)dci) continue;
         uint32_t cc = ev->status >> 24;
         int got = h->len - (int)(ev->status & 0xFFFFFF); // the event holds the bytes not transferred
+        uint8_t *buf = h->buf + h->done * 64;
         if (cc == CC_SUCCESS || cc == CC_SHORT_PACKET) {
-            if (h->mouse) mouse_report(h, h->buf, got);
-            else kbd_report(h, h->buf);
+            if (h->mouse) mouse_report(h, buf, got);
+            else kbd_report(h, buf);
+        } else {
+            kprintf("xhci: slot %u endpoint %u: transfer failed, code %u\n", slot, dci, cc);
         }
-        hid_queue(h);
+        hid_queue(h, h->done);
+        h->done = (h->done + 1) % HID_BUFS;
     }
 }
 
@@ -428,11 +437,11 @@ struct hid_iface {
 // Collects the HID interfaces with an interrupt-IN endpoint.
 static int find_hids(const uint8_t *cfg, int len, struct hid_iface *out, int max) {
     int n = 0;
-    struct hid_iface cur = {-1};
+    struct hid_iface cur = {.iface = -1};
     for (int off = 0; off + 2 <= len && cfg[off]; off += cfg[off]) {
         const uint8_t *d = cfg + off;
         if (d[1] == 4) { // interface
-            cur = (struct hid_iface){-1};
+            cur = (struct hid_iface){.iface = -1};
             if (d[5] == 3) cur = (struct hid_iface){d[2], d[6], d[7], 0, -1, 0, 0};
         } else if (d[1] == 0x21 && cur.iface >= 0 && off + 9 <= len) { // HID descriptor
             cur.report_len = d[7] | (d[8] << 8);
@@ -500,7 +509,7 @@ static void setup_hid(struct xhci *hc, struct usb_dev *d, const struct hid_iface
     }
     h->next = hc->hids;
     hc->hids = h;
-    hid_queue(h);
+    for (int i = 0; i < HID_BUFS; i++) hid_queue(h, i);
     kprintf("usb: %s on port %d\n", keyboard ? "keyboard" : h->x.abs ? "tablet" : "mouse", d->port);
 }
 

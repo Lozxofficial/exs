@@ -1,6 +1,8 @@
 // Error numbers: the Linux values, which the exs kernel uses too.
 #pragma once
-extern int errno;
+// Each thread has its own.
+int *__errno_location(void);
+#define errno (*__errno_location())
 
 #define EPERM 1
 #define ENOENT 2

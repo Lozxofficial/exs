@@ -88,6 +88,7 @@ int kill(pid_t pid, int sig) { return __ret(__sc2(SYS_kill, pid, sig)); }
 int uname(struct utsname *u) { return __ret(__sc1(SYS_uname, u)); }
 int sysinfo(struct sysinfo *si) { return __ret(__sc1(SYS_sysinfo, si)); }
 int exs_proclist(struct exs_procinfo *buf, int max) { return __ret(__sc2(SYS_exs_proclist, buf, max)); }
+int exs_cpustat(uint64_t *idle, uint64_t *total) { return __ret(__sc2(SYS_exs_cpustat, idle, total)); }
 int gethostname(char *name, size_t len) {
     struct utsname u;
     if (uname(&u) < 0) return -1;
@@ -100,7 +101,8 @@ long sysconf(int name) {
     switch (name) {
     case _SC_PAGESIZE: return 4096;
     case _SC_CLK_TCK: return 100;
-    case _SC_NPROCESSORS_ONLN: return 1;
+    case _SC_NPROCESSORS_ONLN:
+    case _SC_NPROCESSORS_CONF: return 1;
     }
     errno = EINVAL;
     return -1;

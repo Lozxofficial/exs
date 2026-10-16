@@ -97,7 +97,7 @@ static size_t request_size(size_t n) {
     return s < MIN_BLOCK ? MIN_BLOCK : s;
 }
 
-void *malloc(size_t n) {
+static void *m_malloc(size_t n) {
     size_t need = request_size(n);
     if (!need) {
         errno = ENOMEM;
@@ -136,7 +136,7 @@ void *malloc(size_t n) {
     return 0;
 }
 
-void free(void *p) {
+static void m_free(void *p) {
     if (!p) return;
     struct block *b = (struct block *)((char *)p - HDR);
     if (b->size & MMAPPED) {
@@ -156,10 +156,10 @@ void *calloc(size_t n, size_t size) {
     return p;
 }
 
-void *realloc(void *p, size_t n) {
-    if (!p) return malloc(n);
+static void *m_realloc(void *p, size_t n) {
+    if (!p) return m_malloc(n);
     if (!n) {
-        free(p);
+        m_free(p);
         return 0;
     }
     struct block *b = (struct block *)((char *)p - HDR);
@@ -195,10 +195,10 @@ void *realloc(void *p, size_t n) {
             return p;
         }
     }
-    void *q = malloc(n);
+    void *q = m_malloc(n);
     if (!q) return 0;
     memcpy(q, p, have < n ? have : n);
-    free(p);
+    m_free(p);
     return q;
 }
 
@@ -212,13 +212,13 @@ void *reallocarray(void *p, size_t n, size_t size) {
 
 // Over-allocates and returns an aligned pointer inside; the block before it
 // is split off and freed so free() works on the result.
-void *aligned_alloc(size_t align, size_t n) {
-    if (align <= 16) return malloc(n);
+static void *m_aligned_alloc(size_t align, size_t n) {
+    if (align <= 16) return m_malloc(n);
     if (align & (align - 1)) {
         errno = EINVAL;
         return 0;
     }
-    char *raw = malloc(n + align + MIN_BLOCK);
+    char *raw = m_malloc(n + align + MIN_BLOCK);
     if (!raw) return 0;
     struct block *b = (struct block *)(raw - HDR);
     if (b->size & MMAPPED || (uintptr_t)raw % align == 0) {
@@ -245,4 +245,36 @@ int posix_memalign(void **out, size_t align, size_t n) {
     if (!p) return ENOMEM;
     *out = p;
     return 0;
+}
+
+// Threads share the heap: one lock around it.
+#include "pthread_impl.h"
+static volatile int heap_lock;
+
+void *malloc(size_t n) {
+    __lock(&heap_lock);
+    void *p = m_malloc(n);
+    __unlock(&heap_lock);
+    return p;
+}
+
+void free(void *p) {
+    if (!p) return;
+    __lock(&heap_lock);
+    m_free(p);
+    __unlock(&heap_lock);
+}
+
+void *realloc(void *p, size_t n) {
+    __lock(&heap_lock);
+    void *q = m_realloc(p, n);
+    __unlock(&heap_lock);
+    return q;
+}
+
+void *aligned_alloc(size_t align, size_t n) {
+    __lock(&heap_lock);
+    void *p = m_aligned_alloc(align, n);
+    __unlock(&heap_lock);
+    return p;
 }

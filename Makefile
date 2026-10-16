@@ -48,9 +48,9 @@ KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 -g $(WARN) \
 # friends); programs are built hosted against its headers.
 LIBC_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 $(WARN) \
     -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
-    -nostdlibinc -isystem libc/include -MMD -MP
+    -nostdlibinc -isystem libc/include -MD -MP
 USER_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 $(WARN) \
-    -fno-stack-protector -fno-pic -fno-pie -nostdlibinc -isystem libc/include -MMD -MP
+    -fno-stack-protector -fno-pic -fno-pie -nostdlibinc -isystem libc/include -MD -MP
 USER_LDFLAGS := -static -nostdlib -e _start --image-base=0x400000 -z max-page-size=0x1000
 
 BOOT_SRCS   := $(wildcard boot/*.c)
@@ -72,7 +72,7 @@ TEST_DISKS := $(BUILD)/disks/nvme.img $(BUILD)/disks/sata.img
 TEST_DISK_FLAGS := \
     -drive file=$(BUILD)/disks/nvme.img,format=raw,if=none,id=nv -device nvme,serial=exs1,drive=nv \
     -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1
-TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
 
 .PHONY: all run run-nographic test test-ps2 img clean check-ovmf
 .SECONDARY:
@@ -85,6 +85,14 @@ USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/b
 PKG_OBJS      := $(patsubst user/pkg/%.c,$(BUILD)/user/pkg/%.o,$(wildcard user/pkg/*.c))
 PKG_BINS      := $(patsubst packages/%.c,$(BUILD)/pkgbin/%,$(wildcard packages/*/src/*.c))
 REPO_INDEX    := $(ESP)/repo/INDEX
+# the desktop: the UI toolkit library, the display server and the apps
+UI_SRCS       := $(wildcard ui/src/*.c ui/fonts/*.c)
+UI_OBJS       := $(patsubst %.c,$(BUILD)/%.o,$(UI_SRCS))
+UI_LIB        := $(BUILD)/sysroot/lib/libexsui.a
+UI_CFLAGS      = $(USER_CFLAGS) -I ui/include -I ui/fonts
+EXSD_OBJS     := $(patsubst %.c,$(BUILD)/%.o,$(wildcard desktop/exsd/*.c))
+DESKTOP_APPS  := $(patsubst desktop/apps/%.c,$(BUILD)/rootfs/bin/%,$(wildcard desktop/apps/*.c))
+DESKTOP_PROGS := $(BUILD)/rootfs/bin/exsd $(DESKTOP_APPS)
 ROOTFS_FILES  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f))
 
 all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(ESP)/kernel.elf $(ESP)/initrd.tar $(REPO_INDEX)
@@ -144,6 +152,29 @@ $(BUILD)/rootfs/bin/pkg: $(PKG_OBJS) $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(PKG_OBJS) $(LIBC)
 
+# --- the desktop ---
+
+$(BUILD)/ui/%.o: ui/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(UI_CFLAGS) -c $< -o $@
+
+$(UI_LIB): $(UI_OBJS)
+	@mkdir -p $(dir $@)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+$(BUILD)/desktop/%.o: desktop/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(UI_CFLAGS) -c $< -o $@
+
+$(BUILD)/rootfs/bin/exsd: $(EXSD_OBJS) $(CRT0) $(UI_LIB) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(EXSD_OBJS) $(UI_LIB) $(LIBC)
+
+$(DESKTOP_APPS): $(BUILD)/rootfs/bin/%: $(BUILD)/desktop/apps/%.o $(CRT0) $(UI_LIB) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(UI_LIB) $(LIBC)
+
 # --- packages and the repository ---
 
 $(BUILD)/pkgobj/%.o: packages/%.c
@@ -168,7 +199,7 @@ $(BUILD)/rootfs/%: rootfs/%
 	@mkdir -p $(dir $@)
 	cp $< $@
 
-$(ESP)/initrd.tar: $(USER_PROGS) $(ROOTFS_FILES)
+$(ESP)/initrd.tar: $(USER_PROGS) $(DESKTOP_PROGS) $(ROOTFS_FILES)
 	@mkdir -p $(dir $@)
 	tar --format=ustar --owner=0 --group=0 -cf $@ -C $(BUILD)/rootfs --exclude=./bin .
 	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs ./bin
@@ -241,7 +272,8 @@ img: all
 	mcopy -s -i $(BUILD)/exs.img@@1M $(ESP)/repo ::/
 	@echo "wrote $(BUILD)/exs.img"
 
--include $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS))
+-include $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(UI_OBJS:.o=.d) $(EXSD_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/desktop/apps/%.d,$(DESKTOP_APPS)) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS)) \
+    $(patsubst $(BUILD)/pkgbin/%,$(BUILD)/pkgobj/%.d,$(PKG_BINS))
 
 clean:
 	rm -rf $(BUILD)

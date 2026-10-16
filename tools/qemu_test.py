@@ -18,9 +18,11 @@ import tempfile
 import time
 
 KEYS = {" ": "spc", "\n": "ret", "-": "minus", ".": "dot", "/": "slash", "'": "apostrophe",
-        ",": "comma", ";": "semicolon", "=": "equal", "\\": "backslash"}
+        ",": "comma", ";": "semicolon", "=": "equal", "\\": "backslash",
+        "[": "bracket_left", "]": "bracket_right", "`": "grave_accent"}
 SHIFTED = {">": "dot", "<": "comma", '"': "apostrophe", "_": "minus", ":": "semicolon", "|": "backslash",
-           "*": "8", "^": "6", "+": "equal", "(": "9", ")": "0", "&": "7", "%": "5", "$": "4"}
+           "*": "8", "^": "6", "+": "equal", "(": "9", ")": "0", "&": "7", "%": "5", "$": "4",
+           "!": "1", "@": "2", "#": "3", "?": "slash", "~": "grave_accent", "{": "bracket_left", "}": "bracket_right"}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -116,20 +118,33 @@ class Machine:
         for typed, expect, label in checks:
             self.qmp.type(typed)
             if "{" not in typed:
-                self.pos = wait_for(self.log, typed.rstrip("\n"), self.pos)  # the shell has drawn the line
+                # the line followed by the newline of Enter: the redraw after the last
+                # letter already shows the whole line and a prompt, so it is not enough
+                nl = typed.endswith("\n")
+                self.pos = wait_for(self.log, typed.rstrip("\n") + ("\n" if nl else ""), self.pos) - nl
             if expect:
                 self.pos = wait_for(self.log, expect, self.pos)
             self.pos = wait_for(self.log, "$ ", self.pos)
             if label:
                 passed.append(label)
 
-    def screenshot(self, out):
-        ppm = os.path.join(out, "screen.ppm")
+    def click(self, x, y, width=1280, height=800):
+        """Moves the USB tablet to (x, y) and clicks the left button."""
+        self.qmp.cmd("input-send-event", events=[
+            {"type": "abs", "data": {"axis": "x", "value": x * 32767 // (width - 1)}},
+            {"type": "abs", "data": {"axis": "y", "value": y * 32767 // (height - 1)}}])
+        time.sleep(0.1)
+        for down in (True, False):
+            self.qmp.cmd("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
+            time.sleep(0.1)
+
+    def screenshot(self, out, name="screen"):
+        ppm = os.path.join(out, f"{name}.ppm")
         self.qmp.cmd("screendump", filename=os.path.abspath(ppm))
         time.sleep(0.5)
         try:
             from PIL import Image
-            Image.open(ppm).save(os.path.join(out, "screen.png"))
+            Image.open(ppm).save(os.path.join(out, f"{name}.png"))
         except ImportError:
             pass
 
@@ -209,6 +224,31 @@ IPC = [
     ("ipctest\n", "ipctest: all passed", "shared memory, local sockets, poll and pseudo-terminals"),
 ]
 
+THREADS = [
+    ("threadtest\n", "threadtest: all passed", "threads, locks, condition variables and thread-local storage"),
+]
+
+def desktop(m, out, passed):
+    """Starts the desktop with the widget gallery, types and clicks in it,
+    then leaves with Ctrl+Alt+Backspace."""
+    m.qmp.type("exsd gallery\n")
+    m.pos = wait_for(m.log, "gallery: window shown", m.pos)
+    passed.append("the desktop starts and an app opens a window")
+    m.qmp.type("exs\n")  # the name box has the focus
+    m.pos = wait_for(m.log, "gallery: Hello, exs!", m.pos)
+    passed.append("typing reaches the focused text box")
+    if "tablet on port" in read_log(m.log):
+        m.qmp.type("2")
+        m.click(760, 182)  # the Say hello button
+        m.pos = wait_for(m.log, "gallery: Hello, exs2!", m.pos)
+        passed.append("a mouse click presses a button")
+    time.sleep(1)
+    m.screenshot(out, "desktop")
+    m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
+    m.pos = wait_for(m.log, "$ ", m.pos)
+    m.run([("echo back in the console\n", "\nback in the console\n", "Ctrl+Alt+Backspace leaves the desktop")], passed)
+
+
 AFTER_REBOOT = [
     ("pkg list\n", "hexdump", "installed packages are still there after a reboot"),
     ("calc 6*7\n", "\n42\n", "installed programs still run after a reboot"),
@@ -227,7 +267,10 @@ def main():
         m = Machine(args.qemu, args.out, "serial")
         try:
             for g in args.only.split(","):
-                m.run(globals()[g.upper()], passed)
+                if g == "desktop":
+                    desktop(m, args.out, passed)
+                else:
+                    m.run(globals()[g.upper()], passed)
         finally:
             m.stop()
         for p in passed:
@@ -236,7 +279,8 @@ def main():
     m = Machine(args.qemu, args.out, "serial")
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + IPC + PACKAGES, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + IPC + THREADS + PACKAGES, passed)
+        desktop(m, args.out, passed)
         m.qmp.type("pkg list -a")  # leave a listing on screen for the screenshot
         m.qmp.type("\n")
         time.sleep(2)

@@ -1,7 +1,9 @@
 # exs
 
 A from-scratch x86_64 operating system: our own UEFI bootloader, kernel, C
-library and package manager in C, with a window manager to come.
+library, package manager and desktop in C.
+
+![The exs desktop](screenshot-desktop.png)
 
 ## Status
 
@@ -105,11 +107,52 @@ There is no network stack yet, so repositories come from disks.
 The sample packages are `hello`, `grep`, `hexdump`, `calc`, `fortune` and
 `fortune-data`.
 
+**Step 4 (in progress):** a desktop. The window server, the C UI toolkit and
+the first apps are done; Kotlin/Native support is next.
+
+### The desktop
+
+Type `exsd` at the shell to start it (`exsd files` starts it with another
+app). It opens with a terminal. The **exs** button (or the Meta key) opens
+the app menu, the taskbar switches between windows, and Ctrl+Alt+Backspace
+returns to the text console.
+
+- **exsd** is the window server and window manager in one process. It takes
+  over the framebuffer (`/dev/fb0`) and input (`/dev/events`), composites
+  windows with drop shadows over the wallpaper, draws title bars, the
+  taskbar and the cursor, and only redraws what changed. Windows move by
+  their title bar, resize from any edge, maximize on a double click and
+  minimize to the taskbar. Alt+Tab cycles windows, Alt+F4 closes one,
+  Ctrl+Alt+T opens a terminal.
+- **Apps** connect to it over a local socket (`exsd`). Each window's pixels
+  live in shared memory (`/dev/shm`), so drawing never goes through the
+  server; the app only says which part changed. The protocol is in
+  `ui/include/exs_wire.h`.
+- **exsui** (`ui/`, `libexsui.a`) is the toolkit apps use: windows, an event
+  loop with timers and file watches, boxes that lay out their children,
+  labels, buttons, checkboxes, text boxes, a multi-line editor with
+  selection and clipboard, lists, progress bars, canvases you draw on, and
+  message, question and text-entry dialogs. Text is anti-aliased Inter and
+  DejaVu Sans Mono, pre-rendered into C files by `tools/genuifont.py`.
+- **Apps:** Terminal (VT100/xterm, colours, scrollback, selection copies,
+  middle click pastes), Files (browse, open, make, rename and delete), Text
+  Editor (Ctrl+S, Ctrl+O, Ctrl+N), System Monitor (CPU and memory graphs,
+  per-process CPU and memory, End process) and a Widget Gallery.
+  Each is one file in `desktop/apps/`; `rootfs/etc/desktop/apps` lists
+  what the menu shows.
+
+The kernel gained what the desktop needed: a framebuffer device that apps
+can map, an input event device for keyboards, mice (PS/2 with wheel, USB
+boot mice and HID report parsing, so QEMU's USB tablet works) and their
+buttons, shared memory, Unix domain sockets, `poll`/`select`, non-blocking
+I/O, pseudo-terminals, shared `mmap`, per-process CPU and memory accounting,
+and `kill` for other processes (fatal signals only; there are no handlers yet).
+
 Known limits, to address as later steps need them: one CPU core; disk and USB
 I/O are polled; no USB hubs or hot-plug; no USB storage, so on real hardware
-the boot stick (and its repository) is not readable yet; no networking; no
-signals (Ctrl+C only clears the line); no file permissions or users; `mmap`
-is anonymous only; programs are linked statically.
+the boot stick (and its repository) is not readable yet; no networking;
+signals can end a process but not be handled (Ctrl+C only clears the line);
+no threads yet; no file permissions or users; programs are linked statically.
 
 ## Build and run
 
@@ -118,7 +161,7 @@ On CachyOS / Arch:
 ```sh
 sudo pacman -S --needed clang lld llvm make qemu-desktop edk2-ovmf mtools python
 make run        # QEMU window, serial log in the terminal
-make test       # headless boot test: types commands over a USB keyboard, checks the output, reboots once
+make test       # headless boot test: types commands over a USB keyboard, checks the output, starts the desktop and clicks in it, reboots once
 make test-ps2   # the same checks typing on the PS/2 keyboard
 ```
 
@@ -142,12 +185,15 @@ hubs on motherboards) do not yet.
 | `kernel/arch/` | GDT/IDT, interrupt and syscall entry, ACPI, APIC, PIC/PIT, timer |
 | `kernel/mm/` | physical pages, page tables, heap |
 | `kernel/proc/` | scheduler, processes, ELF loader, system calls |
-| `kernel/fs/` | VFS, ramfs, initrd (tar) unpacker, FAT |
-| `kernel/dev/` | console, terminal, PS/2, serial, PCI, block layer, AHCI, NVMe, xHCI |
+| `kernel/fs/` | VFS, ramfs, initrd (tar) unpacker, FAT, pipes, shared memory, Unix sockets |
+| `kernel/dev/` | console, terminals and ptys, framebuffer and input devices, PS/2, serial, PCI, block layer, AHCI, NVMe, xHCI |
 | `libc/` | the C library: `include/` headers, `src/` implementation |
 | `user/bin/` | base programs (one `.c` file each) |
 | `user/pkg/` | the package manager |
 | `packages/` | sample packages, built into the repository |
+| `ui/` | the exsui toolkit (`include/exsui.h`), drawing (`exs_gfx.h`), the window protocol (`exs_wire.h`), fonts |
+| `desktop/exsd/` | the window server: compositing, window management, taskbar, menu |
+| `desktop/apps/` | desktop apps (one `.c` file each) |
 | `rootfs/` | extra files copied into the initrd |
 | `tools/` | font generator, GPT image maker, repository builder, QEMU boot test |
 

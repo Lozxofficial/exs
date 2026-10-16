@@ -1,9 +1,14 @@
-// Processes: creation, fork, exec, exit and wait.
-// Each process has one thread for now; clone() for threads comes later.
+// Processes: creation, fork, exec, exit and wait, and the threads in them.
+//
+// A process's first thread has the process's pid as its tid; clone() adds
+// threads that share everything. exit_group() (or a kill, or a fault) ends
+// them all: the thread that does it interrupts the others, waits until they
+// are gone, then tears the process down.
 #include "proc/sched.h"
 #include "arch/cpu.h"
 #include "fs/vfs.h"
 #include "lib/errno.h"
+#include "lib/uaccess.h"
 #include "mm/mm.h"
 
 #define MMAP_BASE 0x0000100000000000ULL
@@ -38,6 +43,91 @@ struct process *proc_find(int pid) {
 }
 
 void proc_init(void) {}
+
+static void add_thread(struct process *p, struct thread *t) {
+    uint64_t fl = irq_save();
+    t->proc = p;
+    t->sibling = p->threads;
+    p->threads = t;
+    p->nthreads++;
+    p->thread = t;
+    irq_restore(fl);
+}
+
+void proc_interrupt(struct process *p) {
+    uint64_t fl = irq_save();
+    for (struct thread *t = p->threads; t; t = t->sibling)
+        if (t != thread_current()) thread_interrupt(t);
+    irq_restore(fl);
+}
+
+// Asks the other threads to exit and waits until they have.
+static void end_other_threads(struct process *p) {
+    struct thread *self = thread_current();
+    p->exiting = true;
+    p->exiter = self;
+    while (p->nthreads > 1) {
+        proc_interrupt(p);
+        uint64_t fl = irq_save();
+        if (p->nthreads > 1) wait_on_uninterruptible(&p->thread_wait);
+        irq_restore(fl);
+    }
+}
+
+// The calling thread leaves its process (which has other threads left).
+static noreturn void thread_leave(void) {
+    struct thread *t = thread_current();
+    struct process *p = t->proc;
+    if (t->clear_tid) {
+        uint32_t zero = 0;
+        if (copy_to_user((void *)t->clear_tid, &zero, 4) == 0) futex_wake(p, t->clear_tid, 1);
+    }
+    irq_disable();
+    for (struct thread **pp = &p->threads; *pp; pp = &(*pp)->sibling)
+        if (*pp == t) {
+            *pp = t->sibling;
+            break;
+        }
+    p->nthreads--;
+    if (p->thread == t) p->thread = p->threads;
+    wake_all(&p->thread_wait);
+    t->reap_self = true;
+    t->state = T_DEAD;
+    schedule();
+    panic("exited thread was scheduled");
+}
+
+noreturn void proc_thread_exit(int status) {
+    struct process *p = thread_current()->proc;
+    if (p->nthreads > 1 && !(p->exiting && p->exiter == thread_current())) thread_leave();
+    proc_exit(status);
+}
+
+int proc_clone_thread(struct int_frame *frame, uint64_t flags, uint64_t sp, int *ptid, int *ctid, uint64_t tls) {
+    struct process *p = thread_current()->proc;
+    if (p->exiting) return -EAGAIN;
+    struct int_frame f = *frame;
+    f.rax = 0; // clone() returns 0 in the new thread
+    if (sp) f.rsp = sp;
+    struct thread *t = uthread_create(p->name, &f);
+    if (!t) return -ENOMEM;
+    t->tid = __atomic_fetch_add(&next_pid, 1, __ATOMIC_RELAXED); // tids and pids share one space
+    t->fs_base = flags & CLONE_SETTLS ? tls : thread_current()->fs_base;
+    if (flags & CLONE_CHILD_CLEARTID) t->clear_tid = (uint64_t)ctid;
+    __asm__ volatile("fxsave %0" : "=m"(t->fpu));
+    int tid = t->tid;
+    if ((flags & CLONE_PARENT_SETTID) && copy_to_user(ptid, &tid, 4)) {
+        thread_free(t);
+        return -EFAULT;
+    }
+    if ((flags & CLONE_CHILD_SETTID) && copy_to_user(ctid, &tid, 4)) {
+        thread_free(t);
+        return -EFAULT;
+    }
+    add_thread(p, t);
+    thread_make_runnable(t);
+    return tid;
+}
 
 static struct process *proc_alloc(const char *name) {
     struct process *p = kzalloc(sizeof(*p));
@@ -79,9 +169,10 @@ struct process *proc_spawn_init(const char *path) {
     p->brk_start = p->brk;
 
     struct int_frame f = user_frame(entry, sp);
-    p->thread = uthread_create(p->name, &f);
-    if (!p->thread) panic("out of memory creating init");
-    p->thread->proc = p;
+    struct thread *t = uthread_create(p->name, &f);
+    if (!t) panic("out of memory creating init");
+    t->tid = p->pid;
+    add_thread(p, t);
     init_proc = p;
     link_proc(p);
     thread_make_runnable(p->thread);
@@ -99,15 +190,16 @@ int proc_fork(struct int_frame *frame) {
     }
     struct int_frame f = *frame;
     f.rax = 0; // fork() returns 0 in the child
-    child->thread = uthread_create(child->name, &f);
-    if (!child->thread) {
+    struct thread *t = uthread_create(child->name, &f);
+    if (!t) {
         vmm_free_space(child->pml4);
         kfree(child);
         return -ENOMEM;
     }
-    child->thread->proc = child;
-    child->thread->fs_base = thread_current()->fs_base;
-    __asm__ volatile("fxsave %0" : "=m"(child->thread->fpu)); // the parent's live FPU state
+    t->tid = child->pid;
+    t->fs_base = thread_current()->fs_base;
+    __asm__ volatile("fxsave %0" : "=m"(t->fpu)); // the parent's live FPU state
+    add_thread(child, t); // only the calling thread is copied
 
     child->parent = parent;
     child->cwd = parent->cwd;
@@ -130,6 +222,12 @@ int proc_execve(struct int_frame *frame, const char *path, char *const argv[], c
     uint64_t pml4, entry, sp, brk;
     int err = elf_load(path, argv, envp, &pml4, &entry, &sp, &brk);
     if (err) return err;
+    if (p->nthreads > 1) { // the new program starts with just this thread
+        end_other_threads(p);
+        p->exiting = false;
+        p->exiter = 0;
+    }
+    thread_current()->clear_tid = 0;
 
     uint64_t old = p->pml4;
     p->pml4 = pml4;
@@ -150,9 +248,24 @@ int proc_execve(struct int_frame *frame, const char *path, char *const argv[], c
     return 0;
 }
 
+void proc_check_killed(void) {
+    struct thread *t = thread_current();
+    struct process *p = t->proc;
+    if (!p) return;
+    if (p->exiting) {
+        if (p->exiter != t) thread_leave(); // another thread is ending the process
+        return;
+    }
+    if (p->killed) proc_exit(p->killed); // wait status: terminated by that signal
+}
+
 noreturn void proc_exit(int status) {
-    struct process *p = thread_current()->proc;
+    struct thread *self = thread_current();
+    struct process *p = self->proc;
+    if (p->exiting && p->exiter != self) thread_leave(); // someone else is already at it
     if (p == init_proc) panic("init exited with status 0x%x", status);
+    end_other_threads(p);
+    p->thread = self;
 
     for (int i = 0; i < MAX_FDS; i++)
         if (p->fds[i]) {
@@ -176,7 +289,7 @@ noreturn void proc_exit(int status) {
     p->state = P_ZOMBIE;
     if (p->parent) wake_all(&p->parent->child_wait);
     if (orphan_zombies) wake_all(&init_proc->child_wait);
-    thread_current()->state = T_DEAD;
+    self->state = T_DEAD;
     schedule();
     irq_restore(fl);
     panic("exited process was scheduled");
