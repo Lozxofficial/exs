@@ -1,7 +1,7 @@
 # exs
 
 A from-scratch x86_64 operating system: our own UEFI bootloader, kernel, C
-library, package manager and desktop in C.
+library, package manager and desktop in C, with apps in C or Kotlin.
 
 ![The exs desktop](screenshot-desktop.png)
 
@@ -107,8 +107,7 @@ There is no network stack yet, so repositories come from disks.
 The sample packages are `hello`, `grep`, `hexdump`, `calc`, `fortune` and
 `fortune-data`.
 
-**Step 4 (in progress):** a desktop. The window server, the C UI toolkit and
-the first apps are done; Kotlin/Native support is next.
+**Step 4 done:** a desktop, threads, and Kotlin apps.
 
 ### The desktop
 
@@ -148,11 +147,81 @@ buttons, shared memory, Unix domain sockets, `poll`/`select`, non-blocking
 I/O, pseudo-terminals, shared `mmap`, per-process CPU and memory accounting,
 and `kill` for other processes (fatal signals only; there are no handlers yet).
 
+### Threads
+
+The kernel runs several threads per process: `clone` with the flags pthreads
+use, `futex` (wait, wake, timeouts), `set_tid_address` so `pthread_join` can
+sleep until a thread is gone, and `exit` (one thread) versus `exit_group`
+(the process). `kill`, `exit` and `execve` end every thread of a process.
+
+libc has pthreads on top: threads with their own stacks, joinable or
+detached; mutexes (normal, recursive, error-checking), condition variables
+(with `CLOCK_MONOTONIC` timeouts), read-write locks, spinlocks, `pthread_once`
+and thread-specific keys with destructors. Thread-local storage works
+(`_Thread_local`, `errno` per thread), using the x86-64 TLS layout compilers
+expect, and `malloc` is thread safe. `threadtest` checks all of it.
+
+### Kotlin
+
+Kotlin programs for exs are built with Kotlin/Native for its `linux_x64`
+target, which already speaks the Linux system call conventions exs uses.
+Only the last step differs: `tools/exs-ld` links the program statically
+against exs's crt0 and libc (which carry the few glibc entry points the
+Kotlin runtime calls, such as `__cxa_atexit` and `_dl_find_object`) and the
+C++ runtime from your system compiler. The whole Kotlin runtime works:
+garbage collection, exceptions, `Worker` threads, `platform.posix`.
+
+**exs.ui** (`kotlin/exsui/`) wraps the toolkit for Kotlin:
+
+```kotlin
+import exs.ui.*
+
+fun main() = app {
+    window("Hello", 320, 160) {
+        vbox(spacing = 8, padding = 16) {
+            val name = textbox("Your name")
+            val greeting = label("")
+            button("Say hello", primary = true) { greeting.text = "Hello, ${name.text}!" }
+        }
+    }
+}
+```
+
+It has windows (close and key handlers, dialogs), every widget, canvases
+with a `Gfx` drawing API, timers, file descriptor watches and the
+clipboard. Callbacks are released when their widget or window is destroyed.
+
+**The Gradle plugin** (`kotlin/gradle-plugin/`, id `exs.app`) sets this up for
+a project:
+
+```kotlin
+// build.gradle.kts
+plugins { id("exs.app") }
+
+exs {
+    programName = "calculator"
+    version = "1.0"
+    description = "A calculator written in Kotlin"
+}
+```
+
+Sources go in `src/exsMain/kotlin`. `./gradlew installExs` builds the program
+and puts it where `make` adds it to `/bin`; `./gradlew packageExs` writes
+`build/exs/calculator-1.0.pkg` for `pkg install`. It finds the exs tree by
+looking upwards from the project (or `exs.root` in `gradle.properties`, or
+`$EXS_ROOT`), and needs `make` to have been run there first. Open `kotlin/`
+in IntelliJ IDEA to get completion for both the Kotlin and the exs.ui API.
+
+The samples in `kotlin/samples/` are `calculator` (a desktop app), `khello`
+and `ktest` (which checks the runtime). `make kotlin` builds them all and
+then the system with them.
+
 Known limits, to address as later steps need them: one CPU core; disk and USB
 I/O are polled; no USB hubs or hot-plug; no USB storage, so on real hardware
 the boot stick (and its repository) is not readable yet; no networking;
 signals can end a process but not be handled (Ctrl+C only clears the line);
-no threads yet; no file permissions or users; programs are linked statically.
+no file permissions or users; programs are linked statically; Kotlin
+programs are about 0.5 to 1.5 MB each, since every one carries the runtime.
 
 ## Build and run
 
@@ -167,6 +236,18 @@ make test-ps2   # the same checks typing on the PS/2 keyboard
 
 On Debian/Ubuntu the packages are `clang lld llvm make qemu-system-x86 ovmf mtools`.
 If OVMF is somewhere unusual, pass `OVMF_CODE=... OVMF_VARS=...` to make.
+
+For the Kotlin apps you also need a JDK (17 or newer; the one bundled with
+IntelliJ IDEA works through `JAVA_HOME`) and the static C++ runtime
+(`gcc` on Arch, `libstdc++-13-dev` or similar on Debian/Ubuntu):
+
+```sh
+make kotlin     # Gradle downloads Kotlin/Native into ~/.konan the first time
+make run        # then try: exsd calculator
+```
+
+`make test` and `make test-ps2` include the Kotlin checks once `make kotlin`
+has been run.
 
 ## Real hardware (experimental)
 
@@ -194,8 +275,9 @@ hubs on motherboards) do not yet.
 | `ui/` | the exsui toolkit (`include/exsui.h`), drawing (`exs_gfx.h`), the window protocol (`exs_wire.h`), fonts |
 | `desktop/exsd/` | the window server: compositing, window management, taskbar, menu |
 | `desktop/apps/` | desktop apps (one `.c` file each) |
+| `kotlin/` | Kotlin: the `exs.ui` bindings, the Gradle plugin, sample apps |
 | `rootfs/` | extra files copied into the initrd |
-| `tools/` | font generator, GPT image maker, repository builder, QEMU boot test |
+| `tools/` | font generator, GPT image maker, repository builder, QEMU boot test, `exs-ld` (links Kotlin/Native programs) |
 
 Memory layout after boot: the kernel runs at `0xFFFFFFFF80000000`, all physical
 memory is mapped at `0xFFFF800000000000`, and low memory is still identity
@@ -208,5 +290,5 @@ mapped at `0xFFFFFF0000000000`; user programs live below `0x0000800000000000`.
 2. ~~Core kernel: memory, processes, system calls, filesystems, disk and USB
    drivers; boot to a real shell~~
 3. ~~libc and the `pkg` package manager~~
-4. Desktop: compositor and window manager, a C UI toolkit, Kotlin/Native
-   bindings and a Gradle plugin that builds and packages Kotlin apps
+4. ~~Desktop: compositor and window manager, a C UI toolkit, Kotlin/Native
+   bindings and a Gradle plugin that builds and packages Kotlin apps~~

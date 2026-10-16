@@ -312,6 +312,11 @@ void ui_window_resize(ui_window *win, int width, int height) {
 int ui_window_width(ui_window *win) { return win->w; }
 int ui_window_height(ui_window *win) { return win->h; }
 
+void ui_window_on_destroy(ui_window *win, ui_window_fn cb, void *data) {
+    win->on_destroy = cb;
+    win->destroy_data = data;
+}
+
 void ui_window_on_key(ui_window *win, ui_key_fn cb, void *data) {
     win->on_key = cb;
     win->key_data = data;
@@ -615,6 +620,7 @@ static void reap_windows(void) {
         }
         *pp = w->next;
         if (w->root) ui_widget_destroy(w->root);
+        if (w->on_destroy) w->on_destroy(w, w->destroy_data);
         if (w->px) munmap(w->px, w->px_len);
         if (w->shm[0]) shm_unlink(w->shm);
         free(w);

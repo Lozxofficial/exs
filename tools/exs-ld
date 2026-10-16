@@ -1,0 +1,47 @@
+#!/bin/sh
+# exs-ld: the linker Kotlin/Native calls when it builds for exs.
+#
+# kotlinc-native thinks it is linking a glibc program for linux_x64. This
+# script keeps the parts of its command line that belong to the program
+# (its object files, static libraries, -o, --defsym, -S, --gc-sections)
+# and links them statically against the exs crt0 and libc instead. The
+# C++ runtime the Kotlin runtime needs (libstdc++, libgcc_eh) comes from
+# the host compiler; exs libc carries the glibc entry points it calls.
+#
+# Used through tools/konanc-exs, or by hand with
+#   -Xoverride-konan-properties=linker.linux_x64=/path/to/exs-ld
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+sysroot=${EXS_SYSROOT:-$here/../build/sysroot}
+lld=${EXS_LLD:-ld.lld}
+cc=${EXS_HOST_CC:-clang}
+
+hostlib() {
+    for c in "$cc" gcc clang; do
+        p=$("$c" -print-file-name="$1" 2>/dev/null) || continue
+        [ "$p" != "$1" ] && [ -f "$p" ] && { echo "$p"; return; }
+    done
+    echo "exs-ld: cannot find $1 (install your distribution's static libstdc++ / gcc)" >&2
+    exit 1
+}
+
+out= inputs= flags=
+while [ $# -gt 0 ]; do
+    case $1 in
+        -o) out=$2; shift ;;
+        --defsym) flags="$flags --defsym $2"; shift ;;
+        -S|--gc-sections|-s|--strip-all) flags="$flags $1" ;;
+        -dynamic-linker|-z|-L|-l|-m|-soname) shift ;;   # options with a separate value
+        -*) ;;                                           # --sysroot=, -Bstatic, -lfoo, -Lpath, ...
+        */crt1.o|*/crti.o|*/crtn.o|*/crtbegin*.o|*/crtend*.o) ;;
+        *.o|*.a) inputs="$inputs $1" ;;
+    esac
+    shift
+done
+[ -n "$out" ] || { echo "exs-ld: no -o given" >&2; exit 1; }
+
+# shellcheck disable=SC2086
+exec "$lld" -static -nostdlib -e _start --image-base=0x400000 -z max-page-size=0x1000 --eh-frame-hdr \
+    -o "$out" $flags "$sysroot/lib/crt0.o" $inputs \
+    --start-group "$(hostlib libstdc++.a)" "$(hostlib libsupc++.a)" "$(hostlib libgcc_eh.a)" \
+    "$(hostlib libgcc.a)" "$sysroot/lib/libc.a" --end-group

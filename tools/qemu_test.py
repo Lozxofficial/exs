@@ -93,6 +93,16 @@ def wait_for(log_path, needle, start, timeout=30):
     raise AssertionError(f"timed out waiting for {needle!r}; serial log tail:\n{tail}")
 
 
+def die_with_parent():
+    """Ends QEMU when this script ends, even if it is killed (Linux only)."""
+    try:
+        import ctypes
+        import signal
+        ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        pass
+
+
 class Machine:
     """One QEMU run: serial log in a file, keyboard through QMP."""
 
@@ -106,7 +116,7 @@ class Machine:
             "-serial", f"file:{self.log}",
             "-qmp", f"unix:{sock},server=on,wait=off",
         ]
-        self.proc = subprocess.Popen(cmd)
+        self.proc = subprocess.Popen(cmd, preexec_fn=die_with_parent)
         for _ in range(100):
             if os.path.exists(sock):
                 break
@@ -249,6 +259,28 @@ def desktop(m, out, passed):
     m.run([("echo back in the console\n", "\nback in the console\n", "Ctrl+Alt+Backspace leaves the desktop")], passed)
 
 
+KOTLIN = [
+    ("khello\n", "sum 385", "a Kotlin/Native program runs"),
+    ("ktest one two\n", "ktest: all passed", "the Kotlin runtime: exceptions, garbage collection, workers"),
+]
+
+
+def kotlin_desktop(m, out, passed):
+    """Runs the Kotlin calculator on the desktop and types a sum into it."""
+    m.qmp.type("exsd calculator\n")
+    m.pos = wait_for(m.log, "calculator: ready", m.pos)
+    time.sleep(1)
+    m.qmp.type("12+30=")
+    m.pos = wait_for(m.log, "calculator: 42", m.pos)
+    m.qmp.type("7*6-2=")
+    m.pos = wait_for(m.log, "calculator: 40", m.pos)
+    passed.append("a Kotlin desktop app (exs.ui) takes keyboard input")
+    m.qmp.type("1234")
+    time.sleep(1)
+    m.screenshot(out, "kotlin")
+    m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
+    m.pos = wait_for(m.log, "$ ", m.pos)
+
 AFTER_REBOOT = [
     ("pkg list\n", "hexdump", "installed packages are still there after a reboot"),
     ("calc 6*7\n", "\n42\n", "installed programs still run after a reboot"),
@@ -260,6 +292,7 @@ def main():
     ap.add_argument("--qemu", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", help="run just these check groups (comma separated), one boot")
+    ap.add_argument("--kotlin", action="store_true", help="also run the Kotlin samples (make kotlin)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     passed = []
@@ -269,6 +302,8 @@ def main():
             for g in args.only.split(","):
                 if g == "desktop":
                     desktop(m, args.out, passed)
+                elif g == "kotlin_desktop":
+                    kotlin_desktop(m, args.out, passed)
                 else:
                     m.run(globals()[g.upper()], passed)
         finally:
@@ -281,6 +316,9 @@ def main():
         passed.append("boots to the shell prompt")
         m.run(BASICS + HISTORY + LIBC_AND_SHELL + IPC + THREADS + PACKAGES, passed)
         desktop(m, args.out, passed)
+        if args.kotlin:
+            m.run(KOTLIN, passed)
+            kotlin_desktop(m, args.out, passed)
         m.qmp.type("pkg list -a")  # leave a listing on screen for the screenshot
         m.qmp.type("\n")
         time.sleep(2)

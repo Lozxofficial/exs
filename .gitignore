@@ -1,1 +1,5 @@
 build/
+kotlin/**/.gradle/
+kotlin/.kotlin/
+kotlin/build/
+kotlin/**/build/

@@ -7,6 +7,7 @@
 #   make test     automated boot test (tools/qemu_test.py), USB keyboard
 #   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
+#   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /bin
 #
 # Packages (packages/*) are built into a repository at build/esp/repo, which
 # exs sees on its boot disk as /mnt/<disk>/repo. `make run` also attaches
@@ -74,7 +75,7 @@ TEST_DISK_FLAGS := \
     -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1
 TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
 
-.PHONY: all run run-nographic test test-ps2 img clean check-ovmf
+.PHONY: all run run-nographic test test-ps2 img clean check-ovmf kotlin
 .SECONDARY:
 
 LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
@@ -94,6 +95,12 @@ EXSD_OBJS     := $(patsubst %.c,$(BUILD)/%.o,$(wildcard desktop/exsd/*.c))
 DESKTOP_APPS  := $(patsubst desktop/apps/%.c,$(BUILD)/rootfs/bin/%,$(wildcard desktop/apps/*.c))
 DESKTOP_PROGS := $(BUILD)/rootfs/bin/exsd $(DESKTOP_APPS)
 ROOTFS_FILES  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f))
+# Kotlin programs: `make kotlin` builds them with Gradle (kotlin/) into
+# build/kotlin-apps, and from then on every build puts them in /bin.
+KOTLIN_APPS   := $(patsubst $(BUILD)/kotlin-apps/%,$(BUILD)/rootfs/bin/%,$(wildcard $(BUILD)/kotlin-apps/*))
+GRADLE_FLAGS  ?=
+# the boot test runs the Kotlin checks once the samples are built
+KOTLIN_TEST    = $(if $(wildcard $(BUILD)/kotlin-apps/ktest),--kotlin)
 
 all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(ESP)/kernel.elf $(ESP)/initrd.tar $(REPO_INDEX)
 
@@ -199,7 +206,17 @@ $(BUILD)/rootfs/%: rootfs/%
 	@mkdir -p $(dir $@)
 	cp $< $@
 
-$(ESP)/initrd.tar: $(USER_PROGS) $(DESKTOP_PROGS) $(ROOTFS_FILES)
+$(KOTLIN_APPS): $(BUILD)/rootfs/bin/%: $(BUILD)/kotlin-apps/%
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+# Builds the Kotlin samples (and any project under kotlin/ using the exs Gradle
+# plugin), then the system with them in /bin.
+kotlin: $(CRT0) $(LIBC) $(UI_LIB)
+	cd kotlin && sh ./gradlew installExs $(GRADLE_FLAGS)
+	$(MAKE) all
+
+$(ESP)/initrd.tar: $(USER_PROGS) $(DESKTOP_PROGS) $(ROOTFS_FILES) $(KOTLIN_APPS)
 	@mkdir -p $(dir $@)
 	tar --format=ustar --owner=0 --group=0 -cf $@ -C $(BUILD)/rootfs --exclude=./bin .
 	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs ./bin
@@ -252,10 +269,10 @@ test-data-disk:
 TEST_QEMU = $(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img)
 
 test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST)
 
 test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-ps2
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-ps2 $(KOTLIN_TEST)
 
 # One boot running only the named check groups: make test-only GROUPS=ipc
 test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk

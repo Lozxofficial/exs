@@ -29,6 +29,8 @@ struct ui_widget {
     bool focusable; // overrides the class (canvas)
     void *data;     // the application's
     void *priv;     // the class's
+    void (*on_destroy)(ui_widget *w, void *data);
+    void *destroy_data;
 };
 
 struct ui_window {
@@ -49,6 +51,8 @@ struct ui_window {
     void *close_data;
     ui_key_fn on_key;
     void *key_data;
+    void (*on_destroy)(ui_window *win, void *data);
+    void *destroy_data;
     void *data;
     uint64_t last_click_ms;
     int last_click_x, last_click_y, clicks;

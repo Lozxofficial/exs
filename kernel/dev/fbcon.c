@@ -5,6 +5,7 @@
 // real hardware).
 #include "kernel.h"
 #include "dev/console.h"
+#include "lib/spinlock.h"
 
 #define CW 8
 #define CH 16
@@ -34,7 +35,7 @@ static uint32_t pack(uint32_t rgb) {
 }
 
 static void draw_cell(int col, int row, int cursor) {
-    if (hidden) return;
+    if (hidden || row < 0 || row >= rows || col < 0 || col >= cols) return;
     struct cell *c = &grid[row][col];
     uint8_t ch = (uint8_t)c->ch < 128 ? (uint8_t)c->ch : '?';
     const uint8_t *glyph = font8x16[ch];
@@ -96,16 +97,28 @@ static void scroll(void) {
 
 const struct framebuffer *fbcon_info(void) { return ready ? &fb : 0; }
 
+// Set while the console is being drawn; console output and the repaint below
+// run with interrupts off so writers never see a half-updated cursor.
+static int drawing;
+
 void fbcon_hide(int hide) {
     if (!ready || hide == hidden) return;
+    uint64_t fl = irq_save();
+    drawing = 1;
     hidden = hide;
-    if (hidden) return;
+    if (hidden) {
+        drawing = 0;
+        irq_restore(fl);
+        return;
+    }
     for (uint32_t y = 0; y < fb.height; y++) { // repaint everything the owner drew over
         uint32_t *px = (uint32_t *)((uint8_t *)fb.virt + (uint64_t)y * fb.pitch);
         for (uint32_t x = 0; x < fb.width; x++) px[x] = bg;
     }
     redraw_all();
     draw_cell(cx, cy, 1);
+    drawing = 0;
+    irq_restore(fl);
 }
 
 int fbcon_cols(void) { return cols; }
@@ -251,9 +264,18 @@ void fbcon_putc(char ch) {
     draw_cell(cx, cy, 1);
 }
 
+// Writes to every console. A fault while drawing (whose report comes back
+// here) goes to the serial port only, instead of faulting again in the
+// framebuffer console.
 void console_write(const char *s, uint64_t len) {
     for (uint64_t i = 0; i < len; i++) {
+        uint64_t fl = irq_save(); // one character at a time keeps interrupt latency low
         serial_putc(s[i]);
-        fbcon_putc(s[i]);
+        if (!drawing) {
+            drawing = 1;
+            fbcon_putc(s[i]);
+            drawing = 0;
+        }
+        irq_restore(fl);
     }
 }

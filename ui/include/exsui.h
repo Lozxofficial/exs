@@ -77,6 +77,9 @@ void ui_window_set_cursor(ui_window *win, int cursor); // CURSOR_* from exs_wire
 void ui_window_set_focus(ui_window *win, ui_widget *w);
 void ui_window_set_data(ui_window *win, void *data);
 void *ui_window_data(ui_window *win);
+// Called once the window is gone (after its widgets), to free what data points to.
+typedef void (*ui_window_fn)(ui_window *win, void *data);
+void ui_window_on_destroy(ui_window *win, ui_window_fn cb, void *data);
 
 // --- events (for canvas widgets) -----------------------------------------------------
 
@@ -127,6 +130,8 @@ ui_window *ui_widget_window(ui_widget *w);
 int ui_widget_width(ui_widget *w);
 int ui_widget_height(ui_widget *w);
 void ui_widget_focus(ui_widget *w);
+// Called when the widget is destroyed (with its window, or by ui_widget_destroy).
+void ui_widget_on_destroy(ui_widget *w, ui_widget_fn cb, void *data);
 
 // Boxes stack children vertically or horizontally. Expanding children share
 // the space left over; the others get their natural size.

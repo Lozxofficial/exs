@@ -1,0 +1,23 @@
+#!/bin/sh
+# konanc-exs: kotlinc-native for exs. Takes the same arguments as
+# kotlinc-native and produces an exs program, for example
+#   tools/konanc-exs hello.kt -o build/hello
+# The output gets the usual ".kexe" suffix; copy it into the exs root
+# file system (or a package) under any name.
+#
+# Finds Kotlin/Native through $KOTLIN_NATIVE_HOME, or kotlinc-native on
+# the PATH. Extra konan properties can be passed in $EXS_KONAN_PROPERTIES
+# (";"-separated, e.g. airplaneMode=true when offline).
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+if [ -n "$KOTLIN_NATIVE_HOME" ]; then
+    konanc=$KOTLIN_NATIVE_HOME/bin/kotlinc-native
+else
+    konanc=$(command -v kotlinc-native) || {
+        echo "konanc-exs: set KOTLIN_NATIVE_HOME or put kotlinc-native on the PATH" >&2
+        exit 1
+    }
+fi
+props="linker.linux_x64=$here/exs-ld"
+[ -n "$EXS_KONAN_PROPERTIES" ] && props="$props;$EXS_KONAN_PROPERTIES"
+exec "$konanc" -target linux_x64 "-Xoverride-konan-properties=$props" "$@"

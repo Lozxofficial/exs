@@ -1,0 +1,9 @@
+# cinterop definition for the exs UI toolkit (ui/include/exsui.h).
+# The include paths (ui/include, libc/include) and the library path
+# (build/sysroot/lib) are passed by the exs Gradle plugin or on the
+# cinterop command line; the headers are parsed against exs libc.
+package = exs.ui.native
+headers = exsui.h exs_gfx.h exs_wire.h exs/input.h
+headerFilter = exsui.h exs_gfx.h exs_wire.h exs/input.h ../fonts/ui_font.h
+compilerOpts = -nostdlibinc -D__exs__
+staticLibraries = libexsui.a

@@ -51,6 +51,11 @@ static void forget(ui_window *win, ui_widget *w) {
     if (win->capture == w) win->capture = 0;
 }
 
+void ui_widget_on_destroy(ui_widget *w, ui_widget_fn cb, void *data) {
+    w->on_destroy = cb;
+    w->destroy_data = data;
+}
+
 void ui_widget_destroy(ui_widget *w) {
     if (!w) return;
     while (w->children) ui_widget_destroy(w->children);
@@ -58,6 +63,7 @@ void ui_widget_destroy(ui_widget *w) {
     forget(w->win, w);
     if (w->win && w->win->root == w) w->win->root = 0;
     if (w->cls->destroy) w->cls->destroy(w);
+    if (w->on_destroy) w->on_destroy(w, w->destroy_data);
     free(w->priv);
     free(w);
 }
@@ -173,8 +179,10 @@ static void box_layout(ui_widget *w) {
         if (c->expand) expanders++;
     }
     int avail = (b->vertical ? w->r.h : w->r.w) - 2 * b->padding - (n > 1 ? b->spacing * (n - 1) : 0);
+    // Expanding children share what is left over, or give up what is missing
+    // (down to their minimum size) when the box is too small for everyone.
     int extra = avail - total, pos = b->padding, given = 0, k = 0;
-    if (extra < 0) extra = 0;
+    if (extra < 0 && !expanders) extra = 0;
     for (ui_widget *c = w->children; c; c = c->next) {
         if (!c->visible) continue;
         int cw, ch;
@@ -184,6 +192,9 @@ static void box_layout(ui_widget *w) {
             int share = ++k == expanders ? extra - given : extra / expanders;
             size += share;
             given += share;
+            int least = b->vertical ? c->min_h : c->min_w;
+            if (size < least) size = least;
+            if (size < 0) size = 0;
         }
         int cross_avail = (b->vertical ? w->r.w : w->r.h) - 2 * b->padding;
         if (b->vertical) {
@@ -368,7 +379,8 @@ static void button_measure(ui_widget *w, int *width, int *height) {
 static void button_draw(ui_widget *w, struct gfx *g) {
     struct button *b = w->priv;
     struct gfx_rect r = w->r;
-    int h = r.h > 32 ? 32 : r.h;
+    int h = w->min_h > 32 ? w->min_h : 32; // taller only when asked for
+    if (h > r.h) h = r.h;
     r.y += (r.h - h) / 2;
     r.h = h;
     bool down = w->pressed && w->hover;
