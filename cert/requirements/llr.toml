@@ -403,3 +403,32 @@ code = ["kernel/lib/lib.c:memset", "kernel/lib/lib.c:memcpy", "kernel/lib/lib.c:
         "kernel/lib/lib.c:memcmp", "kernel/lib/lib.c:strlen", "kernel/lib/lib.c:strcmp",
         "kernel/lib/lib.c:strncmp", "kernel/lib/lib.c:strchr"]
 rationale = "Support code every kernel function relies on; no user-visible behaviour of its own."
+
+# --- kernel: configuration from /etc (kernel/net/netconf.c) ------------------
+
+[[req]]
+id = "LLR-KNET-CFG-001"
+parents = ["HLR-NET-005"]
+text = """netconf_parse shall read "key = value" lines with blanks, # comments, CR LF line ends
+and no final newline allowed: mode (dhcp or static), address (a.b.c.d with an optional
+/prefix of 0 to 32, /24 if left out), gateway and dns (a.b.c.d), giving addresses and
+the mask in host byte order. Text with no mode line is DHCP."""
+code = ["kernel/net/netconf.c:netconf_parse", "kernel/net/netconf.c:parse_ip", "kernel/net/netconf.c:number",
+        "kernel/net/netconf.c:equals", "kernel/net/netconf.c:is_blank", "kernel/net/netconf.c:is_digit"]
+
+[[req]]
+id = "LLR-KNET-CFG-002"
+parents = ["HLR-CFG-003"]
+text = """netconf_parse shall return the number of the first line with an unknown key, a
+missing =, or a value that is not valid for its key (an address part above 255 or of
+more than 3 digits, a prefix above 32, anything after the address), and -1 for mode
+static without an address; in both cases it shall leave the result as DHCP."""
+code = ["kernel/net/netconf.c:netconf_parse", "kernel/net/netconf.c:parse_ip", "kernel/net/netconf.c:number"]
+
+[[req]]
+id = "LLR-KNET-CFG-003"
+parents = ["HLR-CFG-001", "HLR-CFG-003"]
+text = """hostname_parse shall take the first line of its text without surrounding blanks as
+the host name when it is 1 to 64 letters, digits, '-' and '.', and otherwise return -1
+and leave the name it was given unchanged. The host name shall be exs until set."""
+code = ["kernel/net/netconf.c:hostname_parse"]

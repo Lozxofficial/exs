@@ -88,7 +88,7 @@ Legend: **Met** — evidence exists and is produced by `make verify`.
 |---|---|---|---|
 | Test procedures correct | A-D | Partly | Test procedures are code; reviewed through pull requests only. |
 | Test results correct, discrepancies explained | A-D | Met | Results JSON per run; failures fail `make verify`; defects become [problem reports](problem-reports.md). |
-| HLR coverage achieved | A-D | Met | Every HLR has passing tests except HLR-BOOT-003 (PS/2, run by `make test-ps2`), HLR-NET-004 (run by `make test-server`) and HLR-KT-001 (needs `make kotlin`). |
+| HLR coverage achieved | A-D | Met | Every HLR has passing tests except HLR-BOOT-003 (PS/2, run by `make test-ps2`), HLR-NET-004 (run by `make test-server`), HLR-KT-001 (needs `make kotlin`), and HLR-NET-005 and HLR-CFG-001 to -003, whose non-default settings are booted by `make test-config` (the default settings are in the `make verify` boot). |
 | LLR coverage achieved | A-C | Met for existing LLRs | Every LLR has passing unit tests. |
 | **Statement coverage** | A-C | **Not met** | Combined unit + system statement coverage 68.1% (12996 of 19089 lines; unit tests alone 88.0% of the units they test, boot test alone 65.4%) (see the record). DAL C needs 100% or each uncovered statement resolved (missing test, missing requirement, dead or deactivated code). The UEFI loader is not instrumented. |
 | Decision coverage | A-B | Not required at C | Measured: 51.3%. |

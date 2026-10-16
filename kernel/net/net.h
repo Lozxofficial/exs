@@ -21,7 +21,8 @@ static inline uint32_t htonl(uint32_t v) { return __builtin_bswap32(v); }
 // Addresses are kept in host byte order: 10.0.2.15 is 0x0A00020F.
 struct netif {
     bool up;          // a card was found
-    bool configured;  // it has an address (from DHCP)
+    bool configured;  // it has an address (from DHCP or /etc/net.conf)
+    bool is_static;   // the address came from /etc/net.conf
     uint8_t mac[6];
     uint32_t ip, mask, gateway, dns;
     const char *driver;
@@ -59,6 +60,7 @@ void tcp_tick(void);
 void tcp_unreachable(uint32_t hop);
 // dhcp.c
 void dhcp_start(void);
+void write_resolv_conf(uint32_t dns);
 void dhcp_tick(void);
 // Port 68 traffic goes to the DHCP client, not to sockets.
 void dhcp_receive(const uint8_t *data, uint32_t len);

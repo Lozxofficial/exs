@@ -120,7 +120,7 @@ is added, replaced or removed. On exs, `/etc/pkg/repos` lists it by address:
 ```sh
 # on the host
 make serve                  # builds packages/* into build/server-repo and serves it on port 8080
-make run                    # exs reaches the host at 10.0.2.2, which /etc/pkg/repos already lists
+make run                    # exs reaches the host at 10.0.2.2, which /etc/pkg/repos lists by default
 
 # on exs
 pkg update                  # fetch the package lists
@@ -147,19 +147,60 @@ curl -X DELETE -H "Authorization: Bearer secret" http://localhost:8080/calculato
 
 Without a token the server is read-only. Opening `http://localhost:8080/` in a
 browser lists the packages. For exs on a real network, run
-`python3 tools/pkgserver.py --repo DIR` on any machine and put
-`http://<its address>:8080` in `/etc/pkg/repos`; host names work too, through
-`/etc/hosts` or DNS. `make test-server` runs the server's own tests.
+`python3 tools/pkgserver.py --repo DIR` on any machine and set `PKG_REPOS` to
+`http://<its address>:8080` (see "Configuration" below); host names work too,
+through `HOSTS`, `/etc/hosts` or DNS. `make test-server` runs the server's own
+tests.
+
+### Configuration
+
+Settings that differ from machine to machine are in `exs.conf`, and the build
+writes them into exs's `/etc` (`tools/genconfig.py`):
+
+| Setting | Default | Goes to |
+| --- | --- | --- |
+| `HOSTNAME` | `exs` | `/etc/hostname`: `hostname`, `uname -n`, and the name DHCP is told |
+| `PKG_REPOS` | `http://10.0.2.2:8080` | `/etc/pkg/repos`, one per line: http:// servers or directories |
+| `HOSTS` | (none) | extra `/etc/hosts` entries, `name=address` |
+| `NET_MODE` | `dhcp` | `/etc/net.conf`: `dhcp`, or `static` with `NET_ADDRESS` (a.b.c.d/prefix), `NET_GATEWAY`, `NET_DNS` |
+| `SERVE_PORT`, `SERVE_BIND` | `8080`, `0.0.0.0` | where `make serve` listens |
+
+Keep your own settings in `local.conf` (same format, ignored by git), or give
+them to make, which beats both:
+
+```sh
+# local.conf: a package server on the LAN, and a fixed address
+PKG_REPOS = http://pkghost:8080
+HOSTS = pkghost=192.168.1.20
+NET_MODE = static
+NET_ADDRESS = 192.168.1.50/24
+NET_GATEWAY = 192.168.1.1
+NET_DNS = 192.168.1.1
+```
+
+```sh
+make config                                  # show the /etc files the settings produce
+make img PKG_REPOS=http://192.168.1.20:8080  # a USB stick that installs from that server
+```
+
+A setting that is not valid (a misspelt host name, an `https://` repository,
+`static` without an address) stops the build with a message naming it.
+Changing a setting rebuilds only the initrd. On exs, `hostname NAME` renames
+the machine and editing `/etc/pkg/repos` changes the repositories, both until
+the next boot. `make test-config` tests the configuration: the generator on
+its own, then a boot of a build with a static address and a different host
+name.
 
 ### Networking
 
 The kernel has an IPv4 stack (`kernel/net/`) for the network card QEMU,
 VirtualBox and VMware emulate, Intel's e1000 family (82540EM, 82545EM, 82574L
-and relatives). It gets an address by DHCP at boot (`cat /dev/net` shows it),
+and relatives). It gets an address by DHCP at boot, or uses the static one set in `exs.conf`
+(`cat /dev/net` shows it),
 answers ping, and gives programs TCP and UDP sockets through the usual
 `socket`/`connect`/`read`/`write`/`poll` calls. libc adds `<netinet/in.h>`,
 `<arpa/inet.h>` and `<netdb.h>`: `getaddrinfo` and `gethostbyname` look names
-up in `/etc/hosts`, then ask the DNS server DHCP named in `/etc/resolv.conf`.
+up in `/etc/hosts`, then ask the DNS server in `/etc/resolv.conf` (from DHCP or `NET_DNS`).
 TCP has a 64 KiB window each way, resends after a timeout (doubling) or three
 duplicate ACKs, and fails a connection after 15 seconds without an answer, or
 after 3 when nothing on the local network has the address.
@@ -292,6 +333,7 @@ make run        # QEMU window, serial log in the terminal
 make test       # headless boot test: types commands over a USB keyboard, checks the output, installs packages from the package server over the network, starts the desktop and clicks in it, reboots once
 make test-ps2   # the same checks typing on the PS/2 keyboard, with the e1000e network card
 make serve      # the package server for `make run` (see "The package server")
+make config     # the settings from exs.conf (see "Configuration")
 ```
 
 On Debian/Ubuntu the packages are `clang lld llvm make qemu-system-x86 ovmf mtools`.
@@ -347,7 +389,7 @@ way as `exs.img`.
 | `kernel/proc/` | scheduler, processes, ELF loader, system calls |
 | `kernel/fs/` | VFS, ramfs, initrd (tar) unpacker, FAT, pipes, shared memory, Unix sockets |
 | `kernel/dev/` | console, terminals and ptys, framebuffer and input devices, PS/2, serial, PCI, block layer, AHCI, NVMe, xHCI |
-| `kernel/net/` | the e1000 driver, Ethernet, ARP, IPv4, ICMP echo, UDP, TCP, DHCP |
+| `kernel/net/` | the e1000 driver, Ethernet, ARP, IPv4, ICMP echo, UDP, TCP, DHCP, /etc/net.conf and /etc/hostname |
 | `libc/` | the C library: `include/` headers, `src/` implementation |
 | `user/bin/` | base programs (one `.c` file each) |
 | `user/pkg/` | the package manager |
@@ -356,11 +398,12 @@ way as `exs.img`.
 | `desktop/exsd/` | the window server: compositing, window management, taskbar, menu |
 | `desktop/apps/` | desktop apps (one `.c` file each) |
 | `kotlin/` | Kotlin: the `exs.ui` bindings, the Gradle plugin, sample apps |
-| `rootfs/` | extra files copied into the initrd |
+| `exs.conf` | build settings: host name, package repositories, network (see "Configuration") |
+| `rootfs/` | extra files copied into the initrd (the build adds the `/etc` files from `exs.conf`) |
 | `cert/` | DO-178C life cycle data: plans, requirements, gap analysis, problem reports, verification records |
 | `tests/unit/` | host unit tests of libc, pkg and kernel code, by low-level requirement |
 | `cov/` | coverage support for `make COVERAGE=1` builds (`/dev/cov` record format, raw profile writer) |
-| `tools/` | font generator, GPT image maker, repository builder (`mkrepo.py`), the package server (`pkgserver.py`) and its tests, QEMU boot test, `exs-ld` (links Kotlin/Native programs), coverage and traceability reports (`covreport.py`, `trace.py`) |
+| `tools/` | font generator, GPT image maker, configuration writer (`genconfig.py`) and its tests, repository builder (`mkrepo.py`), the package server (`pkgserver.py`) and its tests, QEMU boot test, `exs-ld` (links Kotlin/Native programs), coverage and traceability reports (`covreport.py`, `trace.py`) |
 
 Memory layout after boot: the kernel runs at `0xFFFFFFFF80000000`, all physical
 memory is mapped at `0xFFFF800000000000`, and low memory is still identity

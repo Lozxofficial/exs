@@ -128,4 +128,13 @@ int kexs_strcmp(const char *a, const char *b);
 int kexs_strncmp(const char *a, const char *b, size_t n);
 char *kexs_strchr(const char *s, int c);
 
+/* kernel/net/netconf.c */
+struct kexs_netconf {
+    _Bool is_static;
+    uint32_t ip, mask, gateway, dns;
+};
+extern char kexs_hostname[65];
+int kexs_netconf_parse(const char *text, struct kexs_netconf *out);
+int kexs_hostname_parse(const char *text, char out[65]);
+
 #endif

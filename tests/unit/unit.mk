@@ -23,7 +23,7 @@ TEST_CF := -std=gnu11 -O0 -g $(WARN) -Wno-unused-function -I tests/unit -I cov -
 LIBC_UNITS := libc/src/string.c libc/src/stdlib.c libc/src/printf.c libc/src/scanf.c \
               libc/src/malloc.c libc/src/math.c libc/src/time.c
 PKG_UNITS  := user/pkg/sha256.c user/pkg/inflate.c user/pkg/tar.c
-KERN_UNITS := kernel/lib/lib.c
+KERN_UNITS := kernel/lib/lib.c kernel/net/netconf.c
 
 EXS_OBJS  := $(patsubst %.c,$(OUT)/obj/%.o,$(LIBC_UNITS) $(PKG_UNITS))
 KERN_OBJS := $(patsubst %.c,$(OUT)/obj/%.o,$(KERN_UNITS))

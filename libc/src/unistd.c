@@ -97,6 +97,7 @@ int gethostname(char *name, size_t len) {
     if (len) name[n] = 0;
     return 0;
 }
+int sethostname(const char *name, size_t len) { return __ret(__sc2(SYS_sethostname, name, len)); }
 long sysconf(int name) {
     switch (name) {
     case _SC_PAGESIZE: return 4096;

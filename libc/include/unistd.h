@@ -59,6 +59,7 @@ void *sbrk(intptr_t inc);
 int brk(void *addr);
 int getopt(int argc, char *const argv[], const char *opts);
 int gethostname(char *name, size_t len);
+int sethostname(const char *name, size_t len);
 long sysconf(int name);
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE 30

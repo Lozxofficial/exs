@@ -2,6 +2,7 @@
 // net thread that polls the card and runs timers, and /dev/net, which
 // describes the interface as text.
 #include "net/net.h"
+#include "net/netconf.h"
 #include "arch.h"
 #include "fs/vfs.h"
 #include "lib/errno.h"
@@ -291,6 +292,7 @@ static int64_t netdev_read(struct vnode *vn, void *buf, uint64_t len, uint64_t o
         n = snprintf(text, sizeof(text),
                      "interface: eth0 (e1000 %s)\nmac: %02x:%02x:%02x:%02x:%02x:%02x\n", netif.driver, m[0], m[1],
                      m[2], m[3], m[4], m[5]);
+        n += snprintf(text + n, sizeof(text) - n, "config: %s\n", netif.is_static ? "static" : "dhcp");
         if (netif.configured)
             n += snprintf(text + n, sizeof(text) - n, "address: %s/%d\ngateway: %s\ndns: %s\n", ip, prefix, gw, dns);
         else
@@ -314,7 +316,33 @@ const struct inet_ops *inet_ops_of(struct file *f) {
     return 0;
 }
 
+// Reads a small file from /etc into buf (NUL-terminated); false if it is missing.
+static bool read_etc(const char *path, char *buf, uint64_t size) {
+    struct file *f;
+    if (vfs_open(path, O_RDONLY, 0, &f)) return false;
+    int64_t n = file_read(f, buf, size - 1);
+    file_put(f);
+    if (n < 0) return false;
+    buf[n] = 0;
+    return true;
+}
+
+// /etc/hostname and /etc/net.conf, which the build writes from exs.conf.
+static struct netconf load_config(void) {
+    static char text[1024];
+    struct netconf c = {0};
+    if (read_etc("/etc/hostname", text, sizeof(text)) && hostname_parse(text, hostname) < 0)
+        kprintf("net: /etc/hostname is not a valid host name, keeping \"%s\"\n", hostname);
+    if (read_etc("/etc/net.conf", text, sizeof(text))) {
+        int err = netconf_parse(text, &c);
+        if (err > 0) kprintf("net: /etc/net.conf line %d is not valid, using DHCP\n", err);
+        else if (err < 0) kprintf("net: /etc/net.conf has mode = static but no address, using DHCP\n");
+    }
+    return c;
+}
+
 void net_init(void) {
+    struct netconf conf = load_config();
     struct vnode *dev;
     if (!vfs_lookup("/dev", 0, &dev)) {
         netdev_vn.ino = vfs_next_ino();
@@ -324,7 +352,20 @@ void net_init(void) {
         kprintf("net: no supported network card\n");
         return;
     }
-    dhcp_start();
+    if (conf.is_static) {
+        netif.is_static = true;
+        netif.ip = conf.ip;
+        netif.mask = conf.mask;
+        netif.gateway = conf.gateway;
+        netif.dns = conf.dns;
+        netif.configured = true;
+        if (conf.dns) write_resolv_conf(conf.dns);
+        uint32_t a = conf.ip;
+        kprintf("net: static address %u.%u.%u.%u/%d\n", a >> 24, (a >> 16) & 0xFF, (a >> 8) & 0xFF, a & 0xFF,
+                __builtin_popcount(conf.mask));
+    } else {
+        dhcp_start();
+    }
     struct thread *t = kthread_create("net", net_thread, 0);
     if (t) thread_make_runnable(t);
 }

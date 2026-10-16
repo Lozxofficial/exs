@@ -10,11 +10,23 @@
 #   make img      FAT disk image for a USB stick: build/exs.img
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /bin
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
+#   make config   show the /etc files the settings in exs.conf produce
+#   make test-config  tests of the build configuration, and a boot with non-default settings
+#
+# Settings (host name, package repositories, network) are in exs.conf; put your
+# own in local.conf or on the command line: make run PKG_REPOS=http://192.168.1.20:8080
 #
 # Packages (packages/*) are built into a repository at build/esp/repo, which
 # exs sees on its boot disk as /mnt/<disk>/repo. `make run` also attaches
 # build/disks/data.img (label EXSDATA), which exs mounts as /usr: installed
 # packages live there and survive reboots.
+
+# Build configuration: exs.conf, then local.conf (not committed), then make's
+# command line. tools/genconfig.py checks the settings and writes them into /etc.
+include exs.conf
+-include local.conf
+CONFIG_VARS := HOSTNAME PKG_REPOS HOSTS NET_MODE NET_ADDRESS NET_GATEWAY NET_DNS SERVE_PORT SERVE_BIND
+CONFIG_ARGS  = $(foreach v,$(CONFIG_VARS),'$(v)=$(subst ','\'',$($(v)))')
 
 CC      := clang
 LD      := ld.lld
@@ -91,7 +103,7 @@ TEST_DISK_FLAGS := \
     -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1
 TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
 
-.PHONY: all run run-nographic test test-ps2 img iso clean check-ovmf kotlin
+.PHONY: all run run-nographic test test-ps2 test-only img iso clean check-ovmf kotlin
 .SECONDARY:
 
 LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
@@ -111,6 +123,8 @@ EXSD_OBJS     := $(patsubst %.c,$(BUILD)/%.o,$(wildcard desktop/exsd/*.c))
 DESKTOP_APPS  := $(patsubst desktop/apps/%.c,$(BUILD)/rootfs/bin/%,$(wildcard desktop/apps/*.c))
 DESKTOP_PROGS := $(BUILD)/rootfs/bin/exsd $(DESKTOP_APPS)
 ROOTFS_FILES  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f))
+# /etc files written from the settings; the stamp changes only when they do
+CONFIG_STAMP  := $(BUILD)/config.stamp
 # Kotlin programs: `make kotlin` builds them with Gradle (kotlin/) into
 # build/kotlin-apps, and from then on every build puts them in /bin.
 KOTLIN_APPS   := $(patsubst $(BUILD)/kotlin-apps/%,$(BUILD)/rootfs/bin/%,$(wildcard $(BUILD)/kotlin-apps/*))
@@ -222,6 +236,14 @@ $(BUILD)/rootfs/%: rootfs/%
 	@mkdir -p $(dir $@)
 	cp $< $@
 
+# Runs on every build, but rewrites files (and the stamp) only when a setting changed.
+.PHONY: FORCE config
+$(CONFIG_STAMP): FORCE
+	@python3 tools/genconfig.py --out $(BUILD)/rootfs --stamp $@ $(CONFIG_ARGS)
+
+config:
+	@python3 tools/genconfig.py --show $(CONFIG_ARGS)
+
 $(KOTLIN_APPS): $(BUILD)/rootfs/bin/%: $(BUILD)/kotlin-apps/%
 	@mkdir -p $(dir $@)
 	cp $< $@
@@ -232,7 +254,7 @@ kotlin: $(CRT0) $(LIBC) $(UI_LIB)
 	cd kotlin && sh ./gradlew installExs $(GRADLE_FLAGS)
 	$(MAKE) all
 
-$(ESP)/initrd.tar: $(USER_PROGS) $(DESKTOP_PROGS) $(ROOTFS_FILES) $(KOTLIN_APPS)
+$(ESP)/initrd.tar: $(USER_PROGS) $(DESKTOP_PROGS) $(ROOTFS_FILES) $(CONFIG_STAMP) $(KOTLIN_APPS)
 	@mkdir -p $(dir $@)
 	tar --format=ustar --owner=0 --group=0 -cf $@ -C $(BUILD)/rootfs --exclude=./bin .
 	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs ./bin
@@ -295,7 +317,7 @@ test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 
 # One boot running only the named check groups: make test-only GROUPS=ipc
 test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --only $(GROUPS)
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS)
 
 # --- verification (cert/README.md) ---
 # make verify        everything below, then the traceability matrix and report
@@ -328,15 +350,26 @@ verify-report:
 	python3 tools/trace.py --cert cert --results $(VERIFY) --out $(VERIFY)/report $(if $(RECORD),--record $(RECORD))
 
 # The package repository server. Builds packages/* into $(SERVE_REPO) (keeping
-# anything published there before) and serves it; exs in `make run` finds it
-# at http://10.0.2.2:8080. PKG_TOKEN=secret allows uploads:
+# anything published there before) and serves it on SERVE_BIND:SERVE_PORT
+# (exs.conf); exs in `make run` finds it at http://10.0.2.2:8080.
+# PKG_TOKEN=secret allows uploads:
 #   curl -T foo-1.0.pkg -H "Authorization: Bearer secret" http://localhost:8080/
 SERVE_REPO ?= $(BUILD)/server-repo
-SERVE_PORT ?= 8080
 .PHONY: serve
 serve: $(PKG_BINS)
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(SERVE_REPO) --no-index $(wildcard packages/*)
-	python3 tools/pkgserver.py --repo $(SERVE_REPO) --port $(SERVE_PORT) $(if $(PKG_TOKEN),--token $(PKG_TOKEN))
+	@python3 tools/genconfig.py --show $(CONFIG_ARGS) > /dev/null
+	python3 tools/pkgserver.py --repo $(SERVE_REPO) --bind $(SERVE_BIND) --port $(SERVE_PORT) $(if $(PKG_TOKEN),--token $(PKG_TOKEN))
+
+# Tests of the build configuration: tools/genconfig.py on its own, then a
+# build with settings unlike exs.conf's (static address, another host name,
+# extra hosts) booted through the config_static checks of the boot test.
+TEST_CONFIG := HOSTNAME=exs-test NET_MODE=static NET_ADDRESS=10.0.2.15/24 NET_GATEWAY=10.0.2.2 \
+    NET_DNS=10.0.2.3 HOSTS=pkghost=10.0.2.2 'PKG_REPOS=http://pkghost:8080 /mnt/nvme0/repo'
+.PHONY: test-config
+test-config:
+	python3 tools/test_genconfig.py
+	$(MAKE) BUILD=build/config-test $(TEST_CONFIG) test-only GROUPS=config_static
 
 # Tests for the repository server (no QEMU needed).
 .PHONY: test-server

@@ -264,6 +264,15 @@ COMMANDS = [
     ("realpath /tree/a/../a/b\n", "\n/tree/a/b\n", "realpath"),
 ]
 
+# The settings from exs.conf (tools/genconfig.py) as the default build has them.
+CONFIG = [
+    ("hostname\n", "\nexs\n", "hostname prints the configured host name"),
+    ("cat /etc/pkg/repos\n", "\nhttp://10.0.2.2:8080\n", "/etc/pkg/repos lists the configured repositories"),
+    ("cat /etc/net.conf\n", "\nmode = dhcp\n", None),
+    ("hostname renamed && uname -n\n", "\nrenamed\n", "hostname sets the host name"),
+    ("hostname exs\n", None, None),
+]
+
 PACKAGES = [
     ("pkg repos\n", "(6 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
@@ -412,6 +421,26 @@ def network(m, out, passed, bins):
         srv.stop()
 
 
+def config_static(m, out, passed, bins):
+    """A build with the settings of `make test-config`: another host name, a
+    static address, a host name for the package server and two repositories."""
+    srv = RepoServer(out, bins)
+    try:
+        m.run([
+            ("hostname\n", "\nexs-test\n", "the host name comes from the build configuration"),
+            ("cat /dev/net\n", "config: static\naddress: 10.0.2.15/24\ngateway: 10.0.2.2",
+             "a static address from the build configuration"),
+            ("cat /etc/resolv.conf\n", "nameserver 10.0.2.3", "the configured DNS server goes to /etc/resolv.conf"),
+            ("cat /etc/pkg/repos\n", "\nhttp://pkghost:8080\n/mnt/nvme0/repo\n",
+             "/etc/pkg/repos lists the configured repositories in order"),
+            ("cat /etc/hosts\n", "\n10.0.2.2 pkghost\n", "configured host names are in /etc/hosts"),
+            (f"echo http://pkghost:{srv.port} > /etc/pkg/repos; pkg update\n", f"http://pkghost:{srv.port}  1 packages",
+             "pkg reaches a server by name over the static address"),
+        ], passed)
+    finally:
+        srv.stop()
+
+
 AFTER_REBOOT = [
     ("pkg list\n", "hexdump", "installed packages are still there after a reboot"),
     ("calc 6*7\n", "\n42\n", "installed programs still run after a reboot"),
@@ -459,6 +488,8 @@ def main():
                     kotlin_desktop(m, args.out, passed)
                 elif g == "network":
                     network(m, args.out, passed, args.bins)
+                elif g == "config_static":
+                    config_static(m, args.out, passed, args.bins)
                 else:
                     m.run(globals()[g.upper()], passed)
         finally:
@@ -470,7 +501,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + IPC + THREADS + PACKAGES + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + CONFIG + IPC + THREADS + PACKAGES + ROBUSTNESS, passed)
         network(m, args.out, passed, args.bins)
         desktop(m, args.out, passed)
         if args.kotlin:

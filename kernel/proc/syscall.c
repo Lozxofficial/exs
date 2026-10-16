@@ -8,6 +8,7 @@
 #include "lib/uaccess.h"
 #include "mm/mm.h"
 #include "net/net.h"
+#include "net/netconf.h"
 
 #define SYS_read 0
 #define SYS_write 1
@@ -80,6 +81,7 @@
 #define SYS_getegid 108
 #define SYS_getppid 110
 #define SYS_arch_prctl 158
+#define SYS_sethostname 170
 #define SYS_gettid 186
 #define SYS_getdents64 217
 #define SYS_set_tid_address 218
@@ -956,8 +958,18 @@ static int64_t sys_clock_gettime(int clk, int64_t *uts) {
 }
 
 static int64_t sys_uname(void *ubuf) {
-    char u[6][65] = {"exs", "exs", "0.3.0", "#1", "x86_64", "(none)"};
+    char u[6][65] = {"exs", "", "0.3.0", "#1", "x86_64", "(none)"};
+    memcpy(u[1], hostname, sizeof(hostname));
     return copy_to_user(ubuf, u, sizeof(u));
+}
+
+static int64_t sys_sethostname(const char *uname, int64_t len) {
+    char name[HOSTNAME_MAX + 1];
+    if (len < 0 || len > HOSTNAME_MAX) return -EINVAL;
+    if (copy_from_user(name, uname, len)) return -EFAULT;
+    name[len] = 0;
+    memcpy(hostname, name, len + 1);
+    return 0;
 }
 
 struct linux_sysinfo {
@@ -1209,6 +1221,7 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_getrandom: r = sys_getrandom((uint8_t *)a, b); break;
     case SYS_wait4: r = sys_wait4(a, (int *)b, c); break;
     case SYS_uname: r = sys_uname((void *)a); break;
+    case SYS_sethostname: r = sys_sethostname((const char *)a, (int64_t)b); break;
     case SYS_fcntl: r = sys_fcntl(a, b, c); break;
     case SYS_pipe: r = sys_pipe((int *)a, 0); break;
     case SYS_pipe2: r = sys_pipe((int *)a, b); break;

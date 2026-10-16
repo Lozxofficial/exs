@@ -45,5 +45,6 @@ enum {
     SYS_shutdown = 48, SYS_bind = 49, SYS_listen = 50, SYS_getsockname = 51, SYS_getpeername = 52,
     SYS_socketpair = 53, SYS_setsockopt = 54, SYS_getsockopt = 55, SYS_accept4 = 288, SYS_pipe2 = 293, SYS_exit_group = 231, SYS_arch_prctl = 158, SYS_gettid = 186, SYS_futex = 202, SYS_set_tid_address = 218, SYS_tgkill = 234,
     SYS_getrandom = 318, SYS_prctl = 157, SYS_madvise = 28, SYS_clone = 56, SYS_getrusage = 98,
+    SYS_sethostname = 170,
     SYS_exs_proclist = 1000, SYS_exs_cpustat = 1001,
 };

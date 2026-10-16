@@ -2,6 +2,7 @@
 // answers, renews halfway through the lease, and writes the DNS server to
 // /etc/resolv.conf for libc's resolver.
 #include "net/net.h"
+#include "net/netconf.h"
 #include "arch.h"
 #include "fs/vfs.h"
 #include "lib/errno.h"
@@ -52,13 +53,15 @@ static void send(int type) {
         v = htonl(server);
         memcpy(o, &v, 4), o += 4;
     }
-    *o++ = 12, *o++ = 3, *o++ = 'e', *o++ = 'x', *o++ = 's'; // host name
+    uint32_t n = strlen(hostname); // host name
+    *o++ = 12, *o++ = n;
+    memcpy(o, hostname, n), o += n;
     *o++ = 55, *o++ = 3, *o++ = 1, *o++ = 3, *o++ = 6;      // want: mask, router, DNS
     *o++ = 255;
     udp_send(68, 0xFFFFFFFF, 67, &p, (uint32_t)(o - (uint8_t *)&p));
 }
 
-static void write_resolv_conf(uint32_t dns) {
+void write_resolv_conf(uint32_t dns) {
     char text[64];
     int n = snprintf(text, sizeof(text), "nameserver %u.%u.%u.%u\n", dns >> 24, (dns >> 16) & 0xFF,
                      (dns >> 8) & 0xFF, dns & 0xFF);

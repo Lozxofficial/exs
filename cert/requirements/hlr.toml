@@ -325,6 +325,54 @@ tests = ["a package is published to the server over HTTP"]
 verification = ["make test-server"]
 note = "The server's own unit tests run with make test-server."
 
+[[req]]
+id = "HLR-NET-005"
+title = "Static address"
+text = """When the build configuration sets NET_MODE = static, exs shall give the network card
+NET_ADDRESS, NET_GATEWAY and NET_DNS (through /etc/net.conf) without asking DHCP, and
+write the DNS server to /etc/resolv.conf."""
+kind = "functional"
+tests = ["a static address from the build configuration", "the configured DNS server goes to /etc/resolv.conf",
+         "pkg reaches a server by name over the static address"]
+verification = ["make test-config"]
+note = "make test-config boots a build with a static address; make verify boots the default (DHCP) build."
+
+# --- build configuration (exs.conf) --------------------------------------------
+
+[[req]]
+id = "HLR-CFG-001"
+title = "Host name"
+text = """exs shall take its host name from /etc/hostname, which the build writes from HOSTNAME
+in exs.conf; hostname and uname -n shall print it, and hostname NAME shall change it
+until the next boot."""
+kind = "functional"
+tests = ["hostname prints the configured host name", "hostname sets the host name",
+         "the host name comes from the build configuration"]
+verification = ["make test-config"]
+
+[[req]]
+id = "HLR-CFG-002"
+title = "Repositories and host names"
+text = """The build shall write PKG_REPOS from exs.conf, in order, to /etc/pkg/repos and the
+name=address entries of HOSTS to /etc/hosts. Settings in local.conf shall override
+exs.conf, and settings on make's command line shall override both."""
+kind = "functional"
+tests = ["/etc/pkg/repos lists the configured repositories",
+         "/etc/pkg/repos lists the configured repositories in order", "configured host names are in /etc/hosts"]
+verification = ["make test-config"]
+note = "The order of exs.conf, local.conf and the command line is checked by tools/test_genconfig.py."
+
+[[req]]
+id = "HLR-CFG-003"
+title = "Invalid settings"
+text = """The build shall stop with a message naming the setting, and write no configuration
+file, when a setting in exs.conf is not valid. If /etc/hostname or /etc/net.conf is
+not valid at boot, exs shall keep the host name exs and configure the network by DHCP."""
+kind = "robustness"
+tests = []
+verification = ["make test-config"]
+note = "The build side is tools/test_genconfig.py; the boot side is verified through its low-level requirements (LLR-KNET-CFG-002, -003)."
+
 # --- C library ---------------------------------------------------------------
 
 [[req]]
