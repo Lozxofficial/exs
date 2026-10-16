@@ -63,6 +63,15 @@ static void con_puthex(uint64_t v) {
     con_puts(buf);
 }
 
+static void con_putdec(uint64_t v) {
+    char buf[21];
+    int i = 20;
+    buf[i] = 0;
+    do buf[--i] = (char)('0' + v % 10);
+    while (v /= 10);
+    con_puts(buf + i);
+}
+
 static void fail(const char *what, EFI_STATUS st) {
     con_puts("exs-boot: error: ");
     con_puts(what);
@@ -186,6 +195,20 @@ static void setup_framebuffer(struct framebuffer *fb) {
     }
 }
 
+// Boot progress marks: small squares along the top right of the screen, so a
+// machine that stops after the text console is gone still shows how far it
+// got. Red: about to exit boot services. Yellow: boot services exited.
+// Green: kernel page tables loaded. The kernel adds blue on entry.
+static void boot_mark(const struct framebuffer *fb, uint64_t base, int slot, uint32_t rgb) {
+    uint32_t px = ((rgb >> 16 & 0xFF) << fb->red_shift) | ((rgb >> 8 & 0xFF) << fb->green_shift) |
+                  ((rgb & 0xFF) << fb->blue_shift);
+    uint32_t x0 = fb->width - 20 * (slot + 1);
+    for (uint32_t y = 4; y < 20; y++) {
+        uint32_t *row = (uint32_t *)(base + (uint64_t)y * fb->pitch);
+        for (uint32_t x = x0; x < x0 + 16; x++) row[x] = px;
+    }
+}
+
 static uint64_t find_rsdp(void) {
     EFI_GUID acpi2 = EFI_ACPI_20_TABLE_GUID, acpi1 = EFI_ACPI_10_TABLE_GUID;
     uint64_t found = 0;
@@ -257,10 +280,11 @@ static uint64_t compute_phys_top(const struct framebuffer *fb) {
     return top;
 }
 
-static uint64_t *build_page_tables(uint64_t phys_top, uint64_t kphys, uint64_t kvbase, uint64_t kspan) {
+static uint64_t *build_page_tables(uint64_t phys_top, uint64_t kphys, uint64_t kvbase, uint64_t kspan,
+                                   const struct framebuffer *fb) {
     uint64_t gibs = phys_top / GiB;
     uint64_t kernel_pts = kspan / (512 * PAGE_SIZE) + 2;
-    uint64_t pages = 1 + 2 * (1 + gibs) + 2 + kernel_pts + 4;
+    uint64_t pages = 1 + 2 * (1 + gibs) + 2 + kernel_pts + 4 + 3; // +3: a framebuffer above phys_top
     pt_pool = alloc_pages(pages, EXS_MEM_BOOTLOADER);
     pt_pool_left = pages;
 
@@ -270,6 +294,11 @@ static uint64_t *build_page_tables(uint64_t phys_top, uint64_t kphys, uint64_t k
         map_2m(pml4, HHDM_BASE + a, a); // direct map for the kernel
     }
     for (uint64_t off = 0; off < kspan; off += PAGE_SIZE) map_4k(pml4, kvbase + off, kphys + off);
+    // Graphics cards with a large BAR can put the framebuffer above the 512 GiB
+    // the direct map covers; map just the framebuffer there.
+    uint64_t fb_end = fb->phys + (uint64_t)fb->pitch * fb->height;
+    for (uint64_t a = fb->phys & ~(MiB2 - 1); a >= phys_top && a < fb_end; a += MiB2)
+        map_2m(pml4, HHDM_BASE + a, a);
     return pml4;
 }
 
@@ -349,7 +378,21 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     bi->phys_top = compute_phys_top(&bi->fb);
     bi->fb.virt = HHDM_BASE + bi->fb.phys;
 
-    uint64_t *pml4 = build_page_tables(bi->phys_top, kphys, kvbase, kspan);
+    uint64_t *pml4 = build_page_tables(bi->phys_top, kphys, kvbase, kspan, &bi->fb);
+
+    con_puts("exs-boot: screen ");
+    con_putdec(bi->fb.width);
+    con_puts("x");
+    con_putdec(bi->fb.height);
+    con_puts(" at ");
+    con_puthex(bi->fb.phys);
+    con_puts(", memory top ");
+    con_putdec(bi->phys_top / GiB);
+    con_puts(" GiB\n");
+
+    uint64_t cr4;
+    __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+    if (cr4 & (1ULL << 12)) fail("the firmware uses 5-level paging, which exs does not support yet", 0);
 
     // Size the buffers for the final memory map now: nothing may be allocated
     // between the last GetMemoryMap and ExitBootServices.
@@ -363,6 +406,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     uint8_t *map = alloc_pages(PAGES(map_cap), EXS_MEM_BOOTLOADER);
 
     con_puts("exs-boot: starting kernel\n");
+    boot_mark(&bi->fb, bi->fb.phys, 0, 0xE04040);
     EFI_STATUS st;
     for (int tries = 0;; tries++) {
         map_size = map_cap;
@@ -375,10 +419,12 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
 
     // Boot services are gone: no more firmware calls from here on.
     __asm__ volatile("cli");
+    boot_mark(&bi->fb, bi->fb.phys, 1, 0xE0C040);
     bi->mmap_count = convert_mmap(map, map_size, dsize, regions, region_cap);
     bi->mmap = (struct mem_region *)(HHDM_BASE + (uint64_t)regions);
 
     __asm__ volatile("mov %0, %%cr3" ::"r"(pml4) : "memory");
+    boot_mark(&bi->fb, bi->fb.virt, 2, 0x40C040);
     kernel_entry_t kentry = (kernel_entry_t)entry;
     kentry((struct boot_info *)(HHDM_BASE + (uint64_t)bi));
     for (;;) __asm__ volatile("hlt");

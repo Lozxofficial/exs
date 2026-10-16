@@ -17,7 +17,18 @@
 
 #define EXS_VERSION "0.3.0"
 
+// A blue square next to the loader's progress marks (see boot/main.c): the
+// kernel was entered. fbcon_init clears it a moment later.
+static void entry_mark(const struct framebuffer *fb) {
+    uint32_t px = (0x40u << fb->red_shift) | (0x80u << fb->green_shift) | (0xF0u << fb->blue_shift);
+    for (uint32_t y = 4; y < 20; y++) {
+        uint32_t *row = (uint32_t *)(fb->virt + (uint64_t)y * fb->pitch);
+        for (uint32_t x = fb->width - 80; x < fb->width - 64; x++) row[x] = px;
+    }
+}
+
 void kmain(struct boot_info *bi) {
+    entry_mark(&bi->fb);
     serial_init();
     if (bi->magic != BOOT_MAGIC) {
         kprintf("bad boot_info magic, refusing to start\n");
