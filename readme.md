@@ -257,6 +257,11 @@ conv=fsync`), turn Secure Boot off and boot it. USB keyboards plugged directly
 into the machine work; keyboards behind a USB hub (including some internal
 hubs on motherboards) do not yet.
 
+`make iso` writes `build/exs.iso` for VMs and CDs (VirtualBox, VMware,
+GNOME Boxes, Ventoy). It needs `xorriso` (`libisoburn` on Arch). The VM must
+use UEFI firmware, not BIOS. The ISO can be written to a USB stick the same
+way as `exs.img`.
+
 ## Layout
 
 | Path | What |

@@ -75,7 +75,7 @@ TEST_DISK_FLAGS := \
     -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1
 TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
 
-.PHONY: all run run-nographic test test-ps2 img clean check-ovmf kotlin
+.PHONY: all run run-nographic test test-ps2 img iso clean check-ovmf kotlin
 .SECONDARY:
 
 LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
@@ -288,6 +288,24 @@ img: all
 	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/kernel.elf $(ESP)/initrd.tar ::/
 	mcopy -s -i $(BUILD)/exs.img@@1M $(ESP)/repo ::/
 	@echo "wrote $(BUILD)/exs.img"
+
+# A UEFI-bootable ISO for CDs and VMs (VirtualBox, VMware, Ventoy...). The ESP
+# is an El Torito image and also a GPT partition, so it can be dd'ed to USB too.
+iso: all
+	rm -rf $(BUILD)/iso && mkdir -p $(BUILD)/iso/root
+	cp readme.md $(BUILD)/iso/root/README.md
+	mb=$$(( $$(du -sm $(ESP) | cut -f1) + 4 )); \
+	mformat -C -i $(BUILD)/iso/efiboot.img -T $$((mb * 2048)) -h 64 -s 32 -v EXS ::
+	mmd -i $(BUILD)/iso/efiboot.img ::/EFI ::/EFI/BOOT
+	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
+	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/kernel.elf $(ESP)/initrd.tar ::/
+	mcopy -s -i $(BUILD)/iso/efiboot.img $(ESP)/repo ::/
+	rm -f $(BUILD)/exs.iso
+	xorriso -as mkisofs -quiet -o $(BUILD)/exs.iso -V EXS -R -J \
+	    -append_partition 2 0xef $(BUILD)/iso/efiboot.img -appended_part_as_gpt \
+	    -e --interval:appended_partition_2:all:: -no-emul-boot \
+	    $(BUILD)/iso/root
+	@echo "wrote $(BUILD)/exs.iso"
 
 -include $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(UI_OBJS:.o=.d) $(EXSD_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/desktop/apps/%.d,$(DESKTOP_APPS)) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS)) \
     $(patsubst $(BUILD)/pkgbin/%,$(BUILD)/pkgobj/%.d,$(PKG_BINS))
