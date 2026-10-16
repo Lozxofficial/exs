@@ -309,6 +309,20 @@ make run        # then try: exsd calculator
 `make test` and `make test-ps2` include the Kotlin checks once `make kotlin`
 has been run.
 
+### Verification (DO-178C-aligned)
+
+```sh
+make verify     # unit tests, the boot test with coverage, traceability report
+```
+
+`make verify` runs the host unit tests (`tests/unit`), boots an instrumented
+build (`make COVERAGE=1`) through the boot test with statement, decision and
+MC/DC coverage of the kernel and every program, and writes
+`build/verify/report/index.html`: requirements, tests, results, coverage and
+every trace problem. The requirements, plans, gap analysis and problem
+reports are in `cert/` ([cert/README.md](cert/README.md)); exs is not
+certified, and the gap analysis says what that would still take.
+
 ## Real hardware (experimental)
 
 `make img` writes `build/exs.img`: a GPT disk with an EFI system partition.
@@ -343,7 +357,10 @@ way as `exs.img`.
 | `desktop/apps/` | desktop apps (one `.c` file each) |
 | `kotlin/` | Kotlin: the `exs.ui` bindings, the Gradle plugin, sample apps |
 | `rootfs/` | extra files copied into the initrd |
-| `tools/` | font generator, GPT image maker, repository builder (`mkrepo.py`), the package server (`pkgserver.py`) and its tests, QEMU boot test, `exs-ld` (links Kotlin/Native programs) |
+| `cert/` | DO-178C life cycle data: plans, requirements, gap analysis, problem reports, verification records |
+| `tests/unit/` | host unit tests of libc, pkg and kernel code, by low-level requirement |
+| `cov/` | coverage support for `make COVERAGE=1` builds (`/dev/cov` record format, raw profile writer) |
+| `tools/` | font generator, GPT image maker, repository builder (`mkrepo.py`), the package server (`pkgserver.py`) and its tests, QEMU boot test, `exs-ld` (links Kotlin/Native programs), coverage and traceability reports (`covreport.py`, `trace.py`) |
 
 Memory layout after boot: the kernel runs at `0xFFFFFFFF80000000`, all physical
 memory is mapped at `0xFFFF800000000000`, and low memory is still identity

@@ -1,0 +1,405 @@
+# exs low-level requirements (LLR).
+#
+# How individual units behave, precisely enough to write the code and its
+# unit tests from. Each one names its parent high-level requirements
+# (`parents`, hlr.toml) and the functions that implement it (`code`, as
+# file:function). The unit tests in tests/unit name the LLRs they verify in
+# their TEST() line. `derived = true` marks a requirement with no parent
+# (DO-178C 5.2.2), which goes to the safety assessment (cert/plans/PSAC.md).
+#
+# This first set covers the units the host unit tests reach: the C library,
+# pkg's integrity code and the kernel's string library. The rest of the
+# kernel and the programs are verified at the HLR level only (see
+# cert/gap-analysis.md).
+
+# --- libc: strings (libc/src/string.c) ---------------------------------------
+
+[[req]]
+id = "LLR-LIBC-STR-001"
+parents = ["HLR-LIBC-001"]
+text = """memcpy shall copy n bytes and return the destination; memset shall set n bytes to
+(unsigned char)c and return the destination; memcmp shall compare n bytes as
+unsigned char and return <0, 0 or >0, and 0 for n = 0."""
+code = ["libc/src/string.c:memcpy", "libc/src/string.c:memset", "libc/src/string.c:memcmp"]
+
+[[req]]
+id = "LLR-LIBC-STR-002"
+parents = ["HLR-LIBC-001"]
+text = "memmove shall copy n bytes correctly when the source and destination overlap in either direction."
+code = ["libc/src/string.c:memmove"]
+
+[[req]]
+id = "LLR-LIBC-STR-003"
+parents = ["HLR-LIBC-001"]
+text = """memchr and memrchr shall return the first (last) of the n bytes equal to c, or NULL;
+memmem shall return the first occurrence of the needle, the haystack for an empty
+needle, and NULL when the needle is longer or absent."""
+code = ["libc/src/string.c:memchr", "libc/src/string.c:memrchr", "libc/src/string.c:memmem"]
+
+[[req]]
+id = "LLR-LIBC-STR-004"
+parents = ["HLR-LIBC-001"]
+text = "strlen shall return the number of bytes before the NUL; strnlen shall return at most max."
+code = ["libc/src/string.c:strlen", "libc/src/string.c:strnlen"]
+
+[[req]]
+id = "LLR-LIBC-STR-005"
+parents = ["HLR-LIBC-001"]
+text = """strcpy shall copy the string with its NUL and return the destination; stpcpy shall
+return a pointer to the copied NUL; strncpy shall copy at most n bytes, pad with NULs
+to n, and not terminate a source of n or more bytes."""
+code = ["libc/src/string.c:strcpy", "libc/src/string.c:stpcpy", "libc/src/string.c:strncpy"]
+
+[[req]]
+id = "LLR-LIBC-STR-006"
+parents = ["HLR-LIBC-001"]
+text = """strlcpy and strlcat shall never write more than size bytes, always NUL-terminate when
+size > 0, and return the length of the string they tried to create."""
+code = ["libc/src/string.c:strlcpy", "libc/src/string.c:strlcat"]
+
+[[req]]
+id = "LLR-LIBC-STR-007"
+parents = ["HLR-LIBC-001"]
+text = "strcat shall append a string; strncat shall append at most n bytes and always terminate."
+code = ["libc/src/string.c:strcat", "libc/src/string.c:strncat"]
+
+[[req]]
+id = "LLR-LIBC-STR-008"
+parents = ["HLR-LIBC-001"]
+text = """strcmp and strncmp shall compare as unsigned char; strcasecmp and strncasecmp shall
+compare ignoring ASCII case; the n variants compare at most n bytes."""
+code = ["libc/src/string.c:strcmp", "libc/src/string.c:strncmp", "libc/src/string.c:strcasecmp",
+        "libc/src/string.c:strncasecmp"]
+
+[[req]]
+id = "LLR-LIBC-STR-009"
+parents = ["HLR-LIBC-001"]
+text = """strchr and strrchr shall return the first (last) occurrence of c, including the NUL
+when c is 0, or NULL; strchrnul shall return the NUL instead of NULL; strstr shall
+return the first occurrence of the needle, or the haystack for an empty needle."""
+code = ["libc/src/string.c:strchr", "libc/src/string.c:strchrnul", "libc/src/string.c:strrchr",
+        "libc/src/string.c:strstr"]
+
+[[req]]
+id = "LLR-LIBC-STR-010"
+parents = ["HLR-LIBC-001"]
+text = "strspn, strcspn and strpbrk shall behave as C11 7.24.5 specifies."
+code = ["libc/src/string.c:strspn", "libc/src/string.c:strcspn", "libc/src/string.c:strpbrk"]
+
+[[req]]
+id = "LLR-LIBC-STR-011"
+parents = ["HLR-LIBC-001", "HLR-SH-001"]
+text = """strtok and strtok_r shall split a string into tokens separated by runs of delimiters,
+skipping empty tokens and returning NULL at the end; strsep shall return empty
+fields and set the pointer to NULL after the last field."""
+code = ["libc/src/string.c:strtok_r", "libc/src/string.c:strtok", "libc/src/string.c:strsep"]
+
+[[req]]
+id = "LLR-LIBC-STR-012"
+parents = ["HLR-LIBC-001"]
+text = "strdup and strndup shall return a newly allocated copy (at most n bytes for strndup), always terminated."
+code = ["libc/src/string.c:strdup", "libc/src/string.c:strndup"]
+
+[[req]]
+id = "LLR-LIBC-STR-013"
+parents = ["HLR-LIBC-001", "HLR-SH-009", "HLR-PROC-002"]
+text = """strerror shall return the message for each errno value and "Unknown error N" for any
+other; strsignal shall return the name of each signal and "Unknown signal" for any other."""
+code = ["libc/src/string.c:strerror", "libc/src/string.c:strsignal"]
+
+[[req]]
+id = "LLR-LIBC-STR-014"
+parents = ["HLR-LIBC-001"]
+text = """The <ctype.h> functions shall classify and convert characters as the C locale does for
+every value from EOF to 255 (bytes above 127 belong to no class)."""
+code = ["libc/src/string.c:isalnum", "libc/src/string.c:isalpha", "libc/src/string.c:isblank",
+        "libc/src/string.c:iscntrl", "libc/src/string.c:isdigit", "libc/src/string.c:isgraph",
+        "libc/src/string.c:islower", "libc/src/string.c:isprint", "libc/src/string.c:ispunct",
+        "libc/src/string.c:isspace", "libc/src/string.c:isupper", "libc/src/string.c:isxdigit",
+        "libc/src/string.c:tolower", "libc/src/string.c:toupper"]
+
+# --- libc: conversion, sorting, environment (libc/src/stdlib.c) -------------
+
+[[req]]
+id = "LLR-LIBC-CONV-001"
+parents = ["HLR-LIBC-001", "HLR-CMD-002"]
+text = """strtol, strtoll, strtoul, strtoull and atoi shall skip leading white space, accept a
+sign, accept bases 2 to 36, and for base 0 or 16 a 0x prefix (base 0: a leading 0
+means octal), and set *end after the last digit used."""
+code = ["libc/src/stdlib.c:parse_ull", "libc/src/stdlib.c:strtoull", "libc/src/stdlib.c:strtoll",
+        "libc/src/stdlib.c:strtol", "libc/src/stdlib.c:strtoul", "libc/src/stdlib.c:atoi"]
+
+[[req]]
+id = "LLR-LIBC-CONV-002"
+parents = ["HLR-LIBC-001"]
+text = "When no digits can be converted the integer conversions shall return 0 and set *end to the input."
+code = ["libc/src/stdlib.c:parse_ull"]
+
+[[req]]
+id = "LLR-LIBC-CONV-003"
+parents = ["HLR-LIBC-001"]
+text = """On overflow the integer conversions shall return the limit of the type (LLONG_MAX,
+LLONG_MIN, ULLONG_MAX) and set errno to ERANGE, still consuming every digit."""
+code = ["libc/src/stdlib.c:parse_ull", "libc/src/stdlib.c:strtoll", "libc/src/stdlib.c:strtoull"]
+
+[[req]]
+id = "LLR-LIBC-CONV-004"
+parents = ["HLR-LIBC-001"]
+text = """strtod and strtold shall convert decimal numbers with optional fraction and exponent,
+inf, infinity and nan (any case); an exponent marker without digits is not part of
+the number; with no number, return 0 and set *end to the input."""
+code = ["libc/src/stdlib.c:strtold", "libc/src/stdlib.c:strtod"]
+
+[[req]]
+id = "LLR-LIBC-CONV-005"
+parents = ["HLR-LIBC-001"]
+text = "strtod, strtof and strtold shall set errno to ERANGE when the value overflows or underflows the result type."
+code = ["libc/src/stdlib.c:strtold", "libc/src/stdlib.c:strtod", "libc/src/stdlib.c:narrow_range"]
+
+[[req]]
+id = "LLR-LIBC-CONV-006"
+parents = ["HLR-LIBC-001"]
+text = "abs, labs and llabs shall return the absolute value."
+code = ["libc/src/stdlib.c:abs", "libc/src/stdlib.c:llabs"]
+
+[[req]]
+id = "LLR-LIBC-SORT-001"
+parents = ["HLR-LIBC-001", "HLR-CMD-001"]
+text = "qsort shall sort n elements of any size in ascending order of the comparison function."
+code = ["libc/src/stdlib.c:qsort", "libc/src/stdlib.c:swap_bytes"]
+
+[[req]]
+id = "LLR-LIBC-SORT-002"
+parents = ["HLR-LIBC-001"]
+text = "bsearch shall return an element of the sorted array that compares equal to the key, or NULL."
+code = ["libc/src/stdlib.c:bsearch"]
+
+[[req]]
+id = "LLR-LIBC-SORT-003"
+parents = ["HLR-LIBC-001"]
+text = "rand shall return values in [0, RAND_MAX] and repeat its sequence after srand with the same seed."
+code = ["libc/src/stdlib.c:rand", "libc/src/stdlib.c:srand"]
+
+[[req]]
+id = "LLR-LIBC-ENV-001"
+parents = ["HLR-LIBC-001", "HLR-SH-006"]
+text = """getenv, setenv (with and without overwrite), putenv, unsetenv and clearenv shall
+maintain the environment as POSIX specifies, for any number of variables."""
+code = ["libc/src/stdlib.c:getenv", "libc/src/stdlib.c:setenv", "libc/src/stdlib.c:putenv",
+        "libc/src/stdlib.c:unsetenv", "libc/src/stdlib.c:clearenv", "libc/src/stdlib.c:env_own",
+        "libc/src/stdlib.c:env_find"]
+
+[[req]]
+id = "LLR-LIBC-ENV-002"
+parents = ["HLR-LIBC-001"]
+text = "setenv shall fail with EINVAL for a NULL or empty name or one containing '='; putenv shall fail for a string without a name and '='."
+code = ["libc/src/stdlib.c:setenv", "libc/src/stdlib.c:putenv"]
+
+[[req]]
+id = "LLR-LIBC-ENV-003"
+parents = ["HLR-LIBC-001", "HLR-CMD-003"]
+text = """realpath shall resolve "." and ".." components and repeated slashes, return NULL for a
+path that does not exist, and allocate the result when no buffer is given."""
+code = ["libc/src/stdlib.c:realpath"]
+
+# --- libc: formatted output and input (printf.c, scanf.c) -------------------
+
+[[req]]
+id = "LLR-LIBC-FMT-001"
+parents = ["HLR-LIBC-001", "HLR-CMD-001"]
+text = """The printf family shall format d, i, u, x, X, o (and b, binary) with every flag
+(-, +, space, 0, #), width, precision and length modifier as C11 7.21.6.1 specifies."""
+code = ["libc/src/printf.c:format", "libc/src/printf.c:emit_number", "libc/src/printf.c:utoa",
+        "libc/src/printf.c:pad", "libc/src/printf.c:out"]
+
+[[req]]
+id = "LLR-LIBC-FMT-002"
+parents = ["HLR-LIBC-001"]
+text = "The printf family shall format s (NULL prints (null)), c, p, %%, n and * width and precision arguments."
+code = ["libc/src/printf.c:format"]
+
+[[req]]
+id = "LLR-LIBC-FMT-003"
+parents = ["HLR-LIBC-001"]
+text = """The printf family shall format f, F, e, E, g and G correctly rounded to at least 17
+significant digits, with the # flag keeping the decimal point."""
+code = ["libc/src/printf.c:emit_float", "libc/src/printf.c:float_digits", "libc/src/printf.c:build_e",
+        "libc/src/printf.c:build_f", "libc/src/printf.c:decimal_exponent"]
+
+[[req]]
+id = "LLR-LIBC-FMT-004"
+parents = ["HLR-LIBC-001"]
+text = "Infinities and NaNs shall print as inf/nan (INF/NAN for upper-case conversions), with sign and width."
+code = ["libc/src/printf.c:emit_float"]
+
+[[req]]
+id = "LLR-LIBC-FMT-005"
+parents = ["HLR-LIBC-001"]
+text = """snprintf and vsnprintf shall never write more than size bytes, terminate the output
+when size > 0, and return the length the full output would have; asprintf shall
+return a newly allocated string."""
+code = ["libc/src/printf.c:vsnprintf", "libc/src/printf.c:snprintf", "libc/src/printf.c:vasprintf",
+        "libc/src/printf.c:asprintf", "libc/src/printf.c:put_string"]
+
+[[req]]
+id = "LLR-LIBC-SCAN-001"
+parents = ["HLR-LIBC-001"]
+text = """sscanf shall convert d, i, u, x, o, f, e, g with widths, the h, hh and l modifiers,
+* (no assignment) and n, and return the number of assignments."""
+code = ["libc/src/scanf.c:scan", "libc/src/scanf.c:sscanf", "libc/src/scanf.c:vsscanf"]
+
+[[req]]
+id = "LLR-LIBC-SCAN-002"
+parents = ["HLR-LIBC-001"]
+text = "sscanf shall convert s, c (with width) and [set] including ranges, ^ and a leading ]."
+code = ["libc/src/scanf.c:scan"]
+
+[[req]]
+id = "LLR-LIBC-SCAN-003"
+parents = ["HLR-LIBC-001"]
+text = """sscanf shall stop at the first input that does not match and return the number of
+assignments made, or EOF if the input ended before the first conversion."""
+code = ["libc/src/scanf.c:scan"]
+
+# --- libc: memory (malloc.c) ------------------------------------------------
+
+[[req]]
+id = "LLR-LIBC-MEM-001"
+parents = ["HLR-LIBC-001", "HLR-MEM-001"]
+text = """malloc shall return memory aligned to 16 bytes that overlaps no other allocated
+block, a unique pointer for size 0, and free shall accept NULL."""
+code = ["libc/src/malloc.c:malloc", "libc/src/malloc.c:m_malloc", "libc/src/malloc.c:free",
+        "libc/src/malloc.c:m_free", "libc/src/malloc.c:request_size", "libc/src/malloc.c:grow"]
+
+[[req]]
+id = "LLR-LIBC-MEM-002"
+parents = ["HLR-LIBC-001", "HLR-MEM-001"]
+text = "free shall merge a freed block with free neighbours so the memory can satisfy larger requests."
+code = ["libc/src/malloc.c:release", "libc/src/malloc.c:unlink_free", "libc/src/malloc.c:push_free"]
+
+[[req]]
+id = "LLR-LIBC-MEM-003"
+parents = ["HLR-LIBC-001"]
+text = "calloc shall return zeroed memory, and calloc and reallocarray shall fail with ENOMEM when n * size overflows."
+code = ["libc/src/malloc.c:calloc", "libc/src/malloc.c:reallocarray"]
+
+[[req]]
+id = "LLR-LIBC-MEM-004"
+parents = ["HLR-LIBC-001"]
+text = "realloc shall keep the contents up to the smaller of the old and new sizes, act as malloc for NULL, and accept size 0."
+code = ["libc/src/malloc.c:realloc", "libc/src/malloc.c:m_realloc"]
+
+[[req]]
+id = "LLR-LIBC-MEM-005"
+parents = ["HLR-LIBC-001", "HLR-MEM-001"]
+text = "Requests of 256 KiB or more shall be served by mmap and returned with munmap; a failed mmap shall fail with ENOMEM."
+code = ["libc/src/malloc.c:m_malloc", "libc/src/malloc.c:m_free"]
+
+[[req]]
+id = "LLR-LIBC-MEM-006"
+parents = ["HLR-LIBC-001"]
+text = """aligned_alloc and posix_memalign shall return memory aligned to any power of two;
+posix_memalign shall return EINVAL for an alignment that is not a power of two."""
+code = ["libc/src/malloc.c:aligned_alloc", "libc/src/malloc.c:m_aligned_alloc", "libc/src/malloc.c:posix_memalign"]
+
+[[req]]
+id = "LLR-LIBC-MEM-007"
+parents = ["HLR-LIBC-001", "HLR-MEM-001"]
+text = "When no more memory can be obtained, malloc shall return NULL with errno ENOMEM and keep working once memory is available again."
+code = ["libc/src/malloc.c:m_malloc", "libc/src/malloc.c:grow"]
+
+# --- libc: maths and time ---------------------------------------------------
+
+[[req]]
+id = "LLR-LIBC-MATH-001"
+parents = ["HLR-LIBC-001"]
+text = "trunc, floor, ceil, modf, fmod, frexp and ldexp shall return exact results."
+code = ["libc/src/math.c:trunc", "libc/src/math.c:floor", "libc/src/math.c:ceil", "libc/src/math.c:modf",
+        "libc/src/math.c:fmod", "libc/src/math.c:frexp", "libc/src/math.c:ldexp"]
+
+[[req]]
+id = "LLR-LIBC-MATH-002"
+parents = ["HLR-LIBC-001"]
+text = """sqrt, log, log2, log10, exp, pow, atan2 and hypot shall agree with a correctly rounded
+result to 1e-12 relative; sin and cos to 1e-12 absolute for |x| < 1000."""
+code = ["libc/src/math.c:sqrt", "libc/src/math.c:log", "libc/src/math.c:log2", "libc/src/math.c:log10",
+        "libc/src/math.c:exp", "libc/src/math.c:pow", "libc/src/math.c:sin", "libc/src/math.c:cos",
+        "libc/src/math.c:atan2", "libc/src/math.c:hypot"]
+
+[[req]]
+id = "LLR-LIBC-MATH-003"
+parents = ["HLR-LIBC-001"]
+text = "Outside their domain the maths functions shall return NaN, and on overflow (underflow) infinity (zero)."
+code = ["libc/src/math.c:sqrt", "libc/src/math.c:log", "libc/src/math.c:exp", "libc/src/math.c:pow"]
+
+[[req]]
+id = "LLR-LIBC-TIME-001"
+parents = ["HLR-LIBC-001", "HLR-TIME-001"]
+text = """gmtime_r and timegm shall convert between seconds since 1970 (including negative
+values) and the proleptic Gregorian calendar in UTC; timegm shall normalise
+out-of-range fields; time shall return the clock's seconds."""
+code = ["libc/src/time.c:gmtime_r", "libc/src/time.c:timegm", "libc/src/time.c:days_from_civil", "libc/src/time.c:time"]
+
+[[req]]
+id = "LLR-LIBC-TIME-002"
+parents = ["HLR-LIBC-001", "HLR-TIME-001"]
+text = "strftime shall support the C11 conversions exs uses (a A b B d e H I j m M p S Y y and others) and return 0 when the result does not fit."
+code = ["libc/src/time.c:strftime"]
+
+# --- pkg: integrity of packages (user/pkg) ----------------------------------
+
+[[req]]
+id = "LLR-PKG-SHA-001"
+parents = ["HLR-PKG-007", "HLR-CMD-004"]
+text = "sha256 and sha256_hex shall compute the SHA-256 digest of FIPS 180-4 for any length, including the padding boundaries."
+code = ["user/pkg/sha256.c:sha256", "user/pkg/sha256.c:sha256_hex", "user/pkg/sha256.c:block"]
+
+[[req]]
+id = "LLR-PKG-GZ-001"
+parents = ["HLR-PKG-002", "HLR-PKG-007"]
+text = "gunzip shall decompress DEFLATE streams with stored, fixed-Huffman and dynamic-Huffman blocks (RFC 1951)."
+code = ["user/pkg/inflate.c:gunzip", "user/pkg/inflate.c:codes", "user/pkg/inflate.c:fixed",
+        "user/pkg/inflate.c:dynamic", "user/pkg/inflate.c:decode", "user/pkg/inflate.c:build",
+        "user/pkg/inflate.c:getbits", "user/pkg/inflate.c:put"]
+
+[[req]]
+id = "LLR-PKG-GZ-002"
+parents = ["HLR-PKG-002"]
+text = "gunzip shall skip the optional gzip header fields FEXTRA, FNAME, FCOMMENT and FHCRC (RFC 1952)."
+code = ["user/pkg/inflate.c:gunzip"]
+
+[[req]]
+id = "LLR-PKG-GZ-003"
+parents = ["HLR-PKG-007"]
+text = """gunzip shall reject, with an error message and without reading outside its input or
+growing its output without bound, input that is not gzip, a truncated header,
+corrupt compressed data, and data whose CRC-32 or length does not match the trailer."""
+code = ["user/pkg/inflate.c:gunzip", "user/pkg/inflate.c:codes", "user/pkg/inflate.c:decode",
+        "user/pkg/inflate.c:crc32"]
+
+[[req]]
+id = "LLR-PKG-TAR-001"
+parents = ["HLR-PKG-002"]
+text = """tar_list shall list the entries of a ustar archive with their path (prefix and name
+joined, "./" and trailing slashes removed), type, mode, data and size."""
+code = ["user/pkg/tar.c:tar_list", "user/pkg/tar.c:octal"]
+
+[[req]]
+id = "LLR-PKG-TAR-002"
+parents = ["HLR-PKG-007"]
+text = """tar_list shall reject an archive with a header checksum mismatch or an entry whose
+data runs past the end, and never return an entry outside the archive."""
+code = ["user/pkg/tar.c:tar_list"]
+
+# --- kernel library (kernel/lib/lib.c) ----------------------------------------
+
+[[req]]
+id = "LLR-KLIB-001"
+parents = []
+derived = true
+text = """The kernel's memset, memcpy, memmove, memcmp, strlen, strcmp, strncmp and strchr shall
+behave as their C11 counterparts (memmove for overlapping buffers in both directions)."""
+code = ["kernel/lib/lib.c:memset", "kernel/lib/lib.c:memcpy", "kernel/lib/lib.c:memmove",
+        "kernel/lib/lib.c:memcmp", "kernel/lib/lib.c:strlen", "kernel/lib/lib.c:strcmp",
+        "kernel/lib/lib.c:strncmp", "kernel/lib/lib.c:strchr"]
+rationale = "Support code every kernel function relies on; no user-visible behaviour of its own."

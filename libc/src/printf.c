@@ -250,7 +250,12 @@ static int format(struct sink *s, const char *fmt, va_list ap) {
             int base = *fmt == 'u' ? 10 : *fmt == 'o' ? 8 : *fmt == 'b' ? 2 : 16;
             int n = prec == 0 && v == 0 ? 0 : utoa(end, v, base, *fmt == 'X');
             const char *prefix = "";
-            if (flags & ALT && v) prefix = *fmt == 'x' ? "0x" : *fmt == 'X' ? "0X" : *fmt == 'o' ? "0" : "";
+            if (flags & ALT && v) prefix = *fmt == 'x' ? "0x" : *fmt == 'X' ? "0X" : "";
+            // %#o: the precision grows just enough for the first digit to be 0
+            // (unless zero padding already puts one there)
+            if (flags & ALT && *fmt == 'o' && (n == 0 || end[-n] != '0') && prec <= n &&
+                !(flags & ZERO && !(flags & LEFT) && prec < 0 && width > n))
+                prec = n + 1;
             emit_number(s, prefix, end - n, n, width, prec, flags);
             break;
         }

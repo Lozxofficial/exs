@@ -5,6 +5,7 @@
 #   make run      boot in QEMU with a window, serial log in the terminal
 #   make run-nographic   boot headless, serial only
 #   make test     automated boot test (tools/qemu_test.py), USB keyboard
+#   make verify   unit tests, boot test with coverage, traceability report (cert/)
 #   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /bin
@@ -20,7 +21,10 @@ LD      := ld.lld
 AR      := llvm-ar
 EFILD   := lld-link
 QEMU    := qemu-system-x86_64
-BUILD   := build
+# COVERAGE=1 builds everything except the UEFI loader with coverage
+# instrumentation into build/cov, for `make verify` (cert/README.md).
+COVERAGE ?=
+BUILD   := build$(if $(filter 1,$(COVERAGE)),/cov)
 ESP     := $(BUILD)/esp
 
 # OVMF lives in different places per distro (Arch/CachyOS first, then Debian/Ubuntu, Fedora).
@@ -53,6 +57,13 @@ LIBC_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 $(WARN) \
     -nostdlibinc -isystem libc/include -MD -MP
 USER_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 $(WARN) \
     -fno-stack-protector -fno-pic -fno-pie -nostdlibinc -isystem libc/include -MD -MP
+ifeq ($(COVERAGE),1)
+COV_FLAGS := -fprofile-instr-generate -fcoverage-mapping -fcoverage-mcdc \
+    -mllvm -enable-value-profiling=false -DEXS_COVERAGE -I cov
+KERNEL_CFLAGS += $(COV_FLAGS)
+LIBC_CFLAGS   += $(COV_FLAGS)
+USER_CFLAGS   += $(COV_FLAGS)
+endif
 USER_LDFLAGS := -static -nostdlib -e _start --image-base=0x400000 -z max-page-size=0x1000
 
 BOOT_SRCS   := $(wildcard boot/*.c)
@@ -255,6 +266,8 @@ $(BUILD)/disks/nvme.img: $(BUILD)/rootfs/bin/echo $(BUILD)/oldpkg/hello-1.0.pkg
 	printf 'hello from the nvme disk\n' > $(BUILD)/disks/hello.txt
 	mcopy -i $@ $(BUILD)/disks/hello.txt "::/Hello World.txt"
 	mcopy -i $@ $(BUILD)/oldpkg/hello-1.0.pkg ::/hello-1.0.pkg
+	head -c 600 $(BUILD)/oldpkg/hello-1.0.pkg > $(BUILD)/disks/damaged.pkg
+	mcopy -i $@ $(BUILD)/disks/damaged.pkg ::/damaged.pkg
 
 $(BUILD)/disks/sata.img: tools/mkgpt.py
 	@mkdir -p $(dir $@)
@@ -283,6 +296,36 @@ test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 # One boot running only the named check groups: make test-only GROUPS=ipc
 test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --only $(GROUPS)
+
+# --- verification (cert/README.md) ---
+# make verify        everything below, then the traceability matrix and report
+# make verify-unit   host unit tests of libc, pkg and kernel code, with coverage
+#                    (and a check of the coverage tools against LLVM's runtime)
+# make verify-system the boot test on a COVERAGE=1 build, with coverage
+VERIFY := build/verify
+
+.PHONY: verify verify-unit verify-system verify-report
+verify:
+	$(MAKE) verify-unit
+	$(MAKE) COVERAGE=1 verify-system
+	$(MAKE) verify-report
+
+verify-unit:
+	python3 tools/test_covtools.py $(VERIFY)/covtools
+	$(MAKE) -f tests/unit/unit.mk OUT=$(VERIFY)/unit
+
+verify-system: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
+	@mkdir -p $(VERIFY)/system
+	-python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(VERIFY)/system \
+	    --bins $(BUILD)/pkgbin --results $(VERIFY)/system/results.json $(if $(GROUPS),--only $(GROUPS)) $(if $(filter 1,$(COVERAGE)),--coverage) $(KOTLIN_TEST)
+	$(if $(filter 1,$(COVERAGE)),-python3 tools/covreport.py --build $(BUILD) --logs $(VERIFY)/system --out $(VERIFY)/system/coverage)
+
+# Unit and boot test coverage together, then the trace and the report.
+verify-report:
+	-python3 tools/covreport.py --build build/cov --out $(VERIFY)/coverage \
+	    $(if $(wildcard $(VERIFY)/system/coverage/coverage.profdata),--profdata $(VERIFY)/system/coverage/coverage.profdata) \
+	    $(if $(wildcard $(VERIFY)/unit/unit.profdata),--profdata $(VERIFY)/unit/unit.profdata --object $(VERIFY)/unit/unit-tests)
+	python3 tools/trace.py --cert cert --results $(VERIFY) --out $(VERIFY)/report $(if $(RECORD),--record $(RECORD))
 
 # The package repository server. Builds packages/* into $(SERVE_REPO) (keeping
 # anything published there before) and serves it; exs in `make run` finds it

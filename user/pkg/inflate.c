@@ -64,12 +64,12 @@ static int decode(struct in *s, const struct huff *h) {
     int code = 0, first = 0, index = 0;
     for (int len = 1; len < 16; len++) {
         code |= getbits(s, 1);
+        if (s->overrun) return -1; // past the end: the zero bits are not data
         int count = h->count[len];
         if (code - count < first) return h->symbol[index + (code - first)];
         index += count;
         first = (first + count) << 1;
         code <<= 1;
-        if (s->overrun) return -1;
     }
     return -1;
 }
@@ -96,7 +96,7 @@ static int codes(struct in *s, struct out *o, const struct huff *lit, const stru
         int ds = decode(s, dist);
         if (ds < 0 || ds >= 30) return -1;
         size_t d = dist_base[ds] + getbits(s, dist_extra[ds]);
-        if (d > o->len) return -1;
+        if (d > o->len || s->overrun) return -1;
         while (len--)
             if (put(o, o->buf[o->len - d])) return -1;
     }

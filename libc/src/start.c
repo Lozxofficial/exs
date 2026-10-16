@@ -14,6 +14,7 @@ int main(int argc, char **argv, char **envp);
 void __stdio_exit(void);
 void __run_atexit(void);
 void __run_thread_atexit(void);
+void __cov_flush(void);
 
 // Filled in by the linker in static programs (absent: no constructors).
 typedef void (*init_fn)(int, char **, char **);
@@ -36,6 +37,7 @@ _Noreturn void exit(int code) {
     __run_atexit();
     for (fini_fn *f = __fini_array_end; f > __fini_array_start;) (*--f)();
     __stdio_exit();
+    __cov_flush();
     _exit(code);
 }
 

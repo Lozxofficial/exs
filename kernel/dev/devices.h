@@ -12,6 +12,8 @@ struct vnode;
 void fbdev_init(struct vnode *dev);
 // /dev/events (input.c)
 void input_init(struct vnode *dev);
+// /dev/cov, in coverage builds only (cov.c)
+void cov_init(struct vnode *dev);
 // Enables serial receive interrupts; typed characters go to tty_input.
 void serial_enable_input(void);
 // USB host controllers (xHCI) and the keyboards attached to them.

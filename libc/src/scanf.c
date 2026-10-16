@@ -119,7 +119,7 @@ static int scan(struct src *s, const char *fmt, va_list ap) {
         char *end;
         if (is_float) {
             long double v = strtold(buf, &end);
-            if (end == buf) return assigned ? assigned : (c == EOF ? EOF : 0);
+            if (end == buf) return assigned ? assigned : (n == 0 && c == EOF ? EOF : 0);
             if (!skip) {
                 if (size == 3) *va_arg(ap, long double *) = v;
                 else if (size >= 1) *va_arg(ap, double *) = v;
@@ -130,7 +130,7 @@ static int scan(struct src *s, const char *fmt, va_list ap) {
                      : conv == 'o' ? 8 : 0;
             unsigned long long v = conv == 'd' || conv == 'i' ? (unsigned long long)strtoll(buf, &end, base)
                                                               : strtoull(buf, &end, base);
-            if (end == buf) return assigned ? assigned : (c == EOF ? EOF : 0);
+            if (end == buf) return assigned ? assigned : (n == 0 && c == EOF ? EOF : 0);
             if (!skip) {
                 if (conv == 'p') *va_arg(ap, void **) = (void *)(uintptr_t)v;
                 else if (size >= 1) *va_arg(ap, long *) = v;

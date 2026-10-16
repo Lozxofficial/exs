@@ -1,0 +1,374 @@
+# exs high-level requirements (HLR).
+#
+# What the system shall do, as seen by its user. Each one names the system
+# checks in tools/qemu_test.py that verify it (`tests`, by their exact label);
+# tools/trace.py fails the trace if a label is missing or a check traces to
+# no requirement. kind: "functional", or "robustness" for abnormal inputs
+# and conditions (DO-178C 6.4.2.2). Low-level requirements (llr.toml) name
+# these as parents.
+#
+# Requirement standards: cert/plans/standards.md. Ids are never reused.
+
+# --- boot and platform -------------------------------------------------------
+
+[[req]]
+id = "HLR-BOOT-001"
+title = "Boot to a shell"
+text = """exs shall boot on an x86-64 UEFI machine from EFI/BOOT/BOOTX64.EFI on a FAT
+boot disk and present an interactive shell prompt on the console."""
+kind = "functional"
+tests = ["boots to the shell prompt"]
+
+[[req]]
+id = "HLR-BOOT-002"
+title = "USB keyboard without PS/2"
+text = """On machines without a PS/2 controller, exs shall accept typed input from a USB
+keyboard attached to an xHCI controller."""
+kind = "functional"
+tests = ["echo runs as a separate program"]
+note = "make verify runs the whole boot test with the PS/2 controller removed (TEST_USB_FLAGS), so every typed check exercises this."
+
+[[req]]
+id = "HLR-BOOT-003"
+title = "PS/2 keyboard"
+text = "exs shall accept typed input from a PS/2 keyboard."
+kind = "functional"
+tests = []
+verification = ["make test-ps2"]
+note = "Verified by make test-ps2, which make verify does not run."
+
+# --- shell -------------------------------------------------------------------
+
+[[req]]
+id = "HLR-SH-001"
+title = "Run programs"
+text = "The shell shall run a named program from PATH as a separate process with the given arguments."
+kind = "functional"
+tests = ["echo runs as a separate program", "ls lists /bin", "a program runs from the NVMe disk"]
+
+[[req]]
+id = "HLR-SH-002"
+title = "Redirection"
+text = "The shell shall redirect a program's output to a file with > (create/truncate) and >> (append)."
+kind = "functional"
+tests = ["redirect to a file and read it back"]
+
+[[req]]
+id = "HLR-SH-003"
+title = "Working directory"
+text = "The shell shall change its working directory with cd and report it with pwd."
+kind = "functional"
+tests = ["mkdir, cd and pwd"]
+
+[[req]]
+id = "HLR-SH-004"
+title = "Pipelines"
+text = "The shell shall connect the output of each program in a | pipeline to the input of the next."
+kind = "functional"
+tests = ["pipes connect programs"]
+
+[[req]]
+id = "HLR-SH-005"
+title = "Conditional chains"
+text = "The shell shall run the command after && only if the previous one succeeded and after || only if it failed."
+kind = "functional"
+tests = ["&& and || chain commands"]
+
+[[req]]
+id = "HLR-SH-006"
+title = "Variables"
+text = "The shell shall expand $NAME to the value of the variable NAME, set with export."
+kind = "functional"
+tests = ["variables expand"]
+
+[[req]]
+id = "HLR-SH-007"
+title = "History"
+text = """The shell shall keep a history of entered commands, saved to /.sh_history, recall
+them with the Up key (searching for the typed prefix) and list them with history."""
+kind = "functional"
+tests = ["Up recalls earlier commands", "Up searches history for what is typed",
+         "history lists matching commands, newest first", "history is saved to a file"]
+
+[[req]]
+id = "HLR-SH-008"
+title = "Line editing"
+text = """The shell shall let the user move the cursor with the arrow keys and accept the
+suggested completion from history with the Right key."""
+kind = "functional"
+tests = ["Right accepts the grey suggestion", "the cursor moves with the arrow keys"]
+
+[[req]]
+id = "HLR-SH-009"
+title = "Errors are reported"
+text = """The shell shall report a command that does not exist, a directory that cannot be
+entered and a file a program cannot open, and keep accepting commands."""
+kind = "robustness"
+tests = ["unknown commands are reported", "a missing file is reported", "cd to a missing directory is reported"]
+
+# --- processes and memory ------------------------------------------------------
+
+[[req]]
+id = "HLR-PROC-001"
+title = "Process list"
+text = "exs shall list the running processes with ps."
+kind = "functional"
+tests = ["ps lists processes"]
+
+[[req]]
+id = "HLR-PROC-002"
+title = "Fault isolation"
+text = """A program that accesses memory it does not own shall be terminated with a message
+naming the fault, without affecting the kernel or other processes."""
+kind = "robustness"
+tests = ["a crashing program is killed, not the kernel", "the shell still works after the crash"]
+
+[[req]]
+id = "HLR-PROC-003"
+title = "Inter-process communication"
+text = "exs shall provide shared memory, local (Unix) sockets, poll() and pseudo-terminals to programs."
+kind = "functional"
+tests = ["shared memory, local sockets, poll and pseudo-terminals"]
+
+[[req]]
+id = "HLR-PROC-004"
+title = "Threads"
+text = "exs shall provide threads, mutexes, condition variables and thread-local storage to programs."
+kind = "functional"
+tests = ["threads, locks, condition variables and thread-local storage"]
+
+[[req]]
+id = "HLR-MEM-001"
+title = "Memory for programs"
+text = "exs shall give programs memory on request (at least 8 MiB each) and report memory use with free."
+kind = "functional"
+tests = ["free reports memory", "a program can allocate and use 8 MiB"]
+
+# --- storage -----------------------------------------------------------------
+
+[[req]]
+id = "HLR-FS-001"
+title = "NVMe and FAT32"
+text = """exs shall mount a FAT32 filesystem on an NVMe disk under /mnt and read and write
+files there, including long file names."""
+kind = "functional"
+tests = ["NVMe disk: FAT32 long file names read", "NVMe disk: file written and read back", "a program runs from the NVMe disk"]
+
+[[req]]
+id = "HLR-FS-002"
+title = "SATA and GPT"
+text = """exs shall mount FAT32 partitions of GPT-partitioned SATA disks under /mnt and create
+directories with long names there."""
+kind = "functional"
+tests = ["SATA disk: GPT partition mounted", "SATA disk: directory with a long name created"]
+
+[[req]]
+id = "HLR-FS-003"
+title = "Copy and rename"
+text = "exs shall copy files and rename them, including on FAT filesystems."
+kind = "functional"
+tests = ["cp and mv (rename on FAT)"]
+
+[[req]]
+id = "HLR-FS-004"
+title = "Persistent /usr"
+text = """exs shall mount the disk labelled EXSDATA as /usr so that installed packages and
+their programs remain after a reboot."""
+kind = "functional"
+tests = ["installed packages are still there after a reboot", "installed programs still run after a reboot"]
+
+[[req]]
+id = "HLR-TIME-001"
+title = "Real-time clock"
+text = "exs shall read the date and time from the machine's real-time clock."
+kind = "functional"
+tests = ["date reads the real-time clock"]
+
+# --- commands ----------------------------------------------------------------
+
+[[req]]
+id = "HLR-CMD-001"
+title = "Text tools"
+text = "exs shall provide printf, sort (-n, -r), uniq (-c), head, tail, tac, tr, rev, cut, nl and wc."
+kind = "functional"
+tests = ["printf, sort, uniq -c and sort -n", "tail and tac", "tr and rev", "cut fields", "nl"]
+
+[[req]]
+id = "HLR-CMD-002"
+title = "Scripting tools"
+text = "exs shall provide seq, xargs, expr, test, which, basename and dirname."
+kind = "functional"
+tests = ["seq", "xargs", "expr", "test", "which", "basename and dirname"]
+
+[[req]]
+id = "HLR-CMD-003"
+title = "File tools"
+text = "exs shall provide find (-name), tee, stat, du and realpath."
+kind = "functional"
+tests = ["find -name", "tee", "stat", "du", "realpath"]
+
+[[req]]
+id = "HLR-CMD-004"
+title = "Checksums and encoding"
+text = "exs shall provide sha256sum (FIPS 180-4 SHA-256) and base64 encoding and decoding."
+kind = "functional"
+tests = ["sha256sum", "base64 round trip"]
+
+[[req]]
+id = "HLR-CMD-005"
+title = "Comparing files"
+text = "exs shall provide diff (normal output format) and cmp."
+kind = "functional"
+tests = ["diff", "cmp"]
+
+[[req]]
+id = "HLR-CMD-006"
+title = "Closed pipes"
+text = "A program writing to a pipe whose reader has exited shall stop instead of running forever."
+kind = "robustness"
+tests = ["yes stops when the pipe closes"]
+
+# --- packages ----------------------------------------------------------------
+
+[[req]]
+id = "HLR-PKG-001"
+title = "Repositories"
+text = """pkg shall find the package repository on the boot disk and the repositories listed
+in /etc/pkg/repos, and search the packages they offer."""
+kind = "functional"
+tests = ["pkg finds the repository on the boot disk", "pkg search"]
+
+[[req]]
+id = "HLR-PKG-002"
+title = "Install with dependencies"
+text = """pkg install shall install a package and every package it depends on, record which
+were installed only as dependencies, and the installed programs shall run."""
+kind = "functional"
+tests = ["pkg installs a package and its dependency", "pkg list marks dependencies",
+         "calc (from a package) does arithmetic", "grep (from a package) in a pipeline",
+         "hexdump shows an ELF header"]
+
+[[req]]
+id = "HLR-PKG-003"
+title = "Install a package file"
+text = "pkg install shall install a package from a .pkg file given by path."
+kind = "functional"
+tests = ["pkg installs a package file"]
+
+[[req]]
+id = "HLR-PKG-004"
+title = "Upgrade"
+text = "pkg upgrade shall replace installed packages that have a newer version in a repository."
+kind = "functional"
+tests = ["pkg upgrade finds the newer version", "the upgraded program runs"]
+
+[[req]]
+id = "HLR-PKG-005"
+title = "Removal keeps dependencies whole"
+text = """pkg remove shall refuse to remove a package another installed package depends on,
+and pkg autoremove shall remove dependencies nothing needs any more."""
+kind = "functional"
+tests = ["pkg refuses to break dependencies", "pkg autoremove"]
+
+[[req]]
+id = "HLR-PKG-006"
+title = "File owner"
+text = "pkg owner shall name the installed package a file belongs to."
+kind = "functional"
+tests = ["pkg owner"]
+
+[[req]]
+id = "HLR-PKG-007"
+title = "Package integrity"
+text = """pkg shall refuse to install a package whose SHA-256 checksum does not match its
+repository index, or whose archive is not a valid gzip-compressed ustar file, and
+shall leave the installed packages unchanged when it refuses."""
+kind = "robustness"
+tests = ["pkg refuses a damaged package file", "the package database is intact after the refusals",
+         "pkg reports an unknown package"]
+
+# --- network -----------------------------------------------------------------
+
+[[req]]
+id = "HLR-NET-001"
+title = "Network configuration"
+text = """exs shall configure an Intel e1000/e1000e network card by DHCP and write the DHCP
+server's DNS server to /etc/resolv.conf."""
+kind = "functional"
+tests = ["DHCP gives the network card an address", "DHCP's DNS server goes to /etc/resolv.conf"]
+
+[[req]]
+id = "HLR-NET-002"
+title = "Network repositories"
+text = """pkg shall fetch repository indexes and packages over HTTP, by IP address or by a
+host name from /etc/hosts, use the cached index until pkg update, and install and
+upgrade from them."""
+kind = "functional"
+tests = ["pkg update fetches the INDEX from the server", "pkg upgrades a package from the server",
+         "queries use the cached INDEX until pkg update", "pkg installs a newly published 77 KiB package",
+         "the program from the server runs", "repository host names resolve through /etc/hosts"]
+
+[[req]]
+id = "HLR-NET-003"
+title = "Unreachable servers"
+text = "pkg shall report a repository server that cannot be reached and carry on with the others."
+kind = "robustness"
+tests = ["an unreachable server is reported"]
+
+[[req]]
+id = "HLR-NET-004"
+title = "Repository server"
+text = """tools/pkgserver.py shall serve a package repository over HTTP and accept uploads
+from clients that present the configured token."""
+kind = "functional"
+tests = ["a package is published to the server over HTTP"]
+verification = ["make test-server"]
+note = "The server's own unit tests run with make test-server."
+
+# --- C library ---------------------------------------------------------------
+
+[[req]]
+id = "HLR-LIBC-001"
+title = "C library"
+text = """exs shall provide programs with a C library whose string, conversion, sorting,
+environment, formatted input/output, memory allocation, mathematics and time
+functions behave as C11 and POSIX.1-2017 specify, within the limits recorded in
+cert/problem-reports.md."""
+kind = "functional"
+tests = ["libc math and float printing", "calc (from a package) does arithmetic"]
+note = "Verified mainly through its low-level requirements (llr.toml) by the host unit tests."
+
+# --- desktop -----------------------------------------------------------------
+
+[[req]]
+id = "HLR-DESK-001"
+title = "Desktop"
+text = "exsd shall start a graphical desktop on the framebuffer and show the windows that apps open."
+kind = "functional"
+tests = ["the desktop starts and an app opens a window"]
+
+[[req]]
+id = "HLR-DESK-002"
+title = "Keyboard and mouse on the desktop"
+text = "The desktop shall deliver typed keys to the focused widget and mouse clicks to the widget under the pointer."
+kind = "functional"
+tests = ["typing reaches the focused text box", "a mouse click presses a button"]
+
+[[req]]
+id = "HLR-DESK-003"
+title = "Leaving the desktop"
+text = "Ctrl+Alt+Backspace shall end the desktop and return to the console shell."
+kind = "functional"
+tests = ["Ctrl+Alt+Backspace leaves the desktop"]
+
+# --- Kotlin ------------------------------------------------------------------
+
+[[req]]
+id = "HLR-KT-001"
+title = "Kotlin programs"
+text = """Kotlin/Native programs built with the exs Gradle plugin shall run on exs, including
+exceptions, garbage collection, workers and desktop apps using exs.ui."""
+kind = "functional"
+tests = ["a Kotlin/Native program runs", "the Kotlin runtime: exceptions, garbage collection, workers",
+         "a Kotlin desktop app (exs.ui) takes keyboard input"]
+note = "These checks run only when the Kotlin samples are built (make kotlin)."

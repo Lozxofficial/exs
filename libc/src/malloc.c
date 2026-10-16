@@ -242,7 +242,7 @@ static void *m_aligned_alloc(size_t align, size_t n) {
 
 int posix_memalign(void **out, size_t align, size_t n) {
     void *p = aligned_alloc(align, n);
-    if (!p) return ENOMEM;
+    if (!p) return errno == EINVAL ? EINVAL : ENOMEM;
     *out = p;
     return 0;
 }

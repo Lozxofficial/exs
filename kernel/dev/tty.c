@@ -416,6 +416,7 @@ void devices_init(void) {
     ramfs_link(dev, "ptmx", &ptmx_vn);
     fbdev_init(dev);
     input_init(dev);
+    cov_init(dev);
     struct vnode *shm = shmfs_create_root();
     if (!IS_ERR(shm) && !vfs_mkdir("/dev/shm", 0)) {
         struct vnode *dir;

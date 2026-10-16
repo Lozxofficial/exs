@@ -133,8 +133,25 @@ long double strtold(const char *s, char **end) {
     return neg ? -v : v;
 }
 
-double strtod(const char *s, char **end) { return (double)strtold(s, end); }
-float strtof(const char *s, char **end) { return (float)strtold(s, end); }
+// Out of range for the narrower type (but not for long double): ERANGE too.
+static void narrow_range(long double v, long double n) {
+    if ((n == __builtin_infl() || n == -__builtin_infl()) && v == v && v != n) errno = ERANGE;
+    else if (n == 0 && v != 0) errno = ERANGE;
+}
+
+double strtod(const char *s, char **end) {
+    long double v = strtold(s, end);
+    double d = (double)v;
+    narrow_range(v, d);
+    return d;
+}
+
+float strtof(const char *s, char **end) {
+    long double v = strtold(s, end);
+    float f = (float)v;
+    narrow_range(v, f);
+    return f;
+}
 double atof(const char *s) { return strtod(s, 0); }
 
 // --- sorting and searching ---

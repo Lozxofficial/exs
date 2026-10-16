@@ -1,0 +1,131 @@
+/* The exs functions under test, as renamed by unit.mk: exs_<name> for libc
+ * and pkg code, kexs_<name> for kernel code. Types are the host's where the
+ * two ABIs agree (both are x86-64 System V). */
+#ifndef EXS_H
+#define EXS_H
+
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* libc/src/string.c */
+void *exs_memcpy(void *d, const void *s, size_t n);
+void *exs_memmove(void *d, const void *s, size_t n);
+void *exs_memset(void *d, int c, size_t n);
+int exs_memcmp(const void *a, const void *b, size_t n);
+void *exs_memchr(const void *s, int c, size_t n);
+void *exs_memrchr(const void *s, int c, size_t n);
+void *exs_memmem(const void *h, size_t hn, const void *n, size_t nn);
+size_t exs_strlen(const char *s);
+size_t exs_strnlen(const char *s, size_t max);
+char *exs_strcpy(char *d, const char *s);
+char *exs_stpcpy(char *d, const char *s);
+char *exs_strncpy(char *d, const char *s, size_t n);
+size_t exs_strlcpy(char *d, const char *s, size_t n);
+size_t exs_strlcat(char *d, const char *s, size_t n);
+char *exs_strcat(char *d, const char *s);
+char *exs_strncat(char *d, const char *s, size_t n);
+int exs_strcmp(const char *a, const char *b);
+int exs_strncmp(const char *a, const char *b, size_t n);
+int exs_strcasecmp(const char *a, const char *b);
+int exs_strncasecmp(const char *a, const char *b, size_t n);
+char *exs_strchr(const char *s, int c);
+char *exs_strchrnul(const char *s, int c);
+char *exs_strrchr(const char *s, int c);
+char *exs_strstr(const char *h, const char *n);
+size_t exs_strspn(const char *s, const char *accept);
+size_t exs_strcspn(const char *s, const char *reject);
+char *exs_strpbrk(const char *s, const char *accept);
+char *exs_strtok_r(char *s, const char *delim, char **save);
+char *exs_strtok(char *s, const char *delim);
+char *exs_strsep(char **sp, const char *delim);
+char *exs_strdup(const char *s);
+char *exs_strndup(const char *s, size_t n);
+char *exs_strerror(int err);
+char *exs_strsignal(int sig);
+int exs_isalnum(int c), exs_isalpha(int c), exs_isblank(int c), exs_iscntrl(int c), exs_isdigit(int c);
+int exs_isgraph(int c), exs_islower(int c), exs_isprint(int c), exs_ispunct(int c), exs_isspace(int c);
+int exs_isupper(int c), exs_isxdigit(int c), exs_tolower(int c), exs_toupper(int c);
+
+/* libc/src/stdlib.c */
+int exs_abs(int x);
+long long exs_llabs(long long x);
+unsigned long long exs_strtoull(const char *s, char **end, int base);
+long long exs_strtoll(const char *s, char **end, int base);
+long exs_strtol(const char *s, char **end, int base);
+unsigned long exs_strtoul(const char *s, char **end, int base);
+int exs_atoi(const char *s);
+long double exs_strtold(const char *s, char **end);
+double exs_strtod(const char *s, char **end);
+void exs_qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
+void *exs_bsearch(const void *key, const void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
+void exs_srand(unsigned seed);
+int exs_rand(void);
+char *exs_getenv(const char *name);
+int exs_putenv(char *s);
+int exs_setenv(const char *name, const char *value, int overwrite);
+int exs_unsetenv(const char *name);
+int exs_clearenv(void);
+char *exs_realpath(const char *path, char *resolved);
+extern char **exs_environ;
+extern int exs_errno;
+
+/* libc/src/printf.c, libc/src/scanf.c */
+int exs_snprintf(char *buf, size_t size, const char *fmt, ...);
+int exs_vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
+int exs_asprintf(char **out, const char *fmt, ...);
+int exs_sscanf(const char *str, const char *fmt, ...);
+
+/* libc/src/malloc.c */
+void *exs_malloc(size_t n);
+void *exs_calloc(size_t n, size_t size);
+void *exs_realloc(void *p, size_t n);
+void *exs_reallocarray(void *p, size_t n, size_t size);
+void *exs_aligned_alloc(size_t align, size_t n);
+int exs_posix_memalign(void **out, size_t align, size_t n);
+void exs_free(void *p);
+extern size_t unit_sbrk_limit; /* stubs.c */
+extern int unit_mmap_fail;
+extern int unit_stat_ok;
+
+/* libc/src/math.c */
+double exs_sqrt(double), exs_trunc(double), exs_floor(double), exs_ceil(double), exs_fmod(double, double);
+double exs_modf(double, double *), exs_ldexp(double, int), exs_frexp(double, int *);
+double exs_log(double), exs_log2(double), exs_log10(double), exs_exp(double), exs_pow(double, double);
+double exs_sin(double), exs_cos(double), exs_atan2(double, double), exs_hypot(double, double);
+
+/* libc/src/time.c */
+struct exs_tm {
+    int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst;
+    long tm_gmtoff;
+    const char *tm_zone;
+};
+long exs_time(long *t);
+struct exs_tm *exs_gmtime_r(const long *t, struct exs_tm *tm);
+long exs_timegm(struct exs_tm *tm);
+size_t exs_strftime(char *buf, size_t size, const char *fmt, const struct exs_tm *tm);
+
+/* user/pkg: sha256.c, inflate.c, tar.c */
+void exs_sha256(const void *data, size_t len, uint8_t out[32]);
+void exs_sha256_hex(const void *data, size_t len, char out[65]);
+uint8_t *exs_gunzip(const uint8_t *in, size_t in_len, size_t *out_len, const char **err);
+struct exs_tar_entry {
+    char path[256];
+    char type;
+    uint32_t mode;
+    const uint8_t *data;
+    size_t size;
+};
+int exs_tar_list(const uint8_t *tar, size_t len, struct exs_tar_entry **out);
+
+/* kernel/lib/lib.c */
+void *kexs_memset(void *d, int c, size_t n);
+void *kexs_memcpy(void *d, const void *s, size_t n);
+void *kexs_memmove(void *d, const void *s, size_t n);
+int kexs_memcmp(const void *a, const void *b, size_t n);
+size_t kexs_strlen(const char *s);
+int kexs_strcmp(const char *a, const char *b);
+int kexs_strncmp(const char *a, const char *b, size_t n);
+char *kexs_strchr(const char *s, int c);
+
+#endif

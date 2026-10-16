@@ -5,6 +5,11 @@ emulated PS/2 keyboard through QMP and checks the serial log.
 Usage: qemu_test.py --qemu "<qemu command and flags>" --out <dir>
 Writes <dir>/serial.log and <dir>/screen.ppm (plus screen.png if Pillow is
 installed). Exits non-zero on the first failed check.
+
+--results <file> also writes every check's outcome as JSON for the
+verification records (tools/trace.py). --coverage, for a build made with
+COVERAGE=1, has each boot print its coverage counters on the serial port
+before QEMU stops (tools/covreport.py collects them).
 """
 import argparse
 import json
@@ -112,7 +117,9 @@ def die_with_parent():
 class Machine:
     """One QEMU run: serial log in a file, keyboard through QMP."""
 
-    def __init__(self, qemu, out, name):
+    def __init__(self, qemu, out, name, coverage=False):
+        self.coverage = coverage
+        self.current = "boots to the shell prompt"
         self.log = os.path.join(out, f"{name}.log")
         sock = os.path.join(tempfile.mkdtemp(), "qmp.sock")  # unix sockets need a local fs
         if os.path.exists(self.log):
@@ -132,6 +139,7 @@ class Machine:
 
     def run(self, checks, passed):
         for typed, expect, label in checks:
+            self.current = label or typed.strip()
             self.qmp.type(typed)
             if "{" not in typed:
                 # the line followed by the newline of Enter: the redraw after the last
@@ -164,7 +172,23 @@ class Machine:
         except ImportError:
             pass
 
+    def dump_coverage(self):
+        """Ends the shell so it hands in its counters, then has the kernel
+        print everything collected on the serial port."""
+        self.current = "coverage dump"
+        self.qmp.type("exit\n")
+        self.pos = wait_for(self.log, "starting a new one]", self.pos)
+        self.pos = wait_for(self.log, "$ ", self.pos)
+        self.qmp.type("echo dump > /dev/cov\n")
+        self.pos = wait_for(self.log, "@@EXSCOV-END", self.pos, timeout=300)
+        self.pos = wait_for(self.log, "$ ", self.pos, timeout=300)
+
     def stop(self):
+        if self.coverage and self.proc.poll() is None:
+            try:
+                self.dump_coverage()
+            except (AssertionError, OSError, RuntimeError) as e:
+                print(f"coverage dump failed: {e}")
         self.proc.kill()
         self.proc.wait()
 
@@ -259,6 +283,18 @@ PACKAGES = [
     ("pkg remove fortune-data\n", "needed by fortune", "pkg refuses to break dependencies"),
     ("pkg -y remove fortune; pkg autoremove\n", "removing fortune-data 1.0... done", "pkg autoremove"),
     ("ls /usr/bin\n", "hexdump", None),
+]
+
+# Abnormal inputs (DO-178C robustness tests, cert/requirements/hlr.toml): each
+# must be reported and leave the system working.
+ROBUSTNESS = [
+    ("cat /no/such/file\n", "cat: /no/such/file: No such file or directory", "a missing file is reported"),
+    ("cd /no/such/dir\n", "cd: /no/such/dir: No such file or directory", "cd to a missing directory is reported"),
+    ("pkg -y install no-such-package\n", "no package called no-such-package in any repository",
+     "pkg reports an unknown package"),
+    ("pkg -y install /mnt/nvme0/damaged.pkg\n", "damaged.pkg: corrupt compressed data",
+     "pkg refuses a damaged package file"),
+    ("pkg list\n", "hexdump", "the package database is intact after the refusals"),
 ]
 
 IPC = [
@@ -382,6 +418,24 @@ AFTER_REBOOT = [
 ]
 
 
+# what main() is doing, for the results file when a check fails
+RUN = {"args": None, "machine": None, "passed": []}
+
+
+def write_results(failed=None):
+    args = RUN["args"]
+    if not args or not args.results:
+        return
+    m = RUN["machine"]
+    checks = [{"name": p, "result": "pass"} for p in RUN["passed"]]
+    if failed is not None:
+        checks.append({"name": m.current if m else "boots to the shell prompt", "result": "fail",
+                       "detail": failed})
+    with open(args.results, "w") as f:
+        json.dump({"suite": "system", "qemu": args.qemu, "only": args.only,
+                   "result": "fail" if failed is not None else "pass", "checks": checks}, f, indent=1)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--qemu", required=True)
@@ -389,11 +443,14 @@ def main():
     ap.add_argument("--only", help="run just these check groups (comma separated), one boot")
     ap.add_argument("--kotlin", action="store_true", help="also run the Kotlin samples (make kotlin)")
     ap.add_argument("--bins", default="build/pkgbin", help="built package programs (for the network test)")
+    ap.add_argument("--results", help="write each check's outcome to this JSON file")
+    ap.add_argument("--coverage", action="store_true", help="collect coverage counters (COVERAGE=1 builds)")
     args = ap.parse_args()
+    RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
-    passed = []
+    passed = RUN["passed"]
     if args.only:
-        m = Machine(args.qemu, args.out, "serial")
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage)
         try:
             for g in args.only.split(","):
                 if g == "desktop":
@@ -408,11 +465,12 @@ def main():
             m.stop()
         for p in passed:
             print(f"PASS  {p}")
+        write_results()
         return passed
-    m = Machine(args.qemu, args.out, "serial")
+    m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + IPC + THREADS + PACKAGES, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + IPC + THREADS + PACKAGES + ROBUSTNESS, passed)
         network(m, args.out, passed, args.bins)
         desktop(m, args.out, passed)
         if args.kotlin:
@@ -424,7 +482,7 @@ def main():
         m.screenshot(args.out)
     finally:
         m.stop()
-    m = Machine(args.qemu, args.out, "serial-reboot")
+    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-reboot", args.coverage)
     try:
         m.run(AFTER_REBOOT, passed)
     finally:
@@ -433,6 +491,7 @@ def main():
     for p in passed:
         print(f"PASS  {p}")
     print(f"all {len(passed)} checks passed")
+    write_results()
     return passed
 
 
@@ -441,4 +500,5 @@ if __name__ == "__main__":
         main()
     except AssertionError as e:
         print(f"FAIL  {e}")
+        write_results(str(e)[:4000])
         sys.exit(1)

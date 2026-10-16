@@ -29,6 +29,12 @@ SECTIONS {
         __data_start = .;
         *(.data .data.*)
     } :data
+    /* Coverage builds only (make COVERAGE=1): profile counters, MC/DC
+       bitmaps, records and names, kept below __kernel_end. */
+    __llvm_prf_cnts : { *(__llvm_prf_cnts) } :data
+    __llvm_prf_bits : { *(__llvm_prf_bits) } :data
+    __llvm_prf_data : { *(__llvm_prf_data) } :data
+    __llvm_prf_names : { *(__llvm_prf_names) } :data
     .bss : { *(COMMON) *(.bss .bss.*) } :data
 
     __kernel_end = .;
