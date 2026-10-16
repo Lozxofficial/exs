@@ -21,6 +21,7 @@ struct thread {
     struct thread *next;  // run queue or wait queue link
     uint64_t wake_tick;   // for sleeping threads
     uint64_t fs_base;     // user TLS pointer
+    bool nonblock;        // the current read/write is on an O_NONBLOCK file
     char name[32];
     uint8_t fpu[512] __attribute__((aligned(16)));
 };
@@ -47,6 +48,9 @@ void thread_sleep_ticks(uint64_t ticks);
 // condition, and re-check it afterwards (wakeups can be spurious).
 void wait_on(struct wait_queue *wq);
 void wake_all(struct wait_queue *wq);
+// poll(): sleep until any wait queue is woken or the tick `deadline` passes
+// (UINT64_MAX: no timeout). Call with interrupts disabled.
+void wait_any(uint64_t deadline);
 
 // --- processes (proc/process.c) -------------------------------------------
 
@@ -54,6 +58,13 @@ struct vnode;
 struct file;
 
 enum proc_state { P_ALIVE, P_ZOMBIE };
+
+// A MAP_SHARED mapping of a vnode (framebuffer, shared memory object).
+#define MAX_VMAPS 64
+struct vmap {
+    uint64_t start, len;
+    struct vnode *vn;
+};
 
 struct process {
     int pid;
@@ -72,6 +83,7 @@ struct process {
 
     uint64_t brk_start, brk;
     uint64_t mmap_next;
+    struct vmap maps[MAX_VMAPS]; // shared mappings of vnodes (len 0: free slot)
 };
 
 void proc_init(void);
@@ -85,6 +97,9 @@ noreturn void proc_fault(struct int_frame *f, const char *what);
 int proc_fork(struct int_frame *f);
 int proc_execve(struct int_frame *f, const char *path, char *const argv[], char *const envp[]);
 int proc_wait(int pid, int *status, int options);
+// Drop every shared mapping reference (exit, exec); fork takes new ones.
+void proc_release_maps(struct process *p);
+void proc_copy_maps(struct process *child, struct process *parent);
 
 // ELF loader (proc/elf.c). Builds a fresh address space with the program and
 // its initial stack; on success *entry and *sp are set for the first IRETQ.

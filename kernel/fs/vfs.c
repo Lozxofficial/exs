@@ -3,6 +3,7 @@
 #include "lib/errno.h"
 #include "mm/mm.h"
 #include "dev/block.h"
+#include "proc/sched.h"
 
 static struct vnode *root;
 static uint64_t ino_counter = 1;
@@ -123,16 +124,32 @@ int vfs_open(const char *path, int flags, struct vnode *cwd, struct file **out) 
     }
     struct file *f = file_open_vnode(vn, flags);
     if (!f) return -ENOMEM;
+    if (vn->ops->open && (err = vn->ops->open(vn, f))) {
+        kfree(f);
+        return err;
+    }
     *out = f;
     return 0;
 }
+
+int file_poll(struct file *f) {
+    return f->vn->ops->poll ? f->vn->ops->poll(f->vn) : POLLIN | POLLOUT;
+}
+
+// Streams (devices, pipes, sockets) don't advance the file offset.
+static bool is_stream(struct vnode *vn) { return vn->type == VCHR || vn->type == VFIFO || vn->type == VSOCK; }
 
 int64_t file_read(struct file *f, void *buf, uint64_t len) {
     if ((f->flags & O_ACCMODE) == O_WRONLY) return -EBADF;
     if (f->vn->type == VDIR) return -EISDIR;
     if (!f->vn->ops->read) return -EINVAL;
+    // O_NONBLOCK: fail rather than sleep when nothing is ready. Interrupts
+    // only ever add data, so a read after a positive check won't block.
+    if ((f->flags & O_NONBLOCK) && len && !(file_poll(f) & (POLLIN | POLLHUP | POLLERR))) return -EAGAIN;
+    thread_current()->nonblock = f->flags & O_NONBLOCK;
     int64_t n = f->vn->ops->read(f->vn, buf, len, f->off);
-    if (n > 0 && f->vn->type != VCHR) f->off += n;
+    thread_current()->nonblock = false;
+    if (n > 0 && !is_stream(f->vn)) f->off += n;
     return n;
 }
 
@@ -140,8 +157,11 @@ int64_t file_write(struct file *f, const void *buf, uint64_t len) {
     if ((f->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
     if (!f->vn->ops->write) return -EINVAL;
     if ((f->flags & O_APPEND) && f->vn->type == VREG) f->off = f->vn->size;
+    if ((f->flags & O_NONBLOCK) && len && !(file_poll(f) & (POLLOUT | POLLHUP | POLLERR))) return -EAGAIN;
+    thread_current()->nonblock = f->flags & O_NONBLOCK;
     int64_t n = f->vn->ops->write(f->vn, buf, len, f->off);
-    if (n > 0 && f->vn->type != VCHR) f->off += n;
+    thread_current()->nonblock = false;
+    if (n > 0 && !is_stream(f->vn)) f->off += n;
     return n;
 }
 

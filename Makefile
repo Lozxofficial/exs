@@ -226,6 +226,10 @@ test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-ps2
 
+# One boot running only the named check groups: make test-only GROUPS=ipc
+test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --only $(GROUPS)
+
 # A GPT disk image with an EFI system partition, ready to dd onto a USB stick.
 img: all
 	rm -f $(BUILD)/exs.img

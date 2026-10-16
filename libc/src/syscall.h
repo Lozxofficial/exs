@@ -39,5 +39,8 @@ enum {
     SYS_mkdir = 83, SYS_rmdir = 84, SYS_unlink = 87, SYS_readlink = 89, SYS_chmod = 90,
     SYS_umask = 95, SYS_gettimeofday = 96, SYS_sysinfo = 99, SYS_getuid = 102, SYS_getgid = 104,
     SYS_geteuid = 107, SYS_getegid = 108, SYS_getppid = 110, SYS_getdents64 = 217,
-    SYS_clock_gettime = 228, SYS_exit_group = 231, SYS_exs_proclist = 1000,
+    SYS_clock_gettime = 228, SYS_poll = 7, SYS_select = 23, SYS_socket = 41, SYS_connect = 42,
+    SYS_accept = 43, SYS_sendto = 44, SYS_recvfrom = 45, SYS_sendmsg = 46, SYS_recvmsg = 47,
+    SYS_shutdown = 48, SYS_bind = 49, SYS_listen = 50, SYS_getsockname = 51, SYS_getpeername = 52,
+    SYS_socketpair = 53, SYS_setsockopt = 54, SYS_getsockopt = 55, SYS_accept4 = 288, SYS_pipe2 = 293, SYS_exit_group = 231, SYS_exs_proclist = 1000,
 };

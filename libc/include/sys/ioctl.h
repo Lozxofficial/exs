@@ -7,4 +7,8 @@ struct winsize {
 #define TCSETS 0x5402
 #define TIOCGPGRP 0x540F
 #define TIOCGWINSZ 0x5413
+#define TIOCSWINSZ 0x5414
+#define TIOCGPTN 0x80045430
+#define TIOCSPTLCK 0x40045431
+#define TIOCGPTPEER 0x5441
 int ioctl(int fd, unsigned long req, ...);

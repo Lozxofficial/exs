@@ -12,6 +12,7 @@
 #define SYS_write 1
 #define SYS_open 2
 #define SYS_close 3
+#define SYS_poll 7
 #define SYS_stat 4
 #define SYS_fstat 5
 #define SYS_lstat 6
@@ -26,12 +27,28 @@
 #define SYS_readv 19
 #define SYS_writev 20
 #define SYS_access 21
+#define SYS_select 23
 #define SYS_pipe 22
 #define SYS_sched_yield 24
 #define SYS_dup 32
 #define SYS_dup2 33
 #define SYS_nanosleep 35
 #define SYS_getpid 39
+#define SYS_socket 41
+#define SYS_connect 42
+#define SYS_accept 43
+#define SYS_sendto 44
+#define SYS_recvfrom 45
+#define SYS_sendmsg 46
+#define SYS_recvmsg 47
+#define SYS_shutdown 48
+#define SYS_bind 49
+#define SYS_listen 50
+#define SYS_getsockname 51
+#define SYS_getpeername 52
+#define SYS_socketpair 53
+#define SYS_setsockopt 54
+#define SYS_getsockopt 55
 #define SYS_fork 57
 #define SYS_vfork 58
 #define SYS_execve 59
@@ -70,6 +87,9 @@
 #define SYS_openat 257
 #define SYS_newfstatat 262
 #define SYS_renameat 264
+#define SYS_pselect6 270
+#define SYS_ppoll 271
+#define SYS_accept4 288
 #define SYS_pipe2 293
 // exs extensions, far from Linux's range
 #define SYS_exs_proclist 1000
@@ -80,6 +100,7 @@
 #define SEEK_END 2
 #define ARCH_SET_FS 0x1002
 #define ARCH_GET_FS 0x1003
+#define MAP_SHARED 0x01
 #define MAP_PRIVATE 0x02
 #define MAP_FIXED 0x10
 #define MAP_ANONYMOUS 0x20
@@ -91,6 +112,7 @@
 #define S_IFDIR 0040000
 #define S_IFREG 0100000
 #define S_IFIFO 0010000
+#define S_IFSOCK 0140000
 #define F_GETFD 1
 #define F_SETFD 2
 #define F_GETFL 3
@@ -113,6 +135,8 @@ static int alloc_fd(struct file *f, int min) {
         }
     return -EMFILE;
 }
+
+int fd_install(struct file *f) { return alloc_fd(f, 0); }
 
 // Path arguments are copied into this kernel buffer first.
 #define GET_PATH(var, uptr)                                  \
@@ -206,6 +230,7 @@ static int fill_stat(struct vnode *vn, void *ubuf) {
                           : vn->type == VCHR ? S_IFCHR
                           : vn->type == VBLK ? S_IFBLK
                           : vn->type == VFIFO ? S_IFIFO
+                          : vn->type == VSOCK ? S_IFSOCK
                                              : S_IFREG);
     st.size = vn->type == VREG || vn->type == VBLK ? vn->size : 0;
     st.blksize = 4096;
@@ -290,7 +315,7 @@ static int64_t sys_getdents64(int fd, uint8_t *ubuf, uint64_t len) {
         d->ino = vn->ino;
         d->off = f->off + 1;
         d->reclen = reclen;
-        d->type = vn->type == VDIR ? 4 : vn->type == VCHR ? 2 : vn->type == VBLK ? 6 : 8; // DT_*
+        d->type = vn->type == VDIR ? 4 : vn->type == VCHR ? 2 : vn->type == VBLK ? 6 : vn->type == VSOCK ? 12 : 8; // DT_*
         memcpy(d->name, name, namelen + 1);
         used += reclen;
         f->off++;
@@ -343,10 +368,12 @@ static int64_t sys_rename(const char *ufrom, const char *uto) {
     return vfs_rename(from, to, cur()->cwd);
 }
 
-static int64_t sys_pipe(int *ufds) {
+static int64_t sys_pipe(int *ufds, int flags) {
     struct file *r, *w;
     int err = pipe_create(&r, &w);
     if (err) return err;
+    r->flags |= flags & O_NONBLOCK;
+    w->flags |= flags & O_NONBLOCK;
     int fds[2] = {alloc_fd(r, 0), -1};
     if (fds[0] >= 0) fds[1] = alloc_fd(w, 0);
     if (fds[1] < 0) {
@@ -400,7 +427,7 @@ static int64_t sys_fcntl(int fd, int cmd, uint64_t arg) {
     case F_GETFD:
     case F_SETFD: return 0; // close-on-exec is not tracked yet
     case F_GETFL: return f->flags;
-    case F_SETFL: f->flags = (f->flags & ~O_APPEND) | (arg & O_APPEND); return 0;
+    case F_SETFL: f->flags = (f->flags & ~(O_APPEND | O_NONBLOCK)) | (arg & (O_APPEND | O_NONBLOCK)); return 0;
     case 0: { // F_DUPFD
         int nfd = alloc_fd(f, arg);
         if (nfd >= 0) file_get(f);
@@ -408,6 +435,251 @@ static int64_t sys_fcntl(int fd, int cmd, uint64_t arg) {
     }
     }
     return -EINVAL;
+}
+
+// --- poll and select -------------------------------------------------------------
+
+struct pollfd {
+    int fd;
+    int16_t events, revents;
+};
+
+#define POLL_MAX 256
+
+// Ticks from now for a timeout in ms (negative: forever).
+static uint64_t deadline_ms(int64_t ms) {
+    if (ms < 0) return UINT64_MAX;
+    return timer_ticks() + (ms * timer_hz() + 999) / 1000;
+}
+
+static int64_t do_poll(struct pollfd *ufds, uint64_t n, uint64_t deadline) {
+    if (n > POLL_MAX) return -EINVAL;
+    struct pollfd fds[POLL_MAX];
+    if (copy_from_user(fds, ufds, n * sizeof(*fds))) return -EFAULT;
+    int ready;
+    uint64_t fl = irq_save();
+    for (;;) {
+        ready = 0;
+        for (uint64_t i = 0; i < n; i++) {
+            fds[i].revents = 0;
+            if (fds[i].fd < 0) continue;
+            struct file *f = get_fd(fds[i].fd);
+            int r = f ? file_poll(f) : POLLNVAL;
+            fds[i].revents = r & (fds[i].events | POLLERR | POLLHUP | POLLNVAL);
+            if (fds[i].revents) ready++;
+        }
+        if (ready || timer_ticks() >= deadline) break;
+        wait_any(deadline);
+    }
+    irq_restore(fl);
+    for (uint64_t i = 0; i < n; i++)
+        if (copy_to_user(&ufds[i].revents, &fds[i].revents, sizeof(int16_t))) return -EFAULT;
+    return ready;
+}
+
+static int64_t sys_ppoll(struct pollfd *ufds, uint64_t n, const int64_t *uts) {
+    uint64_t deadline = UINT64_MAX;
+    if (uts) {
+        int64_t ts[2];
+        if (copy_from_user(ts, uts, sizeof(ts))) return -EFAULT;
+        deadline = deadline_ms(ts[0] * 1000 + (ts[1] + 999999) / 1000000);
+    }
+    return do_poll(ufds, n, deadline);
+}
+
+// select() on top of the same readiness checks; fd_set is a 1024-bit map.
+static int64_t do_select(int nfds, uint64_t *urd, uint64_t *uwr, uint64_t *uex, uint64_t deadline) {
+    if (nfds < 0) return -EINVAL;
+    if (nfds > MAX_FDS) nfds = MAX_FDS;
+    uint64_t rd = 0, wr = 0, ex = 0, ord, owr;
+    int words = 1; // MAX_FDS == 64 fits one word
+    if ((urd && copy_from_user(&rd, urd, 8 * words)) || (uwr && copy_from_user(&wr, uwr, 8 * words)) ||
+        (uex && copy_from_user(&ex, uex, 8 * words)))
+        return -EFAULT;
+    if (nfds < 64) {
+        uint64_t mask = (1ULL << nfds) - 1;
+        rd &= mask, wr &= mask;
+    }
+    for (int i = 0; i < nfds; i++)
+        if (((rd | wr) >> i & 1) && !get_fd(i)) return -EBADF;
+    int ready;
+    uint64_t fl = irq_save();
+    for (;;) {
+        ord = owr = 0;
+        ready = 0;
+        for (int i = 0; i < nfds; i++) {
+            if (!((rd | wr) >> i & 1)) continue;
+            int r = file_poll(get_fd(i));
+            if ((rd >> i & 1) && (r & (POLLIN | POLLHUP | POLLERR))) ord |= 1ULL << i, ready++;
+            if ((wr >> i & 1) && (r & (POLLOUT | POLLERR))) owr |= 1ULL << i, ready++;
+        }
+        if (ready || timer_ticks() >= deadline) break;
+        wait_any(deadline);
+    }
+    irq_restore(fl);
+    uint64_t zero = 0;
+    if ((urd && copy_to_user(urd, &ord, 8)) || (uwr && copy_to_user(uwr, &owr, 8)) || (uex && copy_to_user(uex, &zero, 8)))
+        return -EFAULT;
+    return ready;
+}
+
+static int64_t sys_select(int nfds, uint64_t *rd, uint64_t *wr, uint64_t *ex, const int64_t *utv, bool nsec) {
+    uint64_t deadline = UINT64_MAX;
+    if (utv) {
+        int64_t tv[2];
+        if (copy_from_user(tv, utv, sizeof(tv))) return -EFAULT;
+        deadline = deadline_ms(tv[0] * 1000 + (nsec ? (tv[1] + 999999) / 1000000 : (tv[1] + 999) / 1000));
+    }
+    return do_select(nfds, rd, wr, ex, deadline);
+}
+
+// --- sockets -------------------------------------------------------------------------
+
+#define AF_UNIX 1
+#define SOCK_STREAM 1
+#define SOCK_NONBLOCK 04000
+#define MSG_DONTWAIT 0x40
+#define SOL_SOCKET 1
+#define SO_ERROR 4
+
+// Name from a sockaddr_un: {u16 family; char path[108]}. Abstract names
+// (leading NUL) are kept with an '@' in front.
+static int sockaddr_name(const void *uaddr, uint64_t len, char *name) {
+    uint8_t sa[110] = {0};
+    if (len < 3 || len > sizeof(sa)) return -EINVAL;
+    if (copy_from_user(sa, uaddr, len)) return -EFAULT;
+    if ((sa[0] | sa[1] << 8) != AF_UNIX) return -EAFNOSUPPORT;
+    if (sa[2] == 0) {
+        name[0] = '@';
+        memcpy(name + 1, sa + 3, len - 3);
+        name[len - 2] = 0;
+    } else {
+        memcpy(name, sa + 2, len - 2);
+        name[len - 2] = 0;
+    }
+    return 0;
+}
+
+static int install_flags(struct file *f, int flags) {
+    if (flags & SOCK_NONBLOCK) f->flags |= O_NONBLOCK;
+    int fd = alloc_fd(f, 0);
+    if (fd < 0) file_put(f);
+    return fd;
+}
+
+static int64_t sys_socket(int domain, int type, int proto) {
+    if (domain != AF_UNIX) return -EAFNOSUPPORT;
+    if ((type & 0xF) != SOCK_STREAM) return -EPROTONOSUPPORT;
+    struct file *f;
+    int err = unix_socket(&f);
+    return err ? err : install_flags(f, type);
+}
+
+static int64_t sys_socketpair(int domain, int type, int proto, int *usv) {
+    if (domain != AF_UNIX) return -EAFNOSUPPORT;
+    if ((type & 0xF) != SOCK_STREAM) return -EPROTONOSUPPORT;
+    struct file *a, *b;
+    int err = unix_socketpair(&a, &b);
+    if (err) return err;
+    int fds[2] = {install_flags(a, type), -1};
+    if (fds[0] < 0) {
+        file_put(b);
+        return fds[0];
+    }
+    if ((fds[1] = install_flags(b, type)) < 0) {
+        sys_close(fds[0]);
+        return fds[1];
+    }
+    if (copy_to_user(usv, fds, sizeof(fds))) {
+        sys_close(fds[0]);
+        sys_close(fds[1]);
+        return -EFAULT;
+    }
+    return 0;
+}
+
+static int64_t sys_bind_connect(int fd, const void *uaddr, uint64_t len, bool connect) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    char name[110];
+    int err = sockaddr_name(uaddr, len, name);
+    if (err) return err;
+    return connect ? unix_connect(f, name) : unix_bind(f, name);
+}
+
+static int64_t sys_accept(int fd, int flags) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    struct file *nf;
+    int err = unix_accept(f, &nf);
+    return err ? err : install_flags(nf, flags);
+}
+
+// send/recv: plain read/write, optionally non-blocking for this call only.
+static int64_t sock_rw(int fd, void *buf, uint64_t len, int flags, bool write) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    if (f->vn->type != VSOCK) return -ENOTSOCK;
+    int saved = f->flags;
+    if (flags & MSG_DONTWAIT) f->flags |= O_NONBLOCK;
+    int64_t r = write ? sys_write(fd, buf, len) : sys_read(fd, buf, len);
+    f->flags = saved;
+    return r;
+}
+
+struct msghdr {
+    void *name;
+    uint32_t namelen, _pad;
+    struct iovec *iov;
+    uint64_t iovlen;
+    void *control;
+    uint64_t controllen;
+    int flags;
+};
+
+static int64_t sys_msg(int fd, struct msghdr *umsg, int flags, bool write) {
+    struct msghdr m;
+    if (copy_from_user(&m, umsg, sizeof(m))) return -EFAULT;
+    if (m.iovlen > 1024) return -EINVAL;
+    int64_t total = 0;
+    for (uint64_t i = 0; i < m.iovlen; i++) {
+        struct iovec v;
+        if (copy_from_user(&v, &m.iov[i], sizeof(v))) return -EFAULT;
+        if (!v.len) continue;
+        int64_t n = sock_rw(fd, v.base, v.len, flags, write);
+        if (n < 0) return total ? total : n;
+        total += n;
+        if ((uint64_t)n < v.len) break;
+        flags |= MSG_DONTWAIT; // don't sleep for the rest once something moved
+    }
+    if (!write) { // no control messages or addresses come back
+        uint64_t zero = 0;
+        int zf = 0;
+        if (copy_to_user(&umsg->controllen, &zero, 8) || copy_to_user(&umsg->flags, &zf, 4)) return -EFAULT;
+    }
+    return total;
+}
+
+static int64_t sys_sockname(int fd, void *uaddr, uint32_t *ulen) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    if (f->vn->type != VSOCK) return -ENOTSOCK;
+    uint32_t len;
+    if (copy_from_user(&len, ulen, 4)) return -EFAULT;
+    uint16_t fam = AF_UNIX;
+    if (len >= 2 && copy_to_user(uaddr, &fam, 2)) return -EFAULT;
+    len = 2;
+    return copy_to_user(ulen, &len, 4);
+}
+
+static int64_t sys_getsockopt(int fd, int level, int name, void *uval, uint32_t *ulen) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    if (f->vn->type != VSOCK) return -ENOTSOCK;
+    int v = 0; // SO_ERROR and anything else: 0
+    uint32_t len = 4;
+    if (copy_to_user(uval, &v, 4) || copy_to_user(ulen, &len, 4)) return -EFAULT;
+    return 0;
 }
 
 // --- memory ----------------------------------------------------------------------
@@ -432,32 +704,104 @@ static int64_t sys_brk(uint64_t want) {
     return want;
 }
 
+// Unmaps [start, end). Private pages are freed; shared ones belong to their vnode.
+static void unmap_range(struct process *p, uint64_t start, uint64_t end) {
+    for (uint64_t va = start; va < end; va += PAGE_SIZE) {
+        uint64_t fl, phys = vmm_translate(p->pml4, va, &fl);
+        if (!phys) continue;
+        vmm_unmap(p->pml4, va);
+        if (!(fl & PTE_SHARED)) pmm_free(PAGE_DOWN(phys));
+    }
+}
+
+static void forget_maps(struct process *p, uint64_t start, uint64_t end) {
+    for (int i = 0; i < MAX_VMAPS; i++) {
+        struct vmap *m = &p->maps[i];
+        if (!m->len || m->start >= end || m->start + m->len <= start) continue;
+        if (start <= m->start && end >= m->start + m->len) {
+            m->len = 0;
+            if (m->vn->ops->map_ref) m->vn->ops->map_ref(m->vn, -1);
+        } else if (start <= m->start) { // trim the front
+            m->len -= end - m->start;
+            m->start = end;
+        } else if (end >= m->start + m->len) { // trim the back
+            m->len = start - m->start;
+        } // a hole in the middle: the reference is kept until exit
+    }
+}
+
 static int64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off) {
-    if (!(flags & MAP_ANONYMOUS)) return -ENOSYS; // file mappings come with the page cache
-    if (!len || (flags & MAP_FIXED)) return -EINVAL;
+    if (!len || (off & 0xFFF) || off < 0) return -EINVAL;
     struct process *p = cur();
     len = PAGE_UP(len);
+    struct file *f = 0;
+    if (!(flags & MAP_ANONYMOUS)) {
+        if (!(f = get_fd(fd))) return -EBADF;
+        if (f->vn->type == VDIR) return -ENODEV;
+    }
     uint64_t base = p->mmap_next;
+    if (flags & MAP_FIXED) {
+        if ((addr & 0xFFF) || addr < PAGE_SIZE || addr + len > USER_TOP || addr + len < addr) return -EINVAL;
+        base = addr;
+        unmap_range(p, base, base + len);
+        forget_maps(p, base, base + len);
+    }
     uint64_t pte = PTE_U | ((prot & PROT_WRITE) ? PTE_W : 0) | ((prot & PROT_EXEC) ? 0 : PTE_NX);
-    for (uint64_t va = base; va < base + len; va += PAGE_SIZE) {
-        uint64_t phys = pmm_alloc();
-        if (!phys || !vmm_map(p->pml4, va, phys, pte)) {
-            if (phys) pmm_free(phys);
-            for (uint64_t u = base; u < va; u += PAGE_SIZE) pmm_free(vmm_unmap(p->pml4, u));
-            return -ENOMEM;
+    bool shared = f && (flags & MAP_SHARED) && f->vn->ops->map_page;
+    int slot = -1;
+    if (shared) {
+        for (int i = 0; i < MAX_VMAPS && slot < 0; i++)
+            if (!p->maps[i].len) slot = i;
+        if (slot < 0) return -ENOMEM;
+    }
+    int64_t err = 0;
+    uint64_t va;
+    for (va = base; va < base + len; va += PAGE_SIZE) {
+        uint64_t phys, extra = 0;
+        if (shared) {
+            int64_t r = f->vn->ops->map_page(f->vn, off + (va - base), &extra);
+            if (r < 0) {
+                err = r;
+                break;
+            }
+            phys = r;
+            extra |= PTE_SHARED;
+        } else if (!(phys = pmm_alloc())) {
+            err = -ENOMEM;
+            break;
+        }
+        if (!vmm_map(p->pml4, va, phys, pte | extra)) {
+            if (!shared) pmm_free(phys);
+            err = -ENOMEM;
+            break;
+        }
+        // A private file mapping is a copy of the file's contents.
+        if (f && !shared && f->vn->ops->read && (uint64_t)off + (va - base) < f->vn->size) {
+            int64_t n = f->vn->ops->read(f->vn, P2V(phys), PAGE_SIZE, off + (va - base));
+            if (n < 0) {
+                err = n;
+                va += PAGE_SIZE;
+                break;
+            }
         }
     }
-    p->mmap_next = base + len + PAGE_SIZE; // leave a guard page
+    if (err) {
+        unmap_range(p, base, va);
+        return err;
+    }
+    if (shared) {
+        p->maps[slot] = (struct vmap){base, len, f->vn};
+        if (f->vn->ops->map_ref) f->vn->ops->map_ref(f->vn, 1);
+    }
+    if (!(flags & MAP_FIXED)) p->mmap_next = base + len + PAGE_SIZE; // leave a guard page
     return base;
 }
 
 static int64_t sys_munmap(uint64_t addr, uint64_t len) {
-    if (addr & 0xFFF || addr + len > USER_TOP) return -EINVAL;
+    if (addr & 0xFFF || addr + len > USER_TOP || addr + len < addr) return -EINVAL;
     struct process *p = cur();
-    for (uint64_t va = addr; va < addr + PAGE_UP(len); va += PAGE_SIZE) {
-        uint64_t phys = vmm_unmap(p->pml4, va);
-        if (phys) pmm_free(phys);
-    }
+    unmap_range(p, addr, addr + PAGE_UP(len));
+    forget_maps(p, addr, addr + PAGE_UP(len));
     return 0;
 }
 
@@ -592,6 +936,26 @@ void syscall_dispatch(struct int_frame *f) {
         r = (int)a == AT_FDCWD ? sys_open((const char *)b, c) : -ENOSYS;
         break;
     case SYS_close: r = sys_close(a); break;
+    case SYS_poll: r = do_poll((struct pollfd *)a, b, deadline_ms((int)c)); break;
+    case SYS_ppoll: r = sys_ppoll((struct pollfd *)a, b, (const int64_t *)c); break;
+    case SYS_select: r = sys_select(a, (uint64_t *)b, (uint64_t *)c, (uint64_t *)d, (const int64_t *)e, false); break;
+    case SYS_pselect6: r = sys_select(a, (uint64_t *)b, (uint64_t *)c, (uint64_t *)d, (const int64_t *)e, true); break;
+    case SYS_socket: r = sys_socket(a, b, c); break;
+    case SYS_socketpair: r = sys_socketpair(a, b, c, (int *)d); break;
+    case SYS_bind: r = sys_bind_connect(a, (const void *)b, c, false); break;
+    case SYS_connect: r = sys_bind_connect(a, (const void *)b, c, true); break;
+    case SYS_listen: r = get_fd(a) ? unix_listen(get_fd(a), b) : -EBADF; break;
+    case SYS_accept: r = sys_accept(a, 0); break;
+    case SYS_accept4: r = sys_accept(a, d); break;
+    case SYS_sendto: r = sock_rw(a, (void *)b, c, d, true); break;
+    case SYS_recvfrom: r = sock_rw(a, (void *)b, c, d, false); break;
+    case SYS_sendmsg: r = sys_msg(a, (struct msghdr *)b, c, true); break;
+    case SYS_recvmsg: r = sys_msg(a, (struct msghdr *)b, c, false); break;
+    case SYS_shutdown: r = get_fd(a) ? unix_shutdown(get_fd(a), b) : -EBADF; break;
+    case SYS_getsockname:
+    case SYS_getpeername: r = sys_sockname(a, (void *)b, (uint32_t *)c); break;
+    case SYS_setsockopt: r = get_fd(a) ? 0 : -EBADF; break;
+    case SYS_getsockopt: r = sys_getsockopt(a, b, c, (void *)d, (uint32_t *)e); break;
     case SYS_stat:
     case SYS_lstat: r = sys_stat((const char *)a, (void *)b); break;
     case SYS_newfstatat:
@@ -634,8 +998,8 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_wait4: r = sys_wait4(a, (int *)b, c); break;
     case SYS_uname: r = sys_uname((void *)a); break;
     case SYS_fcntl: r = sys_fcntl(a, b, c); break;
-    case SYS_pipe:
-    case SYS_pipe2: r = sys_pipe((int *)a); break;
+    case SYS_pipe: r = sys_pipe((int *)a, 0); break;
+    case SYS_pipe2: r = sys_pipe((int *)a, b); break;
     case SYS_rename: r = sys_rename((const char *)a, (const char *)b); break;
     case SYS_renameat:
         r = (int)a == AT_FDCWD && (int)c == AT_FDCWD ? sys_rename((const char *)b, (const char *)d) : -ENOSYS;

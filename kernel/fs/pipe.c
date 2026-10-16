@@ -41,6 +41,7 @@ static int64_t pipe_write(struct vnode *vn, const void *buf, uint64_t len, uint6
             return n ? (int64_t)n : -EPIPE;
         }
         if (p->head - p->tail == PIPE_SIZE) {
+            if (thread_current()->nonblock) break; // partial write
             wake_all(&p->readers);
             wait_on(&p->writers);
             continue;
@@ -50,6 +51,13 @@ static int64_t pipe_write(struct vnode *vn, const void *buf, uint64_t len, uint6
     wake_all(&p->readers);
     irq_restore(fl);
     return n;
+}
+
+static int pipe_poll(struct vnode *vn) {
+    struct pipe *p = vn->data;
+    if (vn == p->read_vn)
+        return (p->head != p->tail ? POLLIN : 0) | (p->writer_open ? 0 : POLLHUP);
+    return p->reader_open ? (p->head - p->tail < PIPE_SIZE ? POLLOUT : 0) : POLLERR;
 }
 
 static void pipe_release(struct vnode *vn, struct file *f) {
@@ -68,7 +76,8 @@ static void pipe_release(struct vnode *vn, struct file *f) {
     }
 }
 
-static const struct vnode_ops pipe_ops = {.read = pipe_read, .write = pipe_write, .release = pipe_release};
+static const struct vnode_ops pipe_ops = {.read = pipe_read, .write = pipe_write, .release = pipe_release,
+                                        .poll = pipe_poll};
 
 int pipe_create(struct file **read_end, struct file **write_end) {
     struct pipe *p = kzalloc(sizeof(*p));

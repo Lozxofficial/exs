@@ -1,0 +1,73 @@
+// /dev/events: keyboard and pointer events for the display server.
+// Opening it takes the keyboard away from the console terminal.
+#pragma once
+#include <stdint.h>
+
+#define EV_SYN 0
+#define EV_KEY 1
+#define EV_REL 2
+#define EV_ABS 3
+
+#define REL_X 0
+#define REL_Y 1
+#define REL_WHEEL 8
+#define ABS_X 0
+#define ABS_Y 1
+#define ABS_MAX_VALUE 32767
+
+#define BTN_LEFT 0x110
+#define BTN_RIGHT 0x111
+#define BTN_MIDDLE 0x112
+
+#define KEY_ESC 1
+#define KEY_BACKSPACE 14
+#define KEY_TAB 15
+#define KEY_ENTER 28
+#define KEY_LEFTCTRL 29
+#define KEY_LEFTSHIFT 42
+#define KEY_RIGHTSHIFT 54
+#define KEY_LEFTALT 56
+#define KEY_SPACE 57
+#define KEY_CAPSLOCK 58
+#define KEY_F1 59
+#define KEY_F2 60
+#define KEY_F3 61
+#define KEY_F4 62
+#define KEY_F5 63
+#define KEY_F6 64
+#define KEY_F7 65
+#define KEY_F8 66
+#define KEY_F9 67
+#define KEY_F10 68
+#define KEY_F11 87
+#define KEY_F12 88
+#define KEY_KPENTER 96
+#define KEY_RIGHTCTRL 97
+#define KEY_RIGHTALT 100
+#define KEY_HOME 102
+#define KEY_UP 103
+#define KEY_PAGEUP 104
+#define KEY_LEFT 105
+#define KEY_RIGHT 106
+#define KEY_END 107
+#define KEY_DOWN 108
+#define KEY_PAGEDOWN 109
+#define KEY_INSERT 110
+#define KEY_DELETE 111
+#define KEY_LEFTMETA 125
+#define KEY_RIGHTMETA 126
+
+#define MOD_SHIFT 1
+#define MOD_CTRL 2
+#define MOD_ALT 4
+#define MOD_META 8
+#define MOD_CAPS 16
+
+struct exs_input_event {
+    uint32_t time_ms;
+    uint16_t type;
+    uint16_t code;
+    int32_t value; // keys: 1 press, 0 release, 2 repeat
+    uint16_t ch;   // character typed (US layout), 0 if none
+    uint16_t mods;
+};

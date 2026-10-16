@@ -10,6 +10,7 @@
 #include "dev/pci.h"
 #include "dev/devices.h"
 #include "dev/keyboard.h"
+#include "dev/input.h"
 #include "fs/vfs.h"
 #include "mm/mm.h"
 #include "proc/sched.h"
@@ -53,6 +54,7 @@ void kmain(struct boot_info *bi) {
     timer_init(100);
     rtc_init();
     keyboard_init();
+    ps2_mouse_init();
     serial_enable_input();
     kprintf("timer at %u Hz (%s)\n", timer_hz(),
             apic_active() ? "local APIC" : "PIT");

@@ -13,6 +13,9 @@ extern void kthread_trampoline(void);
 
 static struct thread *run_head, *run_tail;
 static struct thread *sleepers;
+// Threads inside poll(): woken by any wake_all, or by the timer at their deadline.
+static struct wait_queue poll_waiters;
+static void wake_list(struct wait_queue *wq);
 static struct thread *dead; // waiting for someone else's stack to free them
 static int next_tid = 1;
 
@@ -182,6 +185,11 @@ void sched_tick(void) {
             pp = &t->next;
         }
     }
+    for (struct thread *t = poll_waiters.head; t; t = t->next)
+        if (t->wake_tick <= now) {
+            wake_list(&poll_waiters);
+            break;
+        }
     this_cpu()->need_resched = 1; // 10 ms time slice
 }
 
@@ -208,7 +216,19 @@ void wait_on(struct wait_queue *wq) {
     schedule();
 }
 
+void wait_any(uint64_t deadline) {
+    thread_current()->wake_tick = deadline;
+    wait_on(&poll_waiters);
+}
+
 void wake_all(struct wait_queue *wq) {
+    uint64_t fl = irq_save();
+    wake_list(wq);
+    if (wq != &poll_waiters && poll_waiters.head) wake_list(&poll_waiters);
+    irq_restore(fl);
+}
+
+static void wake_list(struct wait_queue *wq) {
     uint64_t fl = irq_save();
     struct thread *t = wq->head;
     wq->head = 0;

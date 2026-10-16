@@ -37,6 +37,7 @@ uint64_t pmm_total_pages(void);
 #define PTE_PAT (1ULL << 7) // in 4 KiB entries
 #define PTE_G   (1ULL << 8)
 #define PTE_COW (1ULL << 9) // available bit: copy-on-write (reserved for later)
+#define PTE_SHARED (1ULL << 10) // available bit: page owned by a vnode, not the address space
 #define PTE_NX  (1ULL << 63)
 #define PTE_ADDR 0x000FFFFFFFFFF000ULL
 

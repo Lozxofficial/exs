@@ -23,6 +23,7 @@ struct cell {
 
 static struct framebuffer fb;
 static int ready;
+static int hidden; // a program owns the screen (/dev/fb0); keep the grid only
 static int cols, rows, cx, cy;
 static uint32_t fg, bg; // already in framebuffer pixel format
 static struct cell grid[MAX_ROWS][MAX_COLS];
@@ -33,6 +34,7 @@ static uint32_t pack(uint32_t rgb) {
 }
 
 static void draw_cell(int col, int row, int cursor) {
+    if (hidden) return;
     struct cell *c = &grid[row][col];
     uint8_t ch = (uint8_t)c->ch < 128 ? (uint8_t)c->ch : '?';
     const uint8_t *glyph = font8x16[ch];
@@ -60,7 +62,7 @@ void fbcon_clear(void) {
     for (int r = 0; r < rows; r++)
         for (int c = 0; c < cols; c++) grid[r][c] = (struct cell){' ', fg, bg};
     // also clear the strip right/below the grid
-    for (uint32_t y = 0; y < fb.height; y++) {
+    for (uint32_t y = 0; y < fb.height && !hidden; y++) {
         uint32_t *px = (uint32_t *)((uint8_t *)fb.virt + (uint64_t)y * fb.pitch);
         for (uint32_t x = 0; x < fb.width; x++) px[x] = bg;
     }
@@ -90,6 +92,20 @@ static void scroll(void) {
     memmove(grid[0], grid[1], sizeof(grid[0]) * (rows - 1));
     for (int c = 0; c < cols; c++) grid[rows - 1][c] = (struct cell){' ', fg, bg};
     redraw_all();
+}
+
+const struct framebuffer *fbcon_info(void) { return ready ? &fb : 0; }
+
+void fbcon_hide(int hide) {
+    if (!ready || hide == hidden) return;
+    hidden = hide;
+    if (hidden) return;
+    for (uint32_t y = 0; y < fb.height; y++) { // repaint everything the owner drew over
+        uint32_t *px = (uint32_t *)((uint8_t *)fb.virt + (uint64_t)y * fb.pitch);
+        for (uint32_t x = 0; x < fb.width; x++) px[x] = bg;
+    }
+    redraw_all();
+    draw_cell(cx, cy, 1);
 }
 
 int fbcon_cols(void) { return cols; }

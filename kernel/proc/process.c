@@ -115,6 +115,7 @@ int proc_fork(struct int_frame *frame) {
     child->brk_start = parent->brk_start;
     child->brk = parent->brk;
     child->mmap_next = parent->mmap_next;
+    proc_copy_maps(child, parent);
     for (int i = 0; i < MAX_FDS; i++) {
         child->fds[i] = parent->fds[i];
         if (child->fds[i]) file_get(child->fds[i]);
@@ -134,6 +135,7 @@ int proc_execve(struct int_frame *frame, const char *path, char *const argv[], c
     p->pml4 = pml4;
     vmm_switch(pml4);
     vmm_free_space(old);
+    proc_release_maps(p);
 
     p->brk_start = p->brk = brk;
     p->mmap_next = MMAP_BASE;
@@ -159,6 +161,7 @@ noreturn void proc_exit(int status) {
         }
     vmm_switch(vmm_kernel_pml4());
     vmm_free_space(p->pml4);
+    proc_release_maps(p);
     p->pml4 = vmm_kernel_pml4();
 
     uint64_t fl = irq_save();
@@ -188,6 +191,21 @@ noreturn void proc_fault(struct int_frame *f, const char *what) {
     kprintf("]\n");
     int sig = f->vector == 14 || f->vector == 13 ? 11 : f->vector == 6 ? 4 : f->vector == 0 ? 8 : 6;
     proc_exit(sig); // wait status: terminated by signal `sig`
+}
+
+void proc_release_maps(struct process *p) {
+    for (int i = 0; i < MAX_VMAPS; i++)
+        if (p->maps[i].len) {
+            struct vnode *vn = p->maps[i].vn;
+            p->maps[i].len = 0;
+            if (vn->ops->map_ref) vn->ops->map_ref(vn, -1);
+        }
+}
+
+void proc_copy_maps(struct process *child, struct process *parent) {
+    memcpy(child->maps, parent->maps, sizeof(child->maps));
+    for (int i = 0; i < MAX_VMAPS; i++)
+        if (child->maps[i].len && child->maps[i].vn->ops->map_ref) child->maps[i].vn->ops->map_ref(child->maps[i].vn, 1);
 }
 
 #define WNOHANG 1

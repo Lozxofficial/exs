@@ -1,10 +1,11 @@
-// xHCI (USB 3) host controller driver with a HID boot-protocol keyboard.
+// xHCI (USB 3) host controller driver with HID keyboards and mice.
 //
 // Scope for now: devices plugged straight into the controller's root ports
 // (no hubs yet), control transfers for enumeration, and interrupt-IN
-// transfers for keyboards. The event ring is polled by a kernel thread.
+// transfers for HID devices. The event ring is polled by a kernel thread.
 #include "kernel.h"
 #include "dev/devices.h"
+#include "dev/input.h"
 #include "dev/pci.h"
 #include "lib/errno.h"
 #include "mm/mm.h"
@@ -76,16 +77,28 @@ struct ring {
 
 struct xhci;
 
-struct usb_kbd {
+// One field of a HID input report.
+struct hid_field {
+    bool present, abs;
+    int off, size; // in bits
+    int32_t min, max;
+};
+
+struct usb_hid {
     struct xhci *hc;
-    int slot, dci;
+    int slot, dci, len;
+    bool mouse;
     struct ring ring;
     uint8_t *buf;
     uint64_t buf_phys;
+    // keyboards (boot protocol)
     uint8_t prev[8];
     uint8_t held_key; // for key repeat
     uint64_t held_since, last_repeat;
-    struct usb_kbd *next;
+    // mice: report layout from the report descriptor
+    int report_id;
+    struct hid_field buttons, x, y, wheel;
+    struct usb_hid *next;
 };
 
 struct xhci {
@@ -98,7 +111,7 @@ struct xhci {
     struct trb *events;
     uint64_t events_phys;
     uint32_t ev_idx, ev_cycle;
-    struct usb_kbd *kbds;
+    struct usb_hid *hids;
 };
 
 static inline uint32_t r32(volatile uint8_t *base, uint32_t off) { return *(volatile uint32_t *)(base + off); }
@@ -144,7 +157,7 @@ static uint64_t ring_push(struct ring *r, uint64_t param, uint32_t status, uint3
 
 // --- events --------------------------------------------------------------------------
 
-static void kbd_event(struct xhci *hc, struct trb *ev);
+static void hid_event(struct xhci *hc, struct trb *ev);
 
 // Returns the next event, or 0 if the ring is empty.
 static struct trb *next_event(struct xhci *hc) {
@@ -173,7 +186,7 @@ static int wait_completion(struct xhci *hc, uint64_t trb_phys, uint32_t *slot_ou
             if (slot_out) *slot_out = ev->control >> 24;
             return cc == CC_SUCCESS || cc == CC_SHORT_PACKET ? 0 : -(int)cc;
         }
-        if (type == TRB_EV_TRANSFER) kbd_event(hc, ev);
+        if (type == TRB_EV_TRANSFER) hid_event(hc, ev);
     }
     return -ETIMEDOUT;
 }
@@ -192,6 +205,7 @@ static uint32_t *ctx(struct xhci *hc, void *base, int index) {
 
 struct usb_dev {
     int slot, port, speed;
+    int max_dci; // highest endpoint context in use
     struct ring ep0;
     void *in_ctx; // input context: [control, slot, ep0, ep1 ...]
     uint64_t in_ctx_phys;
@@ -236,106 +250,200 @@ static int set_ep0_packet_size(struct xhci *hc, struct usb_dev *d, int mps) {
     return command(hc, d->in_ctx_phys, (TRB_EVALUATE_CTX << 10) | ((uint32_t)d->slot << 24), 0);
 }
 
-// --- HID boot keyboard -----------------------------------------------------------------------
+// --- HID keyboards and mice ---------------------------------------------------------------
 
-// HID usage IDs 0x04.. to ASCII (US layout), unshifted and shifted.
-static const char hid_plain[] = "abcdefghijklmnopqrstuvwxyz1234567890\n\033\b\t -=[]\\#;'`,./";
-static const char hid_shift[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()\n\033\b\t _+{}|~:\"~<>?";
-#define HID_FIRST 0x04
-#define HID_LAST (HID_FIRST + (int)sizeof(hid_plain) - 2)
-#define HID_CAPS 0x39
+// HID keyboard usage IDs (0x00..0x65) to Linux key codes.
+static const uint8_t usage_keys[0x66] = {
+    0,   0,   0,   0,   30,  48,  46,  32,  18,  33,  34,  35,  23,  36,  37,  38,  // 0x00
+    50,  49,  24,  25,  16,  19,  31,  20,  22,  47,  17,  45,  21,  44,  2,   3,   // 0x10
+    4,   5,   6,   7,   8,   9,   10,  11,  28,  1,   14,  15,  57,  12,  13,  26,  // 0x20
+    27,  43,  43,  39,  40,  41,  51,  52,  53,  58,  59,  60,  61,  62,  63,  64,  // 0x30
+    65,  66,  67,  68,  87,  88,  99,  70,  119, 110, 102, 104, 111, 107, 109, 106, // 0x40
+    105, 108, 103, 69,  98,  55,  74,  78,  96,  79,  80,  81,  75,  76,  77,  71,  // 0x50
+    72,  73,  82,  83,  86,  127,                                                   // 0x60
+};
+// Modifier bits of the boot report: left ctrl, shift, alt, meta, then right.
+static const uint8_t modifier_keys[8] = {29, 42, 56, 125, 97, 54, 100, 126};
 
-static bool caps_lock;
-
-static char usage_to_char(uint8_t usage, uint8_t mods) {
-    if (usage < HID_FIRST || usage > HID_LAST) return 0;
-    bool shift = mods & 0x22;
-    char c = shift ? hid_shift[usage - HID_FIRST] : hid_plain[usage - HID_FIRST];
-    if (caps_lock && c >= 'a' && c <= 'z') c -= 32;
-    else if (caps_lock && c >= 'A' && c <= 'Z') c += 32;
-    if ((mods & 0x11) && ((c | 32) >= 'a' && (c | 32) <= 'z')) c = (c | 32) - 'a' + 1; // ctrl
-    return c;
+static void hid_queue(struct usb_hid *h) {
+    ring_push(&h->ring, h->buf_phys, h->len, (TRB_NORMAL << 10) | TRB_IOC);
+    h->hc->db[h->slot] = h->dci;
 }
 
-// Delivers one key press: printable keys and control characters as ASCII,
-// arrows and the editing block as tty keys.
-static void send_key(uint8_t usage, uint8_t mods) {
-    switch (usage) {
-    case 0x4A: tty_input_key(KEY_HOME); return;
-    case 0x4C: tty_input_key(KEY_DELETE); return;
-    case 0x4D: tty_input_key(KEY_END); return;
-    case 0x4F: tty_input_key(KEY_RIGHT); return;
-    case 0x50: tty_input_key(KEY_LEFT); return;
-    case 0x51: tty_input_key(KEY_DOWN); return;
-    case 0x52: tty_input_key(KEY_UP); return;
-    }
-    char c = usage_to_char(usage, mods);
-    if (c) tty_input(c);
+static bool in_report(const uint8_t *r, uint8_t u) {
+    for (int i = 2; i < 8; i++)
+        if (r[i] == u) return true;
+    return false;
 }
 
-static void kbd_queue(struct usb_kbd *k) {
-    ring_push(&k->ring, k->buf_phys, 8, (TRB_NORMAL << 10) | TRB_IOC);
-    k->hc->db[k->slot] = k->dci;
-}
-
-static void kbd_report(struct usb_kbd *k, const uint8_t *r) {
-    uint8_t mods = r[0];
-    for (int i = 2; i < 8; i++) {
+static void kbd_report(struct usb_hid *k, const uint8_t *r) {
+    if (r[2] == 1) return; // rollover error: too many keys held
+    uint8_t changed = r[0] ^ k->prev[0];
+    for (int i = 0; i < 8; i++)
+        if (changed & (1 << i)) input_key(modifier_keys[i], (r[0] >> i) & 1);
+    for (int i = 2; i < 8; i++) // released
+        if (k->prev[i] >= 4 && k->prev[i] < sizeof(usage_keys) && !in_report(r, k->prev[i]))
+            input_key(usage_keys[k->prev[i]], 0);
+    for (int i = 2; i < 8; i++) { // pressed
         uint8_t u = r[i];
-        if (u < HID_FIRST) continue;
-        bool was_down = false;
-        for (int j = 2; j < 8; j++)
-            if (k->prev[j] == u) was_down = true;
-        if (was_down) continue;
-        if (u == HID_CAPS) {
-            caps_lock = !caps_lock;
-            continue;
-        }
-        send_key(u, mods);
+        if (u < 4 || u >= sizeof(usage_keys) || in_report(k->prev, u)) continue;
+        input_key(usage_keys[u], 1);
         k->held_key = u;
         k->held_since = k->last_repeat = timer_ticks();
     }
-    bool still_held = false;
-    for (int i = 2; i < 8; i++)
-        if (r[i] == k->held_key) still_held = true;
-    if (!still_held) k->held_key = 0;
+    if (!in_report(r, k->held_key)) k->held_key = 0;
     memcpy(k->prev, r, 8);
 }
 
-static void kbd_event(struct xhci *hc, struct trb *ev) {
-    uint32_t slot = ev->control >> 24, dci = (ev->control >> 16) & 0x1F;
-    for (struct usb_kbd *k = hc->kbds; k; k = k->next) {
-        if (k->slot != (int)slot || k->dci != (int)dci) continue;
-        uint32_t cc = ev->status >> 24;
-        if (cc == CC_SUCCESS || cc == CC_SHORT_PACKET) kbd_report(k, k->buf);
-        kbd_queue(k);
-    }
-}
-
-static void key_repeat(struct usb_kbd *k) {
+static void key_repeat(struct usb_hid *k) {
     if (!k->held_key) return;
     uint64_t now = timer_ticks(), hz = timer_hz();
     if (now - k->held_since < hz / 2 || now - k->last_repeat < hz / 30) return; // 500 ms delay, ~30/s
     k->last_repeat = now;
-    send_key(k->held_key, k->prev[0]);
+    input_key(usage_keys[k->held_key], 1); // already down: the input layer reports a repeat
 }
 
-// Parses the configuration descriptor for a boot keyboard interface.
-static bool find_keyboard(const uint8_t *cfg, int len, int *iface, int *ep_addr, int *ep_mps, int *ep_interval) {
-    bool in_kbd = false;
-    for (int off = 0; off + 2 <= len && cfg[off]; off += cfg[off]) {
-        const uint8_t *d = cfg + off;
-        if (d[1] == 4) { // interface: class 3 (HID), subclass 1 (boot), protocol 1 (keyboard)
-            in_kbd = d[5] == 3 && d[6] == 1 && d[7] == 1;
-            if (in_kbd) *iface = d[2];
-        } else if (d[1] == 5 && in_kbd && (d[2] & 0x80) && (d[3] & 3) == 3) { // interrupt IN endpoint
-            *ep_addr = d[2] & 0xF;
-            *ep_mps = d[4] | (d[5] << 8);
-            *ep_interval = d[6];
-            return true;
+static int32_t get_bits(const uint8_t *r, int len, int off, int size, bool sign) {
+    uint32_t v = 0;
+    for (int i = 0; i < size && i < 32; i++) {
+        int bit = off + i;
+        if (bit / 8 >= len) break;
+        v |= (uint32_t)((r[bit / 8] >> (bit % 8)) & 1) << i;
+    }
+    if (sign && size < 32 && (v & (1u << (size - 1)))) v |= ~0u << size;
+    return (int32_t)v;
+}
+
+static int32_t field_value(const struct hid_field *f, const uint8_t *r, int len) {
+    return f->present ? get_bits(r, len, f->off, f->size, f->min < 0) : 0;
+}
+
+static void mouse_report(struct usb_hid *m, const uint8_t *r, int len) {
+    if (m->report_id) {
+        if (len < 1 || r[0] != m->report_id) return;
+        r++;
+        len--;
+    }
+    int buttons = 0;
+    for (int i = 0; i < m->buttons.size && i < 3; i++)
+        if (get_bits(r, len, m->buttons.off + i, 1, false)) buttons |= 1 << i;
+    int32_t x = field_value(&m->x, r, len), y = field_value(&m->y, r, len);
+    int32_t wheel = field_value(&m->wheel, r, len);
+    if (m->x.abs) {
+        int64_t rx = m->x.max > m->x.min ? m->x.max - m->x.min : 1, ry = m->y.max > m->y.min ? m->y.max - m->y.min : 1;
+        input_pointer_abs((int)((x - m->x.min) * (int64_t)ABS_MAX_VALUE / rx),
+                          (int)((y - m->y.min) * (int64_t)ABS_MAX_VALUE / ry), wheel, buttons);
+    } else {
+        input_pointer_rel(x, y, wheel, buttons);
+    }
+}
+
+static void hid_event(struct xhci *hc, struct trb *ev) {
+    uint32_t slot = ev->control >> 24, dci = (ev->control >> 16) & 0x1F;
+    for (struct usb_hid *h = hc->hids; h; h = h->next) {
+        if (h->slot != (int)slot || h->dci != (int)dci) continue;
+        uint32_t cc = ev->status >> 24;
+        int got = h->len - (int)(ev->status & 0xFFFFFF); // the event holds the bytes not transferred
+        if (cc == CC_SUCCESS || cc == CC_SHORT_PACKET) {
+            if (h->mouse) mouse_report(h, h->buf, got);
+            else kbd_report(h, h->buf);
+        }
+        hid_queue(h);
+    }
+}
+
+// Finds the buttons, X, Y and wheel in a HID report descriptor (the first
+// report that has an X axis).
+static bool parse_report_desc(struct usb_hid *m, const uint8_t *d, int len) {
+    uint32_t page = 0, usages[16], umin = 0, umax = 0;
+    int nusages = 0, rsize = 0, rcount = 0, id = 0, bitpos = 0;
+    int32_t lmin = 0, lmax = 0;
+    bool have_range = false;
+    for (int i = 0; i < len;) {
+        uint8_t prefix = d[i++];
+        if (prefix == 0xFE) { // long item
+            if (i < len) i += 2 + d[i];
+            continue;
+        }
+        int size = prefix & 3;
+        if (size == 3) size = 4;
+        if (i + size > len) break;
+        uint32_t u = 0;
+        for (int k = 0; k < size; k++) u |= (uint32_t)d[i + k] << (8 * k);
+        int32_t sv = size == 1 ? (int8_t)u : size == 2 ? (int16_t)u : (int32_t)u;
+        i += size;
+        int type = (prefix >> 2) & 3, tag = prefix >> 4;
+        if (type == 1) { // global
+            switch (tag) {
+            case 0: page = u; break;
+            case 1: lmin = sv; break;
+            case 2: lmax = sv; break;
+            case 7: rsize = u; break;
+            case 8:
+                if ((int)u != id) bitpos = 0;
+                id = u;
+                break;
+            case 9: rcount = u; break;
+            }
+        } else if (type == 2) { // local
+            uint32_t full = size == 4 ? u : (page << 16) | u;
+            if (tag == 0 && nusages < 16) usages[nusages++] = full;
+            if (tag == 1) umin = full, have_range = true;
+            if (tag == 2) umax = full;
+        } else if (type == 0) { // main
+            if (tag == 8) { // input
+                bool constant = u & 1, rel = u & 4;
+                int32_t mn = lmin, mx = lmax;
+                if (mn >= 0 && mx < mn) mx = (int32_t)(mx & ((1u << (8 * size)) - 1)); // unsigned max
+                for (int k = 0; k < rcount && !constant; k++) {
+                    uint32_t usage = k < nusages ? usages[k] : have_range ? umin + k : nusages ? usages[nusages - 1] : 0;
+                    if (have_range && usage > umax) usage = umax;
+                    struct hid_field f = {true, !rel, bitpos + k * rsize, rsize, mn, mx};
+                    if ((usage >> 16) == 9 && !m->buttons.present) {
+                        f.size = rcount; // all the buttons, one bit each
+                        if (rsize == 1) m->buttons = f;
+                    } else if (usage == 0x10030 && !m->x.present) {
+                        m->x = f;
+                        m->report_id = id;
+                    } else if (usage == 0x10031 && !m->y.present) {
+                        m->y = f;
+                    } else if (usage == 0x10038 && !m->wheel.present) {
+                        m->wheel = f;
+                    }
+                }
+                bitpos += rsize * rcount;
+            }
+            nusages = 0;
+            have_range = false;
         }
     }
-    return false;
+    return m->x.present && m->y.present;
+}
+
+struct hid_iface {
+    int iface, subclass, protocol, report_len;
+    int ep, mps, interval;
+};
+
+// Collects the HID interfaces with an interrupt-IN endpoint.
+static int find_hids(const uint8_t *cfg, int len, struct hid_iface *out, int max) {
+    int n = 0;
+    struct hid_iface cur = {-1};
+    for (int off = 0; off + 2 <= len && cfg[off]; off += cfg[off]) {
+        const uint8_t *d = cfg + off;
+        if (d[1] == 4) { // interface
+            cur = (struct hid_iface){-1};
+            if (d[5] == 3) cur = (struct hid_iface){d[2], d[6], d[7], 0, -1, 0, 0};
+        } else if (d[1] == 0x21 && cur.iface >= 0 && off + 9 <= len) { // HID descriptor
+            cur.report_len = d[7] | (d[8] << 8);
+        } else if (d[1] == 5 && cur.iface >= 0 && cur.ep < 0 && (d[2] & 0x80) && (d[3] & 3) == 3) {
+            cur.ep = d[2] & 0xF;
+            cur.mps = d[4] | (d[5] << 8);
+            cur.interval = d[6];
+            if (n < max) out[n++] = cur;
+        }
+    }
+    return n;
 }
 
 static int xhci_interval(int speed, int binterval) {
@@ -345,36 +453,55 @@ static int xhci_interval(int speed, int binterval) {
     return iv;
 }
 
-static void setup_keyboard(struct xhci *hc, struct usb_dev *d, int iface, int ep, int mps, int interval, int cfg) {
-    struct usb_kbd *k = kzalloc(sizeof(*k));
-    if (!k || !ring_init(&k->ring) || !(k->buf = dma_page(&k->buf_phys))) return;
-    k->hc = hc;
-    k->slot = d->slot;
-    k->dci = ep * 2 + 1;
+static void setup_hid(struct xhci *hc, struct usb_dev *d, const struct hid_iface *hi) {
+    bool keyboard = hi->subclass == 1 && hi->protocol == 1;
+    if (!keyboard && hi->protocol == 1) return; // a keyboard without the boot protocol
+    struct usb_hid *h = kzalloc(sizeof(*h));
+    if (!h || !ring_init(&h->ring) || !(h->buf = dma_page(&h->buf_phys))) return;
+    h->hc = hc;
+    h->slot = d->slot;
+    h->dci = hi->ep * 2 + 1;
+    h->len = keyboard ? 8 : (hi->mps < 64 ? hi->mps : 64);
+    h->mouse = !keyboard;
 
-    if (control(hc, d, 0x00, 9, cfg, 0, 0)) return;      // SET_CONFIGURATION
-    control(hc, d, 0x21, 0x0B, 0, iface, 0);             // SET_PROTOCOL: boot
-    control(hc, d, 0x21, 0x0A, 0, iface, 0);             // SET_IDLE: only report changes
+    control(hc, d, 0x21, 0x0A, 0, hi->iface, 0); // SET_IDLE: only report changes
+    if (keyboard) {
+        control(hc, d, 0x21, 0x0B, 0, hi->iface, 0); // SET_PROTOCOL: boot
+    } else {
+        int rl = hi->report_len > 0 && hi->report_len <= (int)PAGE_SIZE ? hi->report_len : 0;
+        bool ok = rl && !control(hc, d, 0x81, 6, 0x2200, hi->iface, rl) && parse_report_desc(h, d->buf, rl);
+        if (!ok && hi->subclass == 1) { // fall back to the boot mouse report
+            control(hc, d, 0x21, 0x0B, 0, hi->iface, 0);
+            h->report_id = 0;
+            h->buttons = (struct hid_field){true, false, 0, 3, 0, 1};
+            h->x = (struct hid_field){true, false, 8, 8, -127, 127};
+            h->y = (struct hid_field){true, false, 16, 8, -127, 127};
+            h->wheel = (struct hid_field){0};
+        } else if (!ok) {
+            return; // not a pointing device we understand
+        }
+    }
 
+    if (h->dci > d->max_dci) d->max_dci = h->dci;
     memset(d->in_ctx, 0, PAGE_SIZE);
-    uint32_t *icc = ctx(hc, d->in_ctx, 0), *slot = ctx(hc, d->in_ctx, 1), *epc = ctx(hc, d->in_ctx, 1 + k->dci);
-    icc[1] = 1 | (1u << k->dci);
+    uint32_t *icc = ctx(hc, d->in_ctx, 0), *slot = ctx(hc, d->in_ctx, 1), *epc = ctx(hc, d->in_ctx, 1 + h->dci);
+    icc[1] = 1 | (1u << h->dci);
     memcpy(slot, ctx(hc, d->out_ctx, 0), hc->ctx_size);
-    slot[0] = (slot[0] & ~(0x1Fu << 27)) | ((uint32_t)k->dci << 27);
+    slot[0] = (slot[0] & ~(0x1Fu << 27)) | ((uint32_t)d->max_dci << 27);
     slot[3] = 0;
-    epc[0] = (uint32_t)xhci_interval(d->speed, interval) << 16;
-    epc[1] = (3u << 1) | (7u << 3) | ((uint32_t)mps << 16); // CErr=3, interrupt IN
-    epc[2] = (uint32_t)k->ring.phys | 1;
-    epc[3] = (uint32_t)(k->ring.phys >> 32);
-    epc[4] = 8 | ((uint32_t)mps << 16); // average TRB length, max ESIT payload
+    epc[0] = (uint32_t)xhci_interval(d->speed, hi->interval) << 16;
+    epc[1] = (3u << 1) | (7u << 3) | ((uint32_t)hi->mps << 16); // CErr=3, interrupt IN
+    epc[2] = (uint32_t)h->ring.phys | 1;
+    epc[3] = (uint32_t)(h->ring.phys >> 32);
+    epc[4] = (uint32_t)h->len | ((uint32_t)hi->mps << 16); // average TRB length, max ESIT payload
     if (command(hc, d->in_ctx_phys, (TRB_CONFIGURE_EP << 10) | ((uint32_t)d->slot << 24), 0)) {
-        kprintf("xhci: configuring the keyboard endpoint failed\n");
+        kprintf("xhci: configuring a HID endpoint failed\n");
         return;
     }
-    k->next = hc->kbds;
-    hc->kbds = k;
-    kbd_queue(k);
-    kprintf("usb: keyboard on port %d\n", d->port);
+    h->next = hc->hids;
+    hc->hids = h;
+    hid_queue(h);
+    kprintf("usb: %s on port %d\n", keyboard ? "keyboard" : h->x.abs ? "tablet" : "mouse", d->port);
 }
 
 static void enumerate_port(struct xhci *hc, int port) {
@@ -417,9 +544,11 @@ static void enumerate_port(struct xhci *hc, int port) {
     static const char *speeds[] = {"?", "full", "low", "high", "super", "super+"};
     kprintf("usb: port %d: device %04x:%04x, %s speed\n", port, vendor, product, speeds[d->speed < 6 ? d->speed : 0]);
 
-    int iface, ep, ep_mps, interval;
-    if (find_keyboard(d->buf, total, &iface, &ep, &ep_mps, &interval))
-        setup_keyboard(hc, d, iface, ep, ep_mps, interval, cfg);
+    struct hid_iface hids[4];
+    int n = find_hids(d->buf, total, hids, 4);
+    if (!n || control(hc, d, 0x00, 9, cfg, 0, 0)) return; // SET_CONFIGURATION
+    d->max_dci = 1;
+    for (int i = 0; i < n; i++) setup_hid(hc, d, &hids[i]);
 }
 
 static void poll_thread(void *arg) {
@@ -428,10 +557,11 @@ static void poll_thread(void *arg) {
         struct trb *ev;
         while ((ev = next_event(hc))) {
             uint32_t type = (ev->control >> 10) & 0x3F;
-            if (type == TRB_EV_TRANSFER) kbd_event(hc, ev);
+            if (type == TRB_EV_TRANSFER) hid_event(hc, ev);
             // port status changes (hot plug) are not handled yet
         }
-        for (struct usb_kbd *k = hc->kbds; k; k = k->next) key_repeat(k);
+        for (struct usb_hid *h = hc->hids; h; h = h->next)
+            if (!h->mouse) key_repeat(h);
         thread_sleep_ticks(1);
     }
 }

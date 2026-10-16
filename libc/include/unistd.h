@@ -25,6 +25,7 @@ off_t lseek(int fd, off_t off, int whence);
 int dup(int fd);
 int dup2(int oldfd, int newfd);
 int pipe(int fds[2]);
+int pipe2(int fds[2], int flags);
 int ftruncate(int fd, off_t len);
 int truncate(const char *path, off_t len);
 int fsync(int fd);

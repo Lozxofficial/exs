@@ -205,6 +205,10 @@ PACKAGES = [
     ("ls /usr/bin\n", "hexdump", None),
 ]
 
+IPC = [
+    ("ipctest\n", "ipctest: all passed", "shared memory, local sockets, poll and pseudo-terminals"),
+]
+
 AFTER_REBOOT = [
     ("pkg list\n", "hexdump", "installed packages are still there after a reboot"),
     ("calc 6*7\n", "\n42\n", "installed programs still run after a reboot"),
@@ -215,13 +219,24 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--qemu", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--only", help="run just these check groups (comma separated), one boot")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     passed = []
+    if args.only:
+        m = Machine(args.qemu, args.out, "serial")
+        try:
+            for g in args.only.split(","):
+                m.run(globals()[g.upper()], passed)
+        finally:
+            m.stop()
+        for p in passed:
+            print(f"PASS  {p}")
+        return passed
     m = Machine(args.qemu, args.out, "serial")
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + PACKAGES, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + IPC + PACKAGES, passed)
         m.qmp.type("pkg list -a")  # leave a listing on screen for the screenshot
         m.qmp.type("\n")
         time.sleep(2)

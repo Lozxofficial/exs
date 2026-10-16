@@ -136,7 +136,7 @@ static void free_level(uint64_t phys, int level) {
     for (int i = 0; i < 512; i++) {
         if (!(t[i] & PTE_P)) continue;
         if (level > 1) free_level(t[i], level - 1);
-        else pmm_free(t[i] & PTE_ADDR); // a user data page
+        else if (!(t[i] & PTE_SHARED)) pmm_free(t[i] & PTE_ADDR); // a private user data page
     }
     pmm_free(phys);
 }
@@ -153,6 +153,10 @@ void vmm_free_space(uint64_t pml4) {
 static bool clone_level(uint64_t *src, uint64_t *dst, int level) {
     for (int i = 0; i < 512; i++) {
         if (!(src[i] & PTE_P)) continue;
+        if (level == 1 && (src[i] & PTE_SHARED)) { // shared mappings stay shared
+            dst[i] = src[i];
+            continue;
+        }
         uint64_t p = pmm_alloc();
         if (!p) return false;
         dst[i] = p | (src[i] & ~PTE_ADDR);

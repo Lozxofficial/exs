@@ -277,6 +277,16 @@ char *strerror(int err) {
         [ELOOP] = "Too many levels of symbolic links",
         [ENOTSUP] = "Operation not supported",
         [ETIMEDOUT] = "Connection timed out",
+        [ENOTSOCK] = "Socket operation on non-socket",
+        [EDESTADDRREQ] = "Destination address required",
+        [EPROTOTYPE] = "Protocol wrong type for socket",
+        [EPROTONOSUPPORT] = "Protocol not supported",
+        [EAFNOSUPPORT] = "Address family not supported by protocol",
+        [EADDRINUSE] = "Address in use",
+        [ECONNRESET] = "Connection reset by peer",
+        [EISCONN] = "Socket is connected",
+        [ENOTCONN] = "Socket not connected",
+        [ECONNREFUSED] = "Connection refused",
     };
     if (err >= 0 && err < (int)(sizeof(msg) / sizeof(msg[0])) && msg[err]) return (char *)msg[err];
     static char unknown[32];

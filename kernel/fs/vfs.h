@@ -14,10 +14,18 @@
 #define O_EXCL 0200
 #define O_TRUNC 01000
 #define O_APPEND 02000
+#define O_NONBLOCK 04000
 #define O_DIRECTORY 0200000
 #define O_CLOEXEC 02000000
 
-enum vtype { VREG = 1, VDIR, VCHR, VBLK, VFIFO };
+enum vtype { VREG = 1, VDIR, VCHR, VBLK, VFIFO, VSOCK };
+
+// poll() readiness bits (Linux values)
+#define POLLIN 0x001
+#define POLLOUT 0x004
+#define POLLERR 0x008
+#define POLLHUP 0x010
+#define POLLNVAL 0x020
 
 struct vnode;
 struct file;
@@ -40,6 +48,16 @@ struct vnode_ops {
     int (*rename)(struct vnode *olddir, const char *oldname, struct vnode *newdir, const char *newname);
     // Called when the last reference to an open file goes away (pipes).
     void (*release)(struct vnode *vn, struct file *f);
+    // Called when a file is opened by path; may refuse (-EBUSY) or point
+    // f->vn at a fresh vnode (clone devices such as /dev/ptmx).
+    int (*open)(struct vnode *vn, struct file *f);
+    // Current readiness as POLL* bits. Without it a vnode is always ready.
+    int (*poll)(struct vnode *vn);
+    // Shared mappings (MAP_SHARED): the physical page behind byte offset
+    // `off`, or a negative errno; *pte gets extra PTE bits (caching).
+    int64_t (*map_page)(struct vnode *vn, uint64_t off, uint64_t *pte);
+    // A process mapped (+1) or unmapped (-1) the vnode.
+    void (*map_ref)(struct vnode *vn, int delta);
 };
 
 struct vnode {
@@ -78,8 +96,11 @@ int vfs_lookup_parent(const char *path, struct vnode *cwd, struct vnode **parent
 int vfs_open(const char *path, int flags, struct vnode *cwd, struct file **out);
 struct file *file_open_vnode(struct vnode *vn, int flags);
 int64_t file_read(struct file *f, void *buf, uint64_t len);
+int file_poll(struct file *f);
 int64_t file_write(struct file *f, const void *buf, uint64_t len);
 void file_get(struct file *f);
+// Puts f in the current process's descriptor table (proc/syscall.c).
+int fd_install(struct file *f);
 void file_put(struct file *f);
 
 int vfs_mkdir(const char *path, struct vnode *cwd);
@@ -88,6 +109,16 @@ int vfs_rename(const char *from, const char *to, struct vnode *cwd);
 // A pipe: a read end and a write end sharing one buffer.
 int pipe_create(struct file **read_end, struct file **write_end);
 int vfs_mount(struct vnode *dir, struct vnode *root);
+// Shared memory objects (/dev/shm).
+struct vnode *shmfs_create_root(void);
+// Local (AF_UNIX) stream sockets.
+int unix_socket(struct file **out);
+int unix_socketpair(struct file **a, struct file **b);
+int unix_bind(struct file *f, const char *path);
+int unix_listen(struct file *f, int backlog);
+int unix_accept(struct file *f, struct file **out);
+int unix_connect(struct file *f, const char *path);
+int unix_shutdown(struct file *f, int how);
 // Canonical absolute path for `path` relative to `cwd_path`, no ".", "..", "//".
 int vfs_normalize(const char *cwd_path, const char *path, char *out, uint64_t size);
 
