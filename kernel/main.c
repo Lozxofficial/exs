@@ -23,7 +23,7 @@ static void entry_mark(const struct framebuffer *fb) {
     uint32_t px = (0x40u << fb->red_shift) | (0x80u << fb->green_shift) | (0xF0u << fb->blue_shift);
     for (uint32_t y = 4; y < 20; y++) {
         uint32_t *row = (uint32_t *)(fb->virt + (uint64_t)y * fb->pitch);
-        for (uint32_t x = fb->width - 80; x < fb->width - 64; x++) row[x] = px;
+        for (uint32_t x = fb->width - 100; x < fb->width - 84; x++) row[x] = px;
     }
 }
 

@@ -143,7 +143,7 @@ static uint64_t load_kernel(const uint8_t *elf, uint64_t size, uint64_t *entry,
     lo &= ~(PAGE_SIZE - 1);
 
     uint64_t pages = PAGES(hi - lo);
-    uint8_t *phys = alloc_pages(pages, EXS_MEM_KERNEL);
+    uint8_t *phys = alloc_pages(pages, EfiLoaderData);
     for (int i = 0; i < eh->e_phnum; i++) {
         const Elf64_Phdr *ph = (const Elf64_Phdr *)(elf + eh->e_phoff + i * eh->e_phentsize);
         if (ph->p_type != PT_LOAD) continue;
@@ -197,16 +197,22 @@ static void setup_framebuffer(struct framebuffer *fb) {
 
 // Boot progress marks: small squares along the top right of the screen, so a
 // machine that stops after the text console is gone still shows how far it
-// got. Red: about to exit boot services. Yellow: boot services exited.
-// Green: kernel page tables loaded. The kernel adds blue on entry.
-static void boot_mark(const struct framebuffer *fb, uint64_t base, int slot, uint32_t rgb) {
+// got. Top row, right to left: red (about to exit boot services), orange
+// (memory map read), yellow (boot services exited), green (kernel page tables
+// loaded); the kernel adds blue on entry. A second row gets a magenta square
+// for each failed ExitBootServices and cyan if reading the memory map failed.
+static void boot_mark_row(const struct framebuffer *fb, uint64_t base, int row, int slot, uint32_t rgb) {
     uint32_t px = ((rgb >> 16 & 0xFF) << fb->red_shift) | ((rgb >> 8 & 0xFF) << fb->green_shift) |
                   ((rgb & 0xFF) << fb->blue_shift);
     uint32_t x0 = fb->width - 20 * (slot + 1);
-    for (uint32_t y = 4; y < 20; y++) {
-        uint32_t *row = (uint32_t *)(base + (uint64_t)y * fb->pitch);
-        for (uint32_t x = x0; x < x0 + 16; x++) row[x] = px;
+    for (uint32_t y = 4 + 20 * (uint32_t)row; y < 20 + 20 * (uint32_t)row; y++) {
+        uint32_t *line = (uint32_t *)(base + (uint64_t)y * fb->pitch);
+        for (uint32_t x = x0; x < x0 + 16; x++) line[x] = px;
     }
+}
+
+static void boot_mark(const struct framebuffer *fb, uint64_t base, int slot, uint32_t rgb) {
+    boot_mark_row(fb, base, 0, slot, rgb);
 }
 
 static uint64_t find_rsdp(void) {
@@ -285,7 +291,7 @@ static uint64_t *build_page_tables(uint64_t phys_top, uint64_t kphys, uint64_t k
     uint64_t gibs = phys_top / GiB;
     uint64_t kernel_pts = kspan / (512 * PAGE_SIZE) + 2;
     uint64_t pages = 1 + 2 * (1 + gibs) + 2 + kernel_pts + 4 + 3; // +3: a framebuffer above phys_top
-    pt_pool = alloc_pages(pages, EXS_MEM_BOOTLOADER);
+    pt_pool = alloc_pages(pages, EfiLoaderData);
     pt_pool_left = pages;
 
     uint64_t *pml4 = pt_alloc();
@@ -312,10 +318,7 @@ static uint32_t convert_type(uint32_t t) {
     case EfiLoaderCode:
         return MEM_USABLE;
     case EfiLoaderData:
-    case EXS_MEM_BOOTLOADER:
         return MEM_BOOTLOADER_RECLAIMABLE;
-    case EXS_MEM_KERNEL:
-        return MEM_KERNEL;
     case EfiACPIReclaimMemory:
         return MEM_ACPI_RECLAIMABLE;
     case EfiACPIMemoryNVS:
@@ -327,23 +330,38 @@ static uint32_t convert_type(uint32_t t) {
     }
 }
 
+static uint64_t add_region(struct mem_region *out, uint64_t n, uint64_t cap, uint64_t base, uint64_t len,
+                           uint32_t type) {
+    if (!len) return n;
+    if (n && out[n - 1].type == type && out[n - 1].base + out[n - 1].length == base) {
+        out[n - 1].length += len;
+        return n;
+    }
+    if (n == cap) return n;
+    out[n].base = base;
+    out[n].length = len;
+    out[n].type = type;
+    out[n]._pad = 0;
+    return n + 1;
+}
+
+// The kernel image is ordinary loader data to the firmware (some firmware
+// mishandles OS-defined memory types), so its range is split out here.
 static uint64_t convert_mmap(const uint8_t *map, UINTN size, UINTN dsize, struct mem_region *out,
-                             uint64_t cap) {
-    uint64_t n = 0;
+                             uint64_t cap, uint64_t kphys, uint64_t kspan) {
+    uint64_t n = 0, kend = kphys + kspan;
     for (UINTN off = 0; off < size; off += dsize) {
         const EFI_MEMORY_DESCRIPTOR *d = (const EFI_MEMORY_DESCRIPTOR *)(map + off);
         uint32_t type = convert_type(d->Type);
-        uint64_t base = d->PhysicalStart, len = d->NumberOfPages * PAGE_SIZE;
-        if (n && out[n - 1].type == type && out[n - 1].base + out[n - 1].length == base) {
-            out[n - 1].length += len;
+        uint64_t base = d->PhysicalStart, end = base + d->NumberOfPages * PAGE_SIZE;
+        if (kend <= base || kphys >= end) {
+            n = add_region(out, n, cap, base, end - base, type);
             continue;
         }
-        if (n == cap) break;
-        out[n].base = base;
-        out[n].length = len;
-        out[n].type = type;
-        out[n]._pad = 0;
-        n++;
+        uint64_t ks = kphys > base ? kphys : base, ke = kend < end ? kend : end;
+        n = add_region(out, n, cap, base, ks - base, type);
+        n = add_region(out, n, cap, ks, ke - ks, MEM_KERNEL);
+        n = add_region(out, n, cap, ke, end - ke, type);
     }
     return n;
 }
@@ -367,7 +385,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     uint64_t initrd_size;
     uint8_t *initrd = read_file(image, u"\\initrd.tar", &initrd_size);
 
-    struct boot_info *bi = alloc_pages(1, EXS_MEM_BOOTLOADER);
+    struct boot_info *bi = alloc_pages(1, EfiLoaderData);
     bi->initrd_phys = (uint64_t)initrd; // pool memory: reported as bootloader-reclaimable
     bi->initrd_size = initrd_size;
     bi->magic = BOOT_MAGIC;
@@ -399,32 +417,42 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     UINTN map_size = 0, map_key, dsize;
     uint32_t dver;
     BS->GetMemoryMap(&map_size, 0, &map_key, &dsize, &dver);
-    UINTN map_cap = map_size + 16 * dsize;
+    UINTN map_cap = map_size + 64 * dsize;
     uint64_t region_cap = map_cap / dsize;
     struct mem_region *regions = alloc_pages(PAGES(region_cap * sizeof(struct mem_region)),
-                                             EXS_MEM_BOOTLOADER);
-    uint8_t *map = alloc_pages(PAGES(map_cap), EXS_MEM_BOOTLOADER);
+                                             EfiLoaderData);
+    uint8_t *map = alloc_pages(PAGES(map_cap), EfiLoaderData);
 
     con_puts("exs-boot: starting kernel\n");
     boot_mark(&bi->fb, bi->fb.phys, 0, 0xE04040);
+    // Once ExitBootServices has been tried, only GetMemoryMap and
+    // ExitBootServices may be called (the console may already be gone), so
+    // failures from here on are reported with marks rather than text.
     EFI_STATUS st;
     for (int tries = 0;; tries++) {
         map_size = map_cap;
-        CHECK(BS->GetMemoryMap(&map_size, (EFI_MEMORY_DESCRIPTOR *)map, &map_key, &dsize, &dver),
-              "GetMemoryMap");
+        st = BS->GetMemoryMap(&map_size, (EFI_MEMORY_DESCRIPTOR *)map, &map_key, &dsize, &dver);
+        if (EFI_ERROR(st)) {
+            if (tries == 0) fail("GetMemoryMap", st);
+            boot_mark_row(&bi->fb, bi->fb.phys, 1, tries, 0x40E0E0);
+            for (;;) __asm__ volatile("hlt");
+        }
+        boot_mark(&bi->fb, bi->fb.phys, 1, 0xE08020);
         st = BS->ExitBootServices(image, map_key);
         if (!EFI_ERROR(st)) break;
-        if (tries == 2) fail("ExitBootServices", st); // console still usable on failure
+        boot_mark_row(&bi->fb, bi->fb.phys, 1, tries, 0xE040E0);
+        if (tries == 7)
+            for (;;) __asm__ volatile("hlt");
     }
 
     // Boot services are gone: no more firmware calls from here on.
     __asm__ volatile("cli");
-    boot_mark(&bi->fb, bi->fb.phys, 1, 0xE0C040);
-    bi->mmap_count = convert_mmap(map, map_size, dsize, regions, region_cap);
+    boot_mark(&bi->fb, bi->fb.phys, 2, 0xE0C040);
+    bi->mmap_count = convert_mmap(map, map_size, dsize, regions, region_cap, kphys, kspan);
     bi->mmap = (struct mem_region *)(HHDM_BASE + (uint64_t)regions);
 
     __asm__ volatile("mov %0, %%cr3" ::"r"(pml4) : "memory");
-    boot_mark(&bi->fb, bi->fb.virt, 2, 0x40C040);
+    boot_mark(&bi->fb, bi->fb.virt, 3, 0x40C040);
     kernel_entry_t kentry = (kernel_entry_t)entry;
     kentry((struct boot_info *)(HHDM_BASE + (uint64_t)bi));
     for (;;) __asm__ volatile("hlt");

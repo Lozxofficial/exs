@@ -62,10 +62,6 @@ enum {
     EfiPalCode,
     EfiPersistentMemory,
 };
-// OS-defined memory types (0x80000000+) so the kernel can tell our
-// allocations apart in the final memory map.
-#define EXS_MEM_KERNEL     0x80000001u
-#define EXS_MEM_BOOTLOADER 0x80000002u
 
 typedef struct {
     uint32_t Type;
