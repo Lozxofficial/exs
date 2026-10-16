@@ -209,6 +209,31 @@ LIBC_AND_SHELL = [
     ("head -n 1 /mnt/sata1p1/notes.txt\n", "\na file on a GPT partition\n", None),
 ]
 
+COMMANDS = [
+    ("printf 'pear\\napple\\nfig\\napple\\n' > /fruit.txt\n", None, None),
+    ("sort /fruit.txt | uniq -c | sort -rn | head -n 1\n", "\n      2 apple\n", "printf, sort, uniq -c and sort -n"),
+    ("tail -n 2 /fruit.txt | tac\n", "\napple\nfig\n", "tail and tac"),
+    ("echo exs is fun | tr a-z A-Z | rev\n", "\nNUF SI SXE\n", "tr and rev"),
+    ("echo a:b:c:d | cut -d : -f 2,4\n", "\nb:d\n", "cut fields"),
+    ("seq -s , 1 3 10\n", "\n1,4,7,10\n", "seq"),
+    ("seq 5 | xargs -n 2 echo n\n", "\nn 1 2\nn 3 4\nn 5\n", "xargs"),
+    ("basename /usr/bin/grep.c .c; dirname /usr/bin/grep\n", "\ngrep\n/usr/bin\n", "basename and dirname"),
+    ("expr 6 '*' 7 + 1\n", "\n43\n", "expr"),
+    ("test -d /bin && test ! -f /nope && echo tested\n", "\ntested\n", "test"),
+    ("which ls\n", "\n/bin/ls\n", "which"),
+    ("mkdir -p /tree/a/b; echo x > /tree/a/b/leaf.txt; find /tree -name '*.txt'\n", "\n/tree/a/b/leaf.txt\n", "find -name"),
+    ("echo abc | tee /tee.txt | wc -c; cat /tee.txt\n", "\n      4 \nabc\n", "tee"),
+    ("printf abc | sha256sum\n", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -", "sha256sum"),
+    ("echo hello exs | base64 | base64 -d\n", "\nhello exs\n", "base64 round trip"),
+    ("printf 'a\\nb\\nc\\n' > /d1; printf 'a\\nB\\nc\\nd\\n' > /d2; diff /d1 /d2\n", "\n2c2\n< b\n---\n> B\n3a4\n> d\n", "diff"),
+    ("cmp /d1 /d2\n", "differ: byte 3, line 2", "cmp"),
+    ("stat /fruit.txt\n", "Size: 21", "stat"),
+    ("du -s /tree\n", "/tree\n", "du"),
+    ("nl /fruit.txt | head -n 1\n", "     1\tpear\n", "nl"),
+    ("yes exs | head -n 2\n", "\nexs\nexs\n", "yes stops when the pipe closes"),
+    ("realpath /tree/a/../a/b\n", "\n/tree/a/b\n", "realpath"),
+]
+
 PACKAGES = [
     ("pkg repos\n", "(6 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
@@ -314,7 +339,7 @@ def main():
     m = Machine(args.qemu, args.out, "serial")
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + IPC + THREADS + PACKAGES, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + IPC + THREADS + PACKAGES, passed)
         desktop(m, args.out, passed)
         if args.kotlin:
             m.run(KOTLIN, passed)

@@ -25,6 +25,10 @@ processes, from the initrd or from disk.
 - User space: `init`, `sh`, and `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`,
   `rmdir`, `touch`, `wc`, `head`, `echo`, `date`, `env`, `ps`, `free`,
   `uptime`, `uname`, `sleep`, `clear`, `true`, `false`, `memtest`, `crash`.
+- More commands: `tail`, `tac`, `sort`, `uniq`, `tr`, `cut`, `nl`, `rev`,
+  `tee`, `seq`, `yes`, `printf`, `expr`, `test`, `xargs`, `find`, `which`,
+  `du`, `stat`, `cmp`, `diff`, `sha256sum`, `base64`, `basename`, `dirname`,
+  `realpath`, `hostname`, `whoami`.
 
 **Step 3 done:** exs has its own C library and a package manager.
 
