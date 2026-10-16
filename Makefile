@@ -112,6 +112,8 @@ LIBC          := $(BUILD)/sysroot/lib/libc.a
 CRT0          := $(BUILD)/sysroot/lib/crt0.o
 USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/bin/*.c)) $(BUILD)/rootfs/bin/pkg
 PKG_OBJS      := $(patsubst user/pkg/%.c,$(BUILD)/user/pkg/%.o,$(wildcard user/pkg/*.c))
+# everything but pkg's main: what Package Maker shares with it
+PKG_LIB_OBJS  := $(filter-out %/main.o,$(PKG_OBJS))
 PKG_BINS      := $(patsubst packages/%.c,$(BUILD)/pkgbin/%,$(wildcard packages/*/src/*.c))
 REPO_INDEX    := $(ESP)/repo/INDEX
 # the desktop: the UI toolkit library, the display server and the apps
@@ -210,7 +212,11 @@ $(BUILD)/rootfs/bin/exsd: $(EXSD_OBJS) $(CRT0) $(UI_LIB) $(LIBC)
 
 $(DESKTOP_APPS): $(BUILD)/rootfs/bin/%: $(BUILD)/desktop/apps/%.o $(CRT0) $(UI_LIB) $(LIBC)
 	@mkdir -p $(dir $@)
-	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(UI_LIB) $(LIBC)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(filter $(PKG_LIB_OBJS),$^) $(UI_LIB) $(LIBC)
+
+# Package Maker builds and uploads packages with pkg's own code
+$(BUILD)/rootfs/bin/pkgmaker: $(PKG_LIB_OBJS)
+$(BUILD)/desktop/apps/pkgmaker.o: user/pkg/pkg.h
 
 # --- packages and the repository ---
 

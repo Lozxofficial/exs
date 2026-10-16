@@ -154,7 +154,7 @@ static int dynamic(struct in *s, struct out *o) {
     return codes(s, o, &lit, &dist);
 }
 
-static uint32_t crc32(const uint8_t *p, size_t n) {
+uint32_t crc32(const uint8_t *p, size_t n) {
     static uint32_t table[256];
     if (!table[1])
         for (uint32_t i = 0; i < 256; i++) {

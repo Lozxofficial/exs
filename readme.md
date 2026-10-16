@@ -145,6 +145,30 @@ curl -T build/exs/calculator-1.0.pkg -H "Authorization: Bearer secret" http://lo
 curl -X DELETE -H "Authorization: Bearer secret" http://localhost:8080/calculator-1.0.pkg
 ```
 
+Packages can be made and published on exs itself. `pkg create` packs a folder
+holding a `PKGINFO` (the same `key: value` lines as `.PKGINFO`) and the files
+to install, laid out under `files/` as they go under `/usr`; `pkg publish`
+uploads the package to the first http:// repository in `/etc/pkg/repos` (or
+the URL given), with the token from `$PKG_TOKEN` or `/etc/pkg/token`:
+
+```sh
+# on exs
+mkdir -p /greet/files/bin
+cp /bin/echo /greet/files/bin/greet
+printf 'name: greet\nversion: 1.0\ndescription: Says what it is told\n' > /greet/PKGINFO
+pkg create /greet           # writes greet-1.0.pkg
+echo secret > /etc/pkg/token
+pkg publish greet-1.0.pkg   # to http://10.0.2.2:8080 by default
+```
+
+Package Maker on the desktop does the same in a window: fill in the name,
+version, description and dependencies, add files with their install paths
+(it suggests `bin/` for programs), then Build (saves to `/usr/packages`) or
+Build and upload (Ctrl+U). Open... (Ctrl+O) fills the form from a folder in the
+`pkg create` layout, and `pkgmaker DIR` starts with one. Packages are checked the
+way `pkg install` checks them before they are uploaded, and the same input
+always gives the same package.
+
 Without a token the server is read-only. Opening `http://localhost:8080/` in a
 browser lists the packages. For exs on a real network, run
 `python3 tools/pkgserver.py --repo DIR` on any machine and set `PKG_REPOS` to
@@ -234,7 +258,8 @@ returns to the text console.
 - **Apps:** Terminal (VT100/xterm, colours, scrollback, selection copies,
   middle click pastes), Files (browse, open, make, rename and delete), Text
   Editor (Ctrl+S, Ctrl+O, Ctrl+N), System Monitor (CPU and memory graphs,
-  per-process CPU and memory, End process) and a Widget Gallery.
+  per-process CPU and memory, End process), Package Maker (build packages
+  and upload them to a package server) and a Widget Gallery.
   Each is one file in `desktop/apps/`; `rootfs/etc/desktop/apps` lists
   what the menu shows.
 

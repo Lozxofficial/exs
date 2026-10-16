@@ -118,6 +118,18 @@ struct exs_tar_entry {
 };
 int exs_tar_list(const uint8_t *tar, size_t len, struct exs_tar_entry **out);
 
+/* user/pkg: deflate.c, pack.c */
+uint8_t *exs_gzip_compress(const uint8_t *in, size_t len, size_t *out_len);
+struct exs_tar_writer {
+    uint8_t *buf;
+    size_t len, cap;
+    _Bool failed;
+};
+void exs_tar_add(struct exs_tar_writer *t, const char *path, char type, uint32_t mode, const void *data, size_t size);
+void exs_tar_finish(struct exs_tar_writer *t);
+const char *exs_pkg_check_name(const char *name);
+const char *exs_pkg_check_dest(const char *dest);
+
 /* kernel/lib/lib.c */
 void *kexs_memset(void *d, int c, size_t n);
 void *kexs_memcpy(void *d, const void *s, size_t n);

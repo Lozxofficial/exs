@@ -1,4 +1,5 @@
-/* user/pkg: SHA-256 (package integrity), gzip and ustar (package archives). */
+/* user/pkg: SHA-256 (package integrity), gzip and ustar (package archives),
+ * and making packages (gzip compression, the ustar writer, name and path checks). */
 #include <stdlib.h>
 #include "check.h"
 #include "exs.h"
@@ -178,4 +179,134 @@ TEST(tar_rejects_bad_archives, "LLR-PKG-TAR-002") {
         }
         exs_free(e);
     }
+}
+
+/* --- making packages --- */
+
+static void check_round_trip(const uint8_t *in, size_t len) {
+    size_t gz_len = 0, out_len = 0;
+    uint8_t *gz = exs_gzip_compress(in, len, &gz_len);
+    CHECK(gz != 0);
+    /* a gzip header: magic, deflate, no flags */
+    CHECK_EQ(gz[0], 0x1f);
+    CHECK_EQ(gz[1], 0x8b);
+    CHECK_EQ(gz[2], 8);
+    CHECK_EQ(gz[3], 0);
+    /* never more than stored blocks would take: 5 bytes per 64 KiB and the 18-byte wrapper */
+    CHECK(gz_len <= len + 5 * (len / 65535 + 1) + 18);
+    const char *err = 0;
+    uint8_t *out = exs_gunzip(gz, gz_len, &out_len, &err);
+    if (!out) check_fail(__FILE__, __LINE__, "gunzip of gzip_compress output failed: %s", err ? err : "?");
+    CHECK_EQ(out_len, len);
+    CHECK_MEM(out, in, len);
+    exs_free(out);
+    exs_free(gz);
+}
+
+TEST(gzip_compress_round_trip, "LLR-PKG-DEFL-001") {
+    check_round_trip((const uint8_t *)"", 0);
+    check_round_trip((const uint8_t *)"a", 1);
+    check_round_trip((const uint8_t *)"abcabcabcabc hello hello hello", 30);
+    check_round_trip(TEXT, sizeof TEXT);
+    /* matches at the window's far end, the longest match length and every distance code */
+    static uint8_t big[200000];
+    srand(7);
+    for (size_t i = 0; i < sizeof big; i++)
+        big[i] = i < 40000 ? "exs package "[i % 12] : i < 100000 ? big[i - 1 - rand() % 32767] : (uint8_t)rand();
+    check_round_trip(big, sizeof big);
+    exs_memset(big, 'z', sizeof big);
+    check_round_trip(big, sizeof big);
+}
+
+TEST(gzip_compress_shrinks_text, "LLR-PKG-DEFL-001") {
+    static uint8_t rep[100000];
+    for (size_t i = 0; i < sizeof rep; i++) rep[i] = "abcdefgh"[i % 8];
+    size_t n = 0;
+    uint8_t *gz = exs_gzip_compress(rep, sizeof rep, &n);
+    CHECK(gz != 0);
+    CHECK(n < 1000);
+    exs_free(gz);
+    gz = exs_gzip_compress(TEXT, sizeof TEXT, &n);
+    CHECK(n < sizeof TEXT * 3 / 4);
+    exs_free(gz);
+}
+
+TEST(gzip_compress_stores_random_data, "LLR-PKG-DEFL-002") {
+    /* data that does not compress goes in stored blocks (BTYPE 00), several of them past 64 KiB */
+    static uint8_t rnd[150000];
+    srand(42);
+    for (size_t i = 0; i < sizeof rnd; i++) rnd[i] = rand() >> 7;
+    size_t n = 0;
+    uint8_t *gz = exs_gzip_compress(rnd, sizeof rnd, &n);
+    CHECK(gz != 0);
+    CHECK_EQ(n, sizeof rnd + 3 * 5 + 18);
+    CHECK_EQ(gz[10] & 7, 0); /* first block: not final, stored */
+    exs_free(gz);
+    check_round_trip(rnd, sizeof rnd);
+}
+
+TEST(tar_writer_round_trip, "LLR-PKG-PACK-001") {
+    struct exs_tar_writer t = {0};
+    static uint8_t big[70000];
+    for (size_t i = 0; i < sizeof big; i++) big[i] = i * 7;
+    exs_tar_add(&t, ".PKGINFO", '0', 0644, "name: x\n", 8);
+    exs_tar_add(&t, "bin", '5', 0755, 0, 0);
+    exs_tar_add(&t, "bin/x", '0', 0755, "\x7f" "ELF", 4);
+    exs_tar_add(&t, "share/x/empty", '0', 0644, "", 0);
+    exs_tar_add(&t, "share/x/big", '0', 0100644, big, sizeof big); /* only the permission bits are kept */
+    exs_tar_finish(&t);
+    CHECK(!t.failed);
+    CHECK_EQ(t.len % 512, 0);
+    CHECK_EQ(t.len, 512 * 5 + 512 + 512 + (sizeof big + 511) / 512 * 512 + 1024);
+    CHECK_MEM(t.buf + 257, "ustar\0" "00", 8);
+    struct exs_tar_entry *e = 0;
+    CHECK_EQ(exs_tar_list(t.buf, t.len, &e), 5); /* every header checksum is right */
+    CHECK_STR(e[0].path, ".PKGINFO");
+    CHECK_MEM(e[0].data, "name: x\n", 8);
+    CHECK_EQ(e[1].type, '5');
+    CHECK_EQ(e[1].mode, 0755);
+    CHECK_STR(e[2].path, "bin/x");
+    CHECK_EQ(e[2].mode, 0755);
+    CHECK_EQ(e[2].size, 4);
+    CHECK_EQ(e[3].size, 0);
+    CHECK_EQ(e[4].mode, 0644);
+    CHECK_EQ(e[4].size, sizeof big);
+    CHECK_MEM(e[4].data, big, sizeof big);
+    exs_free(e);
+    exs_free(t.buf);
+}
+
+TEST(tar_writer_refuses_long_paths, "LLR-PKG-PACK-001") {
+    char path[102];
+    exs_memset(path, 'p', 101);
+    path[101] = 0;
+    struct exs_tar_writer t = {0};
+    exs_tar_add(&t, path + 1, '0', 0644, "x", 1); /* 100 characters fit */
+    CHECK(!t.failed);
+    exs_tar_add(&t, path, '0', 0644, "x", 1);
+    CHECK(t.failed);
+    exs_free(t.buf);
+}
+
+TEST(package_names_are_checked, "LLR-PKG-PACK-002") {
+    static const char *good[] = {"calc", "hello2", "lib-foo", "a.b_c+d", "1.0", "0", "X"};
+    for (unsigned i = 0; i < sizeof good / sizeof *good; i++) CHECK(exs_pkg_check_name(good[i]) == 0);
+    static const char *bad[] = {"", "-x", ".hidden", "_x", "two words", "a/b", "a\\b", "caf\xc3\xa9", "x\n",
+                                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}; /* 64 */
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) CHECK(exs_pkg_check_name(bad[i]) != 0);
+    CHECK(exs_pkg_check_name("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == 0); /* 63 */
+}
+
+TEST(install_paths_are_checked, "LLR-PKG-PACK-003") {
+    static const char *good[] = {"bin/calc", "share/calc/readme.txt", "lib/libx.so", "lib/pkgconfig/x.pc", "x",
+                                 "share/a..b", "share/.config"};
+    for (unsigned i = 0; i < sizeof good / sizeof *good; i++) CHECK(exs_pkg_check_dest(good[i]) == 0);
+    static const char *bad[] = {"", "/usr/bin/calc", "bin/", "bin//calc", "./bin/calc", "bin/../../etc/passwd",
+                                "..", "lib/pkg", "lib/pkg/installed/calc", "bin/a\tb", "bin\\calc", "bin/\x7f"};
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) CHECK(exs_pkg_check_dest(bad[i]) != 0);
+    char longp[102];
+    exs_memset(longp, 'p', 101);
+    longp[101] = 0;
+    CHECK(exs_pkg_check_dest(longp) != 0);
+    CHECK(exs_pkg_check_dest(longp + 1) == 0);
 }

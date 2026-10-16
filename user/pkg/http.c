@@ -184,3 +184,42 @@ uint8_t *http_get(const char *url, size_t *out_len, char *err, size_t errlen, vo
     snprintf(err, errlen, "%s: too many redirects", url);
     return 0;
 }
+
+int http_put(const char *url, const char *token, const void *data, size_t len, char *msg, size_t msglen) {
+    char host[256], port[8], head[1600];
+    const char *path;
+    if (!parse_url(url, host, sizeof(host), port, sizeof(port), &path)) {
+        snprintf(msg, msglen, "%s: not an http:// address", url);
+        return -1;
+    }
+    int fd = dial(host, port, msg, msglen);
+    if (fd < 0) return -1;
+    int n = snprintf(head, sizeof(head),
+                     "PUT %s HTTP/1.0\r\nHost: %s%s%s\r\nUser-Agent: exs-pkg/1.0\r\nContent-Type: "
+                     "application/octet-stream\r\nContent-Length: %zu\r\n%s%s%sConnection: close\r\n\r\n",
+                     path, host, strcmp(port, "80") ? ":" : "", strcmp(port, "80") ? port : "", len,
+                     token && *token ? "Authorization: Bearer " : "", token && *token ? token : "",
+                     token && *token ? "\r\n" : "");
+    if (n >= (int)sizeof(head) || !send_all(fd, head, n) || !send_all(fd, data, len)) {
+        snprintf(msg, msglen, "%s: %s", host, n >= (int)sizeof(head) ? "token too long" : strerror(errno));
+        close(fd);
+        return -1;
+    }
+    size_t rlen;
+    char *resp = read_all(fd, &rlen, msg, msglen, 0, 0);
+    close(fd);
+    if (!resp) return -1;
+    int status = 0;
+    char *body = strstr(resp, "\r\n\r\n");
+    if (!body || sscanf(resp, "HTTP/%*d.%*d %d", &status) != 1) {
+        snprintf(msg, msglen, "%s: not an HTTP response", host);
+        free(resp);
+        return -1;
+    }
+    body += 4;
+    body[strcspn(body, "\r\n")] = 0; // the server's one-line answer
+    if (*body) snprintf(msg, msglen, "%s", body);
+    else snprintf(msg, msglen, "HTTP %d", status);
+    free(resp);
+    return status;
+}

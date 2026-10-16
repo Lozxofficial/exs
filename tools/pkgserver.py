@@ -145,15 +145,32 @@ class Handler(BaseHTTPRequestHandler):
         name = self.path.split("?", 1)[0].lstrip("/")
         return name if SAFE_NAME.match(name) else None
 
+    def _discard_body(self):
+        """Reads an upload that is being refused, so the client gets the answer:
+        closing with unread data makes the client's TCP see a reset instead."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length > MAX_UPLOAD:
+            self.close_connection = True
+            return
+        while length > 0:
+            chunk = self.rfile.read(min(length, 65536))
+            if not chunk:
+                break
+            length -= len(chunk)
+
     def _authorized(self):
+        given = self.headers.get("Authorization", "")
+        if self.token and given.startswith("Bearer ") and hmac.compare_digest(given[7:].encode(), self.token.encode()):
+            return True
+        self._discard_body()
         if not self.token:
             self._send(403, "publishing is off: start the server with --token\n")
-            return False
-        given = self.headers.get("Authorization", "")
-        if not given.startswith("Bearer ") or not hmac.compare_digest(given[7:].encode(), self.token.encode()):
+        else:
             self._send(401, "wrong or missing token (Authorization: Bearer ...)\n")
-            return False
-        return True
+        return False
 
     def do_GET(self, head=False):
         self.repo.refresh()

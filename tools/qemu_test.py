@@ -421,6 +421,52 @@ def network(m, out, passed, bins):
         srv.stop()
 
 
+def publishing(m, out, passed, bins):
+    """Makes a package from a folder with pkg create and publishes it with pkg
+    publish, then builds and uploads the next version with Package Maker on
+    the desktop, and installs both from the server."""
+    srv = RepoServer(out, bins)
+    url = f"http://10.0.2.2:{srv.port}"
+    try:
+        m.run([
+            ("mkdir -p /greet/files/bin; cp /bin/echo /greet/files/bin/greet\n", None, None),
+            ("printf 'name: greet\\nversion: 1.0\\ndescription: Says what it is told\\n' > /greet/PKGINFO\n", None, None),
+            ("pkg create /greet /greet.pkg\n", "created /greet.pkg: greet 1.0, 1 file",
+             "pkg create makes a package from a folder"),
+            ("pkg -y install /greet.pkg; greet made by pkg create\n", "\nmade by pkg create\n",
+             "a package from pkg create installs and runs"),
+            ("pkg -y remove greet\n", "removing greet 1.0... done", None),
+            ("echo wrong > /etc/pkg/token\n", None, None),
+            (f"pkg publish /greet.pkg {url}\n", "wrong or missing token", "the server refuses a wrong token"),
+            (f"echo test-token > /etc/pkg/token; echo {url} > /etc/pkg/repos\n", None, None),
+            ("pkg publish /greet.pkg\n", "published greet 1.0", "pkg publish uploads a package to the server"),
+            ("pkg publish /greet.pkg\n", "greet-1.0.pkg is already published",
+             "the server refuses to replace a published version"),
+            ("pkg update; pkg -y install greet\n", "installing greet 1.0... done",
+             "a published package installs from the server"),
+            ("printf 'name: greet\\nversion: 2.0\\ndescription: Says what it is told\\n' > /greet/PKGINFO\n", None, None),
+        ], passed)
+        assert os.path.exists(os.path.join(srv.dir, "greet-1.0.pkg"))
+        m.qmp.type("exsd 'pkgmaker /greet'\n")
+        m.pos = wait_for(m.log, "pkgmaker: ready", m.pos)
+        time.sleep(1)
+        m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "u")])
+        m.pos = wait_for(m.log, "pkgmaker: Published greet 2.0", m.pos)
+        passed.append("Package Maker builds and uploads a package")
+        time.sleep(1)
+        m.screenshot(out, "pkgmaker")
+        m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
+        m.pos = wait_for(m.log, "$ ", m.pos)
+        m.run([
+            ("pkg update; pkg -y upgrade\n", "upgrading greet 2.0... done", None),
+            ("ls /usr/packages\n", "greet-2.0.pkg", "Package Maker saves the package it builds"),
+            ("pkg info greet; greet from package maker\n", "\nfrom package maker\n",
+             "a package from Package Maker installs and runs"),
+        ], passed)
+    finally:
+        srv.stop()
+
+
 def config_static(m, out, passed, bins):
     """A build with the settings of `make test-config`: another host name, a
     static address, a host name for the package server and two repositories."""
@@ -488,6 +534,8 @@ def main():
                     kotlin_desktop(m, args.out, passed)
                 elif g == "network":
                     network(m, args.out, passed, args.bins)
+                elif g == "publishing":
+                    publishing(m, args.out, passed, args.bins)
                 elif g == "config_static":
                     config_static(m, args.out, passed, args.bins)
                 else:
@@ -503,6 +551,7 @@ def main():
         passed.append("boots to the shell prompt")
         m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + CONFIG + IPC + THREADS + PACKAGES + ROBUSTNESS, passed)
         network(m, args.out, passed, args.bins)
+        publishing(m, args.out, passed, args.bins)
         desktop(m, args.out, passed)
         if args.kotlin:
             m.run(KOTLIN, passed)

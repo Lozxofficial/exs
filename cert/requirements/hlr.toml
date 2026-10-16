@@ -287,6 +287,15 @@ kind = "robustness"
 tests = ["pkg refuses a damaged package file", "the package database is intact after the refusals",
          "pkg reports an unknown package"]
 
+[[req]]
+id = "HLR-PKG-008"
+title = "Make packages"
+text = """pkg create shall make a package from a folder holding a PKGINFO description and the
+files to install under files/, refusing invalid names, versions, dependencies and
+install paths, and the package shall install with pkg install."""
+kind = "functional"
+tests = ["pkg create makes a package from a folder", "a package from pkg create installs and runs"]
+
 # --- network -----------------------------------------------------------------
 
 [[req]]
@@ -336,6 +345,17 @@ tests = ["a static address from the build configuration", "the configured DNS se
          "pkg reaches a server by name over the static address"]
 verification = ["make test-config"]
 note = "make test-config boots a build with a static address; make verify boots the default (DHCP) build."
+
+[[req]]
+id = "HLR-NET-006"
+title = "Publish packages"
+text = """pkg publish shall upload a package to a repository server with the token from
+PKG_TOKEN or /etc/pkg/token and report the server's answer; the server shall refuse a
+wrong token and a version that is already published, and the published package shall
+install from the server."""
+kind = "functional"
+tests = ["pkg publish uploads a package to the server", "the server refuses a wrong token",
+         "the server refuses to replace a published version", "a published package installs from the server"]
 
 # --- build configuration (exs.conf) --------------------------------------------
 
@@ -408,6 +428,15 @@ title = "Leaving the desktop"
 text = "Ctrl+Alt+Backspace shall end the desktop and return to the console shell."
 kind = "functional"
 tests = ["Ctrl+Alt+Backspace leaves the desktop"]
+
+[[req]]
+id = "HLR-DESK-004"
+title = "Package Maker"
+text = """The Package Maker desktop app shall build a package from a name, version, description,
+dependencies and a list of files, save it, and upload it to a repository server."""
+kind = "functional"
+tests = ["Package Maker builds and uploads a package", "Package Maker saves the package it builds",
+         "a package from Package Maker installs and runs"]
 
 # --- Kotlin ------------------------------------------------------------------
 

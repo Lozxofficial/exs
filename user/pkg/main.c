@@ -935,6 +935,85 @@ static int cmd_update(void) {
     return failed ? 1 : 0;
 }
 
+// --- making and publishing packages ------------------------------------------------------
+
+static int cmd_create(const char *dir, const char *out) {
+    struct pkg_spec spec;
+    char err[512];
+    if (!pkg_spec_load(&spec, dir, err, sizeof(err))) die("%s", err);
+    size_t len;
+    uint8_t *pkg = pkg_build(&spec, &len, err, sizeof(err));
+    if (!pkg) die("%s: %s", dir, err);
+    char path[512];
+    if (out) snprintf(path, sizeof(path), "%s", out);
+    else snprintf(path, sizeof(path), "%s-%s.pkg", spec.name, spec.version);
+    if (write_file(path, pkg, len) < 0) die("%s: %s", path, strerror(errno));
+    char sz[32];
+    human_size(len, sz, sizeof(sz));
+    printf("created %s: %s %s, %d file%s, %s\n", path, spec.name, spec.version, spec.nfiles,
+           spec.nfiles == 1 ? "" : "s", sz);
+    free(pkg);
+    pkg_spec_free(&spec);
+    return 0;
+}
+
+// The first http:// repository in /etc/pkg/repos: where packages get published.
+static bool default_server(char *out, size_t size) {
+    size_t len;
+    char *conf = (char *)read_file("/etc/pkg/repos", &len);
+    bool found = false;
+    for (char *save, *line = conf ? strtok_r(conf, "\n", &save) : 0; line && !found; line = strtok_r(0, "\n", &save)) {
+        line += strspn(line, " ");
+        line[strcspn(line, " \r")] = 0;
+        if (is_url(line)) snprintf(out, size, "%s", line), found = true;
+    }
+    free(conf);
+    return found;
+}
+
+// The upload token: $PKG_TOKEN, else the first line of /etc/pkg/token.
+static void upload_token(char *out, size_t size) {
+    out[0] = 0;
+    if (getenv("PKG_TOKEN")) {
+        snprintf(out, size, "%s", getenv("PKG_TOKEN"));
+        return;
+    }
+    size_t len;
+    char *text = (char *)read_file("/etc/pkg/token", &len);
+    if (!text) return;
+    text[strcspn(text, "\r\n")] = 0;
+    snprintf(out, size, "%s", text);
+    free(text);
+}
+
+static int cmd_publish(const char *file, const char *server) {
+    char url[300], token[256], msg[512];
+    if (server) snprintf(url, sizeof(url), "%s", server);
+    else if (!default_server(url, sizeof(url))) die("no http:// repository in /etc/pkg/repos; give the server: pkg publish %s http://host:8080", file);
+    struct archive a;
+    if (!open_archive(file, 0, &a)) return 1; // check it is a package before sending it
+    printf("publishing %s %s to %s... ", a.info.name, a.info.version, url);
+    fflush(stdout);
+    close_archive(&a);
+    size_t len;
+    uint8_t *data = read_file(file, &len);
+    if (!data) die("%s: %s", file, strerror(errno));
+    upload_token(token, sizeof(token));
+    char put_url[320];
+    snprintf(put_url, sizeof(put_url), "%s%s", url, url[strlen(url) - 1] == '/' ? "" : "/");
+    int status = http_put(put_url, token, data, len, msg, sizeof(msg));
+    free(data);
+    if (status >= 200 && status < 300) {
+        printf(GREEN "done" RESET "\n%s\n", msg);
+        return 0;
+    }
+    printf(RED "failed" RESET "\n");
+    if (status == 401 || status == 403)
+        fprintf(stderr, RED "error:" RESET " %s\n       (set PKG_TOKEN or put the server's token in /etc/pkg/token)\n", msg);
+    else fprintf(stderr, RED "error:" RESET " %s\n", msg);
+    return 1;
+}
+
 static void usage(void) {
     printf("usage: pkg [-y] [-f] command [args]\n"
            "  install name|file.pkg...  install packages and what they depend on\n"
@@ -948,6 +1027,8 @@ static void usage(void) {
            "  owner path                which package a file belongs to\n"
            "  repos                     repositories in use\n"
            "  update                    fetch the package lists of http:// repositories\n"
+           "  create dir [file.pkg]     make a package from dir/PKGINFO and dir/files/\n"
+           "  publish file.pkg [url]    upload a package to a server (tools/pkgserver.py)\n"
            "  -y  answer yes to questions    -f  overwrite files / ignore dependents\n");
 }
 
@@ -993,6 +1074,8 @@ int main(int argc, char **argv) {
     if (!strcmp(cmd, "owner") && nargs) return cmd_owner(args[0]);
     if (!strcmp(cmd, "repos")) return cmd_repos();
     if (!strcmp(cmd, "update")) return cmd_update();
+    if (!strcmp(cmd, "create") && nargs) return cmd_create(args[0], nargs > 1 ? args[1] : 0);
+    if (!strcmp(cmd, "publish") && nargs) return cmd_publish(args[0], nargs > 1 ? args[1] : 0);
     usage();
     return 2;
 }

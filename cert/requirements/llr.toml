@@ -391,6 +391,51 @@ text = """tar_list shall reject an archive with a header checksum mismatch or an
 data runs past the end, and never return an entry outside the archive."""
 code = ["user/pkg/tar.c:tar_list"]
 
+[[req]]
+id = "LLR-PKG-DEFL-001"
+parents = ["HLR-PKG-008"]
+text = """gzip_compress shall return a gzip file (RFC 1952: deflate method, no optional
+fields, CRC-32 and length trailer) that gunzip turns back into exactly the input,
+for any input including an empty one, using LZ77 matches of 3 to 258 bytes at
+distances up to 32768 coded with the fixed Huffman codes (RFC 1951 3.2.6)."""
+code = ["user/pkg/deflate.c:gzip_compress", "user/pkg/deflate.c:compress_fixed", "user/pkg/deflate.c:put_match",
+        "user/pkg/deflate.c:put_literal", "user/pkg/deflate.c:put_code", "user/pkg/deflate.c:put_bits",
+        "user/pkg/deflate.c:put_byte", "user/pkg/deflate.c:flush_bits", "user/pkg/deflate.c:hash3",
+        "user/pkg/inflate.c:crc32"]
+
+[[req]]
+id = "LLR-PKG-DEFL-002"
+parents = ["HLR-PKG-008"]
+text = """When the fixed-Huffman block would be no smaller than storing the data, gzip_compress
+shall write stored blocks of at most 65535 bytes instead, so the output is never more
+than the input plus 5 bytes per block and the 18-byte gzip wrapper."""
+code = ["user/pkg/deflate.c:gzip_compress", "user/pkg/deflate.c:compress_stored"]
+
+[[req]]
+id = "LLR-PKG-PACK-001"
+parents = ["HLR-PKG-008"]
+text = """tar_add shall append a POSIX ustar header (magic "ustar" and version "00", mode bits
+07777 only, mtime 0, owner root, a correct header checksum) and the data padded to 512
+bytes, and shall mark the writer failed for a path longer than 100 bytes; tar_finish
+shall end the archive with two zero blocks."""
+code = ["user/pkg/pack.c:tar_add", "user/pkg/pack.c:tar_finish", "user/pkg/pack.c:octal",
+        "user/pkg/pack.c:tar_reserve"]
+
+[[req]]
+id = "LLR-PKG-PACK-002"
+parents = ["HLR-PKG-008"]
+text = """pkg_check_name shall accept 1 to 63 characters of letters, digits and . _ + -
+beginning with a letter or digit, and return the reason for anything else."""
+code = ["user/pkg/pack.c:pkg_check_name"]
+
+[[req]]
+id = "LLR-PKG-PACK-003"
+parents = ["HLR-PKG-008"]
+text = """pkg_check_dest shall accept an install path relative to /usr of at most 100 bytes,
+and reject an empty or absolute path, a trailing slash, an empty, . or .. component,
+pkg's own database (lib/pkg), and control characters or backslashes."""
+code = ["user/pkg/pack.c:pkg_check_dest"]
+
 # --- kernel library (kernel/lib/lib.c) ----------------------------------------
 
 [[req]]
