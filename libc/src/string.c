@@ -287,6 +287,13 @@ char *strerror(int err) {
         [EISCONN] = "Socket is connected",
         [ENOTCONN] = "Socket not connected",
         [ECONNREFUSED] = "Connection refused",
+        [EMSGSIZE] = "Message too long",
+        [ENETDOWN] = "Network is down",
+        [ENETUNREACH] = "Network is unreachable",
+        [ECONNABORTED] = "Connection aborted",
+        [EHOSTUNREACH] = "No route to host",
+        [EALREADY] = "Operation already in progress",
+        [EINPROGRESS] = "Operation in progress",
     };
     if (err >= 0 && err < (int)(sizeof(msg) / sizeof(msg[0])) && msg[err]) return (char *)msg[err];
     static char unknown[32];

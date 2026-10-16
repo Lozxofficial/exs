@@ -7,6 +7,7 @@
 #include "lib/errno.h"
 #include "lib/uaccess.h"
 #include "mm/mm.h"
+#include "net/net.h"
 
 #define SYS_read 0
 #define SYS_write 1
@@ -549,7 +550,9 @@ static int64_t sys_select(int nfds, uint64_t *rd, uint64_t *wr, uint64_t *ex, co
 // --- sockets -------------------------------------------------------------------------
 
 #define AF_UNIX 1
+#define AF_INET 2
 #define SOCK_STREAM 1
+#define SOCK_DGRAM 2
 #define SOCK_NONBLOCK 04000
 #define MSG_DONTWAIT 0x40
 #define SOL_SOCKET 1
@@ -581,11 +584,25 @@ static int install_flags(struct file *f, int flags) {
 }
 
 static int64_t sys_socket(int domain, int type, int proto) {
-    if (domain != AF_UNIX) return -EAFNOSUPPORT;
-    if ((type & 0xF) != SOCK_STREAM) return -EPROTONOSUPPORT;
     struct file *f;
-    int err = unix_socket(&f);
+    int err;
+    if (domain == AF_INET && (type & 0xF) == SOCK_STREAM) err = tcp_socket(&f);
+    else if (domain == AF_INET && (type & 0xF) == SOCK_DGRAM) err = udp_socket(&f);
+    else if (domain != AF_UNIX && domain != AF_INET) return -EAFNOSUPPORT;
+    else if ((type & 0xF) != SOCK_STREAM) return -EPROTONOSUPPORT;
+    else err = unix_socket(&f);
     return err ? err : install_flags(f, type);
+}
+
+// An IPv4 sockaddr_in: {u16 family; u16 port; u32 addr}, both big-endian.
+static int sockaddr_in(const void *uaddr, uint64_t len, uint32_t *ip, uint16_t *port) {
+    uint8_t sa[8];
+    if (len < sizeof(sa)) return -EINVAL;
+    if (copy_from_user(sa, uaddr, sizeof(sa))) return -EFAULT;
+    if ((sa[0] | sa[1] << 8) != AF_INET) return -EAFNOSUPPORT;
+    *port = sa[2] << 8 | sa[3];
+    *ip = (uint32_t)sa[4] << 24 | sa[5] << 16 | sa[6] << 8 | sa[7];
+    return 0;
 }
 
 static int64_t sys_socketpair(int domain, int type, int proto, int *usv) {
@@ -614,6 +631,15 @@ static int64_t sys_socketpair(int domain, int type, int proto, int *usv) {
 static int64_t sys_bind_connect(int fd, const void *uaddr, uint64_t len, bool connect) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
+    if (f->vn->type != VSOCK) return -ENOTSOCK;
+    const struct inet_ops *in = inet_ops_of(f);
+    if (in) {
+        uint32_t ip;
+        uint16_t port;
+        int err = sockaddr_in(uaddr, len, &ip, &port);
+        if (err) return err;
+        return connect ? in->connect(f, ip, port) : in->bind(f, ip, port);
+    }
     char name[110];
     int err = sockaddr_name(uaddr, len, name);
     if (err) return err;
@@ -623,6 +649,8 @@ static int64_t sys_bind_connect(int fd, const void *uaddr, uint64_t len, bool co
 static int64_t sys_accept(int fd, int flags) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
+    if (f->vn->type != VSOCK) return -ENOTSOCK;
+    if (inet_ops_of(f)) return -EOPNOTSUPP;
     struct file *nf;
     int err = unix_accept(f, &nf);
     return err ? err : install_flags(nf, flags);
@@ -633,6 +661,7 @@ static int64_t sock_rw(int fd, void *buf, uint64_t len, int flags, bool write) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
     if (f->vn->type != VSOCK) return -ENOTSOCK;
+    if (write && !buf) return -EFAULT;
     int saved = f->flags;
     if (flags & MSG_DONTWAIT) f->flags |= O_NONBLOCK;
     int64_t r = write ? sys_write(fd, buf, len) : sys_read(fd, buf, len);
@@ -673,23 +702,65 @@ static int64_t sys_msg(int fd, struct msghdr *umsg, int flags, bool write) {
     return total;
 }
 
-static int64_t sys_sockname(int fd, void *uaddr, uint32_t *ulen) {
+static int64_t sys_sockname(int fd, void *uaddr, uint32_t *ulen, bool peer) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
     if (f->vn->type != VSOCK) return -ENOTSOCK;
     uint32_t len;
     if (copy_from_user(&len, ulen, 4)) return -EFAULT;
+    const struct inet_ops *in = inet_ops_of(f);
+    if (in) {
+        uint32_t ip;
+        uint16_t port;
+        in->name(f, peer, &ip, &port);
+        uint8_t sa[16] = {AF_INET, 0, port >> 8, port, ip >> 24, ip >> 16, ip >> 8, ip};
+        if (copy_to_user(uaddr, sa, len < 16 ? len : 16)) return -EFAULT;
+        len = 16;
+        return copy_to_user(ulen, &len, 4);
+    }
     uint16_t fam = AF_UNIX;
     if (len >= 2 && copy_to_user(uaddr, &fam, 2)) return -EFAULT;
     len = 2;
     return copy_to_user(ulen, &len, 4);
 }
 
+static int64_t sys_sendto(int fd, void *buf, uint64_t len, int flags, const void *uaddr, uint64_t alen) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    const struct inet_ops *in = inet_ops_of(f);
+    if (uaddr && in && f->vn->ops == &udp_vnode_ops) {
+        uint32_t ip, rip;
+        uint16_t port, rport;
+        int err = sockaddr_in(uaddr, alen, &ip, &port);
+        if (err) return err;
+        in->name(f, true, &rip, &rport);
+        if ((rip != ip || rport != port) && (err = in->connect(f, ip, port))) return err;
+    }
+    return sock_rw(fd, buf, len, flags, true);
+}
+
+static int64_t sys_listen(int fd, int backlog) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    if (f->vn->type != VSOCK) return -ENOTSOCK;
+    if (inet_ops_of(f)) return -EOPNOTSUPP; // TCP listening sockets come later
+    return unix_listen(f, backlog);
+}
+
+static int64_t sys_shutdown(int fd, int how) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    if (f->vn->type != VSOCK) return -ENOTSOCK;
+    const struct inet_ops *in = inet_ops_of(f);
+    return in ? in->shutdown(f, how) : unix_shutdown(f, how);
+}
+
 static int64_t sys_getsockopt(int fd, int level, int name, void *uval, uint32_t *ulen) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
     if (f->vn->type != VSOCK) return -ENOTSOCK;
-    int v = 0; // SO_ERROR and anything else: 0
+    const struct inet_ops *in = inet_ops_of(f);
+    int v = in && level == SOL_SOCKET && name == SO_ERROR ? in->error(f) : 0; // anything else: 0
     uint32_t len = 4;
     if (copy_to_user(uval, &v, 4) || copy_to_user(ulen, &len, 4)) return -EFAULT;
     return 0;
@@ -1043,16 +1114,16 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_socketpair: r = sys_socketpair(a, b, c, (int *)d); break;
     case SYS_bind: r = sys_bind_connect(a, (const void *)b, c, false); break;
     case SYS_connect: r = sys_bind_connect(a, (const void *)b, c, true); break;
-    case SYS_listen: r = get_fd(a) ? unix_listen(get_fd(a), b) : -EBADF; break;
+    case SYS_listen: r = sys_listen(a, b); break;
     case SYS_accept: r = sys_accept(a, 0); break;
     case SYS_accept4: r = sys_accept(a, d); break;
-    case SYS_sendto: r = sock_rw(a, (void *)b, c, d, true); break;
+    case SYS_sendto: r = sys_sendto(a, (void *)b, c, d, (const void *)e, g); break;
     case SYS_recvfrom: r = sock_rw(a, (void *)b, c, d, false); break;
     case SYS_sendmsg: r = sys_msg(a, (struct msghdr *)b, c, true); break;
     case SYS_recvmsg: r = sys_msg(a, (struct msghdr *)b, c, false); break;
-    case SYS_shutdown: r = get_fd(a) ? unix_shutdown(get_fd(a), b) : -EBADF; break;
-    case SYS_getsockname:
-    case SYS_getpeername: r = sys_sockname(a, (void *)b, (uint32_t *)c); break;
+    case SYS_shutdown: r = sys_shutdown(a, b); break;
+    case SYS_getsockname: r = sys_sockname(a, (void *)b, (uint32_t *)c, false); break;
+    case SYS_getpeername: r = sys_sockname(a, (void *)b, (uint32_t *)c, true); break;
     case SYS_setsockopt: r = get_fd(a) ? 0 : -EBADF; break;
     case SYS_getsockopt: r = sys_getsockopt(a, b, c, (void *)d, (uint32_t *)e); break;
     case SYS_stat:

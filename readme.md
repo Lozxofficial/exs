@@ -107,9 +107,62 @@ packages/mytool/src/mytool.c  each .c becomes bin/<name>
 packages/mytool/files/...     copied as-is under /usr (share/..., etc.)
 ```
 
-There is no network stack yet, so repositories come from disks.
 The sample packages are `hello`, `grep`, `hexdump`, `calc`, `fortune` and
 `fortune-data`.
+
+### The package server
+
+Repositories can also be served over the network. `tools/pkgserver.py` (plain
+Python, no dependencies) serves a directory of `.pkg` files over HTTP and
+writes its `INDEX` from the packages themselves, rebuilding it whenever a file
+is added, replaced or removed. On exs, `/etc/pkg/repos` lists it by address:
+
+```sh
+# on the host
+make serve                  # builds packages/* into build/server-repo and serves it on port 8080
+make run                    # exs reaches the host at 10.0.2.2, which /etc/pkg/repos already lists
+
+# on exs
+pkg update                  # fetch the package lists
+pkg install hello
+pkg repos                   # each repository, its package count and where its INDEX came from
+```
+
+`pkg install` and `pkg upgrade` fetch the `INDEX` of every http:// repository
+first; other commands use the copy cached in `/usr/lib/pkg/cache/`, which
+`pkg update` refreshes. Packages are checked against the index's SHA-256 like
+packages from a disk. `pkg install http://host:8080/hello-1.1.pkg` installs
+one package straight from a URL.
+
+To publish, start the server with a token; it accepts a package by HTTP PUT,
+checks it the way `pkg` would (a `.PKGINFO` with a name and version, no paths
+outside `/usr`), stores it as `name-version.pkg` and refuses to replace a
+version that is already there:
+
+```sh
+make serve PKG_TOKEN=secret
+curl -T build/exs/calculator-1.0.pkg -H "Authorization: Bearer secret" http://localhost:8080/
+curl -X DELETE -H "Authorization: Bearer secret" http://localhost:8080/calculator-1.0.pkg
+```
+
+Without a token the server is read-only. Opening `http://localhost:8080/` in a
+browser lists the packages. For exs on a real network, run
+`python3 tools/pkgserver.py --repo DIR` on any machine and put
+`http://<its address>:8080` in `/etc/pkg/repos`; host names work too, through
+`/etc/hosts` or DNS. `make test-server` runs the server's own tests.
+
+### Networking
+
+The kernel has an IPv4 stack (`kernel/net/`) for the network card QEMU,
+VirtualBox and VMware emulate, Intel's e1000 family (82540EM, 82545EM, 82574L
+and relatives). It gets an address by DHCP at boot (`cat /dev/net` shows it),
+answers ping, and gives programs TCP and UDP sockets through the usual
+`socket`/`connect`/`read`/`write`/`poll` calls. libc adds `<netinet/in.h>`,
+`<arpa/inet.h>` and `<netdb.h>`: `getaddrinfo` and `gethostbyname` look names
+up in `/etc/hosts`, then ask the DNS server DHCP named in `/etc/resolv.conf`.
+TCP has a 64 KiB window each way, resends after a timeout (doubling) or three
+duplicate ACKs, and fails a connection after 15 seconds without an answer, or
+after 3 when nothing on the local network has the address.
 
 **Step 4 done:** a desktop, threads, and Kotlin apps.
 
@@ -222,7 +275,9 @@ then the system with them.
 
 Known limits, to address as later steps need them: one CPU core; disk and USB
 I/O are polled; no USB hubs or hot-plug; no USB storage, so on real hardware
-the boot stick (and its repository) is not readable yet; no networking;
+the boot stick (and its repository) is not readable yet; networking is
+IPv4 on e1000-family cards only, TCP connects out but cannot listen yet, and
+IP fragments are dropped;
 signals can end a process but not be handled (Ctrl+C only clears the line);
 no file permissions or users; programs are linked statically; Kotlin
 programs are about 0.5 to 1.5 MB each, since every one carries the runtime.
@@ -234,8 +289,9 @@ On CachyOS / Arch:
 ```sh
 sudo pacman -S --needed clang lld llvm make qemu-desktop edk2-ovmf mtools python
 make run        # QEMU window, serial log in the terminal
-make test       # headless boot test: types commands over a USB keyboard, checks the output, starts the desktop and clicks in it, reboots once
-make test-ps2   # the same checks typing on the PS/2 keyboard
+make test       # headless boot test: types commands over a USB keyboard, checks the output, installs packages from the package server over the network, starts the desktop and clicks in it, reboots once
+make test-ps2   # the same checks typing on the PS/2 keyboard, with the e1000e network card
+make serve      # the package server for `make run` (see "The package server")
 ```
 
 On Debian/Ubuntu the packages are `clang lld llvm make qemu-system-x86 ovmf mtools`.
@@ -277,6 +333,7 @@ way as `exs.img`.
 | `kernel/proc/` | scheduler, processes, ELF loader, system calls |
 | `kernel/fs/` | VFS, ramfs, initrd (tar) unpacker, FAT, pipes, shared memory, Unix sockets |
 | `kernel/dev/` | console, terminals and ptys, framebuffer and input devices, PS/2, serial, PCI, block layer, AHCI, NVMe, xHCI |
+| `kernel/net/` | the e1000 driver, Ethernet, ARP, IPv4, ICMP echo, UDP, TCP, DHCP |
 | `libc/` | the C library: `include/` headers, `src/` implementation |
 | `user/bin/` | base programs (one `.c` file each) |
 | `user/pkg/` | the package manager |
@@ -286,7 +343,7 @@ way as `exs.img`.
 | `desktop/apps/` | desktop apps (one `.c` file each) |
 | `kotlin/` | Kotlin: the `exs.ui` bindings, the Gradle plugin, sample apps |
 | `rootfs/` | extra files copied into the initrd |
-| `tools/` | font generator, GPT image maker, repository builder, QEMU boot test, `exs-ld` (links Kotlin/Native programs) |
+| `tools/` | font generator, GPT image maker, repository builder (`mkrepo.py`), the package server (`pkgserver.py`) and its tests, QEMU boot test, `exs-ld` (links Kotlin/Native programs) |
 
 Memory layout after boot: the kernel runs at `0xFFFFFFFF80000000`, all physical
 memory is mapped at `0xFFFF800000000000`, and low memory is still identity

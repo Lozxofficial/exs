@@ -8,6 +8,7 @@
 #   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /bin
+#   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
 #
 # Packages (packages/*) are built into a repository at build/esp/repo, which
 # exs sees on its boot disk as /mnt/<disk>/repo. `make run` also attaches
@@ -59,7 +60,11 @@ KERNEL_SRCS := $(shell find kernel -name '*.c' -o -name '*.S')
 BOOT_OBJS   := $(BOOT_SRCS:%.c=$(BUILD)/%.o)
 KERNEL_OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(KERNEL_SRCS)))
 
-QEMU_FLAGS := -machine q35 -m 512M -no-reboot \
+# The network card: QEMU's user networking puts exs at 10.0.2.15 and the host
+# at 10.0.2.2, where `make serve` listens.
+NET_FLAGS ?= -nic user,model=e1000
+
+QEMU_FLAGS := -machine q35 -m 512M -no-reboot $(NET_FLAGS) \
     -drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
     -drive if=pflash,format=raw,file=$(BUILD)/ovmf_vars.fd \
     -drive format=raw,file=fat:rw:$(ESP)
@@ -271,12 +276,29 @@ TEST_QEMU = $(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BU
 test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST)
 
+# (with the e1000e card instead, so both network cards are covered)
 test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-ps2 $(KOTLIN_TEST)
+	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST)
 
 # One boot running only the named check groups: make test-only GROUPS=ipc
 test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --only $(GROUPS)
+
+# The package repository server. Builds packages/* into $(SERVE_REPO) (keeping
+# anything published there before) and serves it; exs in `make run` finds it
+# at http://10.0.2.2:8080. PKG_TOKEN=secret allows uploads:
+#   curl -T foo-1.0.pkg -H "Authorization: Bearer secret" http://localhost:8080/
+SERVE_REPO ?= $(BUILD)/server-repo
+SERVE_PORT ?= 8080
+.PHONY: serve
+serve: $(PKG_BINS)
+	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(SERVE_REPO) --no-index $(wildcard packages/*)
+	python3 tools/pkgserver.py --repo $(SERVE_REPO) --port $(SERVE_PORT) $(if $(PKG_TOKEN),--token $(PKG_TOKEN))
+
+# Tests for the repository server (no QEMU needed).
+.PHONY: test-server
+test-server: $(PKG_BINS)
+	python3 tools/test_pkgserver.py
 
 # A GPT disk image with an EFI system partition, ready to dd onto a USB stick.
 img: all

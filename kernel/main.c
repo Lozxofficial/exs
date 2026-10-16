@@ -13,6 +13,7 @@
 #include "dev/input.h"
 #include "fs/vfs.h"
 #include "mm/mm.h"
+#include "net/net.h"
 #include "proc/sched.h"
 
 #define EXS_VERSION "0.3.0"
@@ -74,6 +75,7 @@ void kmain(struct boot_info *bi) {
     ahci_init();
     nvme_init();
     xhci_init();
+    net_init();
     vfs_automount();
     kprintf("\n");
 

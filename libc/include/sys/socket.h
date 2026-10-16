@@ -1,4 +1,5 @@
-// Sockets: local (AF_UNIX) stream sockets only, so far.
+// Sockets: local (AF_UNIX) stream sockets, and IPv4 (AF_INET) TCP clients
+// and UDP; see <netinet/in.h>.
 #pragma once
 #include <_exs_defs.h>
 #include <stdint.h>
@@ -26,6 +27,9 @@ struct msghdr {
 #define AF_UNIX 1
 #define AF_LOCAL AF_UNIX
 #define PF_UNIX AF_UNIX
+#define AF_INET 2
+#define PF_INET AF_INET
+#define AF_INET6 10
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
 #define SOCK_NONBLOCK 04000

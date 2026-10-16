@@ -15,7 +15,13 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mkrepo  # noqa: E402
+import pkgserver  # noqa: E402
 
 KEYS = {" ": "spc", "\n": "ret", "-": "minus", ".": "dot", "/": "slash", "'": "apostrophe",
         ",": "comma", ";": "semicolon", "=": "equal", "\\": "backslash",
@@ -306,6 +312,70 @@ def kotlin_desktop(m, out, passed):
     m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
     m.pos = wait_for(m.log, "$ ", m.pos)
 
+class RepoServer:
+    """tools/pkgserver.py on a free port, serving a fresh directory that
+    starts with hello 2.0 (exs reaches the host as 10.0.2.2)."""
+
+    TOKEN = "test-token"
+
+    def __init__(self, out, bins):
+        self.bins = bins
+        self.dir = os.path.join(out, "netrepo")
+        os.makedirs(self.dir, exist_ok=True)
+        for f in os.listdir(self.dir):
+            os.remove(os.path.join(self.dir, f))
+        self.build("hello", "2.0", self.dir)
+        self.server = pkgserver.make_server(self.dir, "127.0.0.1", 0, self.TOKEN)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def build(self, name, version, out):
+        mkrepo.build(os.path.join("packages", name), self.bins, out, version)
+        return os.path.join(out, f"{name}-{version}.pkg")
+
+    def publish(self, name, version):
+        """Uploads a package the way `curl -T` would."""
+        tmp = tempfile.mkdtemp()
+        with open(self.build(name, version, tmp), "rb") as f:
+            data = f.read()
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/", data=data, method="PUT",
+                                     headers={"Authorization": f"Bearer {self.TOKEN}"})
+        with urllib.request.urlopen(req) as r:
+            assert r.status == 201, r.read()
+
+    def stop(self):
+        self.server.shutdown()
+
+
+def network(m, out, passed, bins):
+    """Installs and upgrades packages from tools/pkgserver.py over the network."""
+    srv = RepoServer(out, bins)
+    url = f"http://10.0.2.2:{srv.port}"
+    try:
+        m.run([
+            ("cat /dev/net\n", "address: 10.0.2.15/24", "DHCP gives the network card an address"),
+            ("cat /etc/resolv.conf\n", "nameserver 10.0.2.3", "DHCP's DNS server goes to /etc/resolv.conf"),
+            (f"echo {url} > /etc/pkg/repos\n", None, None),
+            ("pkg update\n", f"{url}  1 packages", "pkg update fetches the INDEX from the server"),
+            ("pkg -y upgrade\n", "upgrading hello 2.0... done", "pkg upgrades a package from the server"),
+            ("pkg info hello\n", "Version:      2.0", None),
+        ], passed)
+        srv.publish("calc", "9.0")
+        passed.append("a package is published to the server over HTTP")
+        m.run([
+            ("pkg search calc\n", "calc 1.0", "queries use the cached INDEX until pkg update"),
+            ("pkg update; pkg -y upgrade\n", "upgrading calc 9.0... done",
+             "pkg installs a newly published 77 KiB package"),
+            ("calc 6*7\n", "\n42\n", "the program from the server runs"),
+            (f"echo 10.0.2.2 pkghost >> /etc/hosts; echo http://pkghost:{srv.port}/ > /etc/pkg/repos\n", None, None),
+            ("pkg update\n", f"http://pkghost:{srv.port}  2 packages", "repository host names resolve through /etc/hosts"),
+            ("echo http://10.0.2.2:1 >> /etc/pkg/repos; pkg update\n", "Connection refused",
+             "an unreachable server is reported"),
+        ], passed)
+    finally:
+        srv.stop()
+
+
 AFTER_REBOOT = [
     ("pkg list\n", "hexdump", "installed packages are still there after a reboot"),
     ("calc 6*7\n", "\n42\n", "installed programs still run after a reboot"),
@@ -318,6 +388,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", help="run just these check groups (comma separated), one boot")
     ap.add_argument("--kotlin", action="store_true", help="also run the Kotlin samples (make kotlin)")
+    ap.add_argument("--bins", default="build/pkgbin", help="built package programs (for the network test)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     passed = []
@@ -329,6 +400,8 @@ def main():
                     desktop(m, args.out, passed)
                 elif g == "kotlin_desktop":
                     kotlin_desktop(m, args.out, passed)
+                elif g == "network":
+                    network(m, args.out, passed, args.bins)
                 else:
                     m.run(globals()[g.upper()], passed)
         finally:
@@ -340,6 +413,7 @@ def main():
     try:
         passed.append("boots to the shell prompt")
         m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + IPC + THREADS + PACKAGES, passed)
+        network(m, args.out, passed, args.bins)
         desktop(m, args.out, passed)
         if args.kotlin:
             m.run(KOTLIN, passed)

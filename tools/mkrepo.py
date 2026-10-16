@@ -9,6 +9,7 @@ Each packages/<name>/ directory holds:
 Usage: mkrepo.py --bins build/pkgbin --out build/esp/repo packages/*
        mkrepo.py --bins ... --out dir --set-version 1.0 --no-index packages/hello
 Writes <out>/<name>-<version>.pkg (gzip-compressed ustar) and <out>/INDEX.
+tools/pkgserver.py serves such a directory over HTTP.
 """
 import argparse
 import gzip
@@ -17,20 +18,67 @@ import io
 import os
 import sys
 import tarfile
+import zlib
 
 
 def read_info(path):
-    info = {}
     with open(path) as f:
-        for line in f:
-            if ":" in line:
-                k, v = line.split(":", 1)
-                info[k.strip()] = v.strip()
+        info = parse_info(f.read())
     for key in ("name", "version", "description"):
         if key not in info:
             sys.exit(f"{path}: missing '{key}'")
     info.setdefault("depends", "")
     return info
+
+
+INDEX_KEYS = ("name", "version", "description", "depends", "file", "size", "sha256")
+
+
+def parse_info(text):
+    """'key: value' lines (a .PKGINFO or one INDEX record) as a dict."""
+    info = {}
+    for line in text.splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            info[k.strip()] = v.strip()
+    return info
+
+
+def read_package(path):
+    """The INDEX entry for a package file, from its .PKGINFO. Raises ValueError
+    if it is not a valid package."""
+    with open(path, "rb") as f:
+        data = f.read()
+    try:
+        raw = gzip.decompress(data)
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+            member = tar.getmember(".PKGINFO")
+            info = parse_info(tar.extractfile(member).read().decode())
+            for m in tar.getmembers():
+                name = m.name
+                if name.startswith("/") or ".." in name.split("/") or name.startswith("lib/pkg/"):
+                    raise ValueError(f"unsafe path in package: {name}")
+    except (OSError, EOFError, KeyError, zlib.error, tarfile.TarError, UnicodeDecodeError) as e:
+        raise ValueError(f"not a valid package ({e})") from None
+    for key in ("name", "version", "description"):
+        if not info.get(key):
+            raise ValueError(f".PKGINFO has no '{key}'")
+    info.setdefault("depends", "")
+    info.setdefault("size", "0")
+    info["file"] = os.path.basename(path)
+    info["sha256"] = hashlib.sha256(data).hexdigest()
+    return info
+
+
+def write_index(out, entries):
+    """Writes <out>/INDEX (atomically) for the given entries."""
+    tmp = os.path.join(out, "INDEX.tmp")
+    with open(tmp, "w") as f:
+        for e in entries:
+            for k in INDEX_KEYS:
+                f.write(f"{k}: {e[k]}\n")
+            f.write("\n")
+    os.replace(tmp, os.path.join(out, "INDEX"))
 
 
 def add_file(tar, arcname, data, mode):
@@ -114,11 +162,7 @@ def main():
     entries = [build(p, args.bins, args.out, args.set_version) for p in sorted(args.packages)]
     if args.no_index:
         return
-    with open(os.path.join(args.out, "INDEX"), "w") as f:
-        for e in entries:
-            for k in ("name", "version", "description", "depends", "file", "size", "sha256"):
-                f.write(f"{k}: {e[k]}\n")
-            f.write("\n")
+    write_index(args.out, entries)
     print(f"repository {args.out}: {len(entries)} packages")
 
 

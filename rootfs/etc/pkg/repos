@@ -1,2 +1,7 @@
-# Package repositories, one directory per line. Each holds an INDEX file and
-# the .pkg files it lists. Besides these, pkg also uses /mnt/*/repo.
+# Package repositories, one per line: a directory holding an INDEX file and
+# the .pkg files it lists, or an http:// address served by tools/pkgserver.py.
+# Besides these, pkg also uses /mnt/*/repo.
+#
+# In QEMU the host is 10.0.2.2, where `make serve` listens. On a real network,
+# put the address of the machine running the server here instead.
+http://10.0.2.2:8080

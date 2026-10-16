@@ -3,10 +3,12 @@
 // A package is a gzip-compressed ustar archive: a .PKGINFO file describing
 // it, plus its files laid out relative to /usr (bin/hello, share/...).
 // A repository is a directory with packages and an INDEX listing each one
-// with its version, dependencies and SHA-256. pkg finds repositories in
-// /etc/pkg/repos and in /mnt/*/repo, installs into /usr (the persistent
-// EXSDATA disk when there is one) and records what it installed in
-// /usr/lib/pkg/installed/<name>.
+// with its version, dependencies and SHA-256, either on a disk or served
+// over HTTP (tools/pkgserver.py). pkg finds repositories in /etc/pkg/repos
+// and in /mnt/*/repo, installs into /usr (the persistent EXSDATA disk when
+// there is one) and records what it installed in /usr/lib/pkg/installed/<name>.
+// The INDEX of each HTTP repository is cached in /usr/lib/pkg/cache/: install,
+// upgrade and update fetch it fresh, other commands use the cached copy.
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -41,8 +43,9 @@ struct pkg {
 };
 
 static const char *root = "/usr";
-static char db_dir[512];
+static char db_dir[512], cache_dir[512];
 static bool force, assume_yes;
+static bool refresh_indexes; // fetch the INDEX of HTTP repositories even when cached
 
 // --- small helpers ---------------------------------------------------------------
 
@@ -220,27 +223,88 @@ static void free_pkg(struct pkg *p) {
 
 static struct pkg *available;
 static int navailable;
-static char repo_dirs[16][256];
+struct repo {
+    char where[256]; // a directory or an http:// URL
+    int count;       // packages in its INDEX
+    char note[160];  // for remote ones: where the INDEX came from, or why it is missing
+};
+static struct repo repos[16];
 static int nrepos;
 
-static void add_repo(const char *dir) {
-    if (nrepos == 16) return;
-    for (int i = 0; i < nrepos; i++)
-        if (!strcmp(repo_dirs[i], dir)) return;
-    char index[512];
-    snprintf(index, sizeof(index), "%s/INDEX", dir);
+// Where the INDEX of a remote repository is cached: the URL with anything
+// but letters and digits turned into '_'.
+static void cache_path(const char *url, char *out, size_t size) {
+    char name[256];
+    size_t n = 0;
+    for (const char *p = url + 7; *p && n < sizeof(name) - 1; p++) name[n++] = isalnum((unsigned char)*p) ? *p : '_';
+    name[n] = 0;
+    snprintf(out, size, "%s/%s.INDEX", cache_dir, name);
+}
+
+// The INDEX of an HTTP repository: fetched when asked to refresh or when
+// there is no cached copy, else the cached copy.
+static char *remote_index(const char *url, struct repo *r) {
+    char cached[600], index_url[300];
+    cache_path(url, cached, sizeof(cached));
     size_t len;
-    char *text = (char *)read_file(index, &len);
-    if (!text) return;
-    snprintf(repo_dirs[nrepos++], sizeof(repo_dirs[0]), "%s", dir);
+    char *text = 0;
+    struct stat st;
+    bool have_cache = stat(cached, &st) == 0;
+    if (refresh_indexes || !have_cache) {
+        snprintf(index_url, sizeof(index_url), "%s/INDEX", url);
+        char err[256];
+        text = (char *)http_get(index_url, &len, err, sizeof(err), 0, 0);
+        if (text) {
+            if (mkdirs(cache_dir) == 0) write_file(cached, text, len);
+            snprintf(r->note, sizeof(r->note), "index fetched now");
+            return text;
+        }
+        // only worth a warning when installing; `pkg repos` shows it otherwise
+        if (refresh_indexes) fprintf(stderr, YELLOW "warning:" RESET " %s\n", err);
+        snprintf(r->note, sizeof(r->note), "unreachable: %s", err);
+    }
+    if (!have_cache || !(text = (char *)read_file(cached, &len))) return 0;
+    char when[64];
+    time_t t = st.st_mtime;
+    strftime(when, sizeof(when), "%Y-%m-%d %H:%M UTC", gmtime(&t));
+    if (refresh_indexes) fprintf(stderr, "         using the index cached on %s\n", when);
+    else snprintf(r->note, sizeof(r->note), "index cached on %s (pkg update refreshes it)", when);
+    return text;
+}
+
+static void add_repo(const char *where) {
+    if (nrepos == 16) return;
+    char loc[256];
+    snprintf(loc, sizeof(loc), "%s", where);
+    for (size_t l = strlen(loc); l > 1 && loc[l - 1] == '/';) loc[--l] = 0; // no trailing slash
+    for (int i = 0; i < nrepos; i++)
+        if (!strcmp(repos[i].where, loc)) return;
+    struct repo *r = &repos[nrepos];
+    memset(r, 0, sizeof(*r));
+    snprintf(r->where, sizeof(r->where), "%s", loc);
+    size_t len;
+    char *text;
+    if (is_url(loc)) {
+        text = remote_index(loc, r);
+        if (!text) { // still listed, so `pkg repos` can say what is wrong
+            nrepos++;
+            return;
+        }
+    } else {
+        char index[512];
+        snprintf(index, sizeof(index), "%s/INDEX", loc);
+        if (!(text = (char *)read_file(index, &len))) return;
+    }
+    nrepos++;
     char *s = text;
     struct pkg p;
     while (parse_record(&s, &p)) {
         char full[512];
-        snprintf(full, sizeof(full), "%s/%s", dir, p.file);
+        snprintf(full, sizeof(full), "%s/%s", loc, p.file);
         snprintf(p.file, sizeof(p.file), "%s", full);
         available = realloc(available, (navailable + 1) * sizeof(struct pkg));
         available[navailable++] = p;
+        r->count++;
     }
     free(text);
 }
@@ -254,6 +318,8 @@ static void load_repos(void) {
     if (conf) {
         for (char *save, *line = strtok_r(conf, "\n", &save); line; line = strtok_r(0, "\n", &save)) {
             while (*line == ' ') line++;
+            char *end = line + strlen(line);
+            while (end > line && (end[-1] == ' ' || end[-1] == '\r')) *--end = 0;
             if (*line && *line != '#') add_repo(line);
         }
         free(conf);
@@ -351,8 +417,14 @@ struct archive {
 // reads .PKGINFO. Returns false with a message printed.
 static bool open_archive(const char *path, const char *sha, struct archive *a) {
     size_t len;
-    uint8_t *raw = read_file(path, &len);
-    if (!raw) {
+    uint8_t *raw;
+    if (is_url(path)) {
+        char err[256];
+        if (!(raw = http_get(path, &len, err, sizeof(err), 0, 0))) {
+            fprintf(stderr, RED "error:" RESET " %s\n", err);
+            return false;
+        }
+    } else if (!(raw = read_file(path, &len))) {
         fprintf(stderr, RED "error:" RESET " %s: %s\n", path, strerror(errno));
         return false;
     }
@@ -841,13 +913,26 @@ static int cmd_repos(void) {
     load_repos();
     if (!nrepos) printf("No repositories found (looked in /etc/pkg/repos and /mnt/*/repo).\n");
     for (int i = 0; i < nrepos; i++) {
-        int count = 0;
-        size_t len = strlen(repo_dirs[i]);
-        for (int j = 0; j < navailable; j++)
-            if (!strncmp(available[j].file, repo_dirs[i], len) && available[j].file[len] == '/') count++;
-        printf("%s  (%d packages)\n", repo_dirs[i], count);
+        printf("%s  (%d packages)\n", repos[i].where, repos[i].count);
+        if (repos[i].note[0]) printf("    " GREY "%s" RESET "\n", repos[i].note);
     }
     return 0;
+}
+
+// Fetches the INDEX of every HTTP repository again.
+static int cmd_update(void) {
+    refresh_indexes = true;
+    load_repos();
+    int remote = 0, failed = 0;
+    for (int i = 0; i < nrepos; i++) {
+        if (!is_url(repos[i].where)) continue;
+        remote++;
+        bool ok = !strncmp(repos[i].note, "index fetched", 13);
+        failed += !ok;
+        if (ok) printf("%s  " GREEN "%d packages" RESET "\n", repos[i].where, repos[i].count);
+    }
+    if (!remote) printf("No http:// repositories in /etc/pkg/repos; disk repositories need no update.\n");
+    return failed ? 1 : 0;
 }
 
 static void usage(void) {
@@ -862,6 +947,7 @@ static void usage(void) {
            "  files name                files a package installed\n"
            "  owner path                which package a file belongs to\n"
            "  repos                     repositories in use\n"
+           "  update                    fetch the package lists of http:// repositories\n"
            "  -y  answer yes to questions    -f  overwrite files / ignore dependents\n");
 }
 
@@ -877,6 +963,7 @@ int main(int argc, char **argv) {
     }
     if (getenv("PKG_ROOT")) root = getenv("PKG_ROOT");
     snprintf(db_dir, sizeof(db_dir), "%s/lib/pkg/installed", root);
+    snprintf(cache_dir, sizeof(cache_dir), "%s/lib/pkg/cache", root);
     if (optind >= argc) {
         usage();
         return 2;
@@ -887,6 +974,8 @@ int main(int argc, char **argv) {
     bool writes = !strcmp(cmd, "install") || !strcmp(cmd, "remove") || !strcmp(cmd, "upgrade") ||
                   !strcmp(cmd, "autoremove");
     if (writes && mkdirs(db_dir) < 0) die("cannot create %s: %s", db_dir, strerror(errno));
+    // installing wants the newest package lists
+    refresh_indexes = !strcmp(cmd, "install") || !strcmp(cmd, "add") || !strcmp(cmd, "upgrade");
     if (!strcmp(cmd, "install") || !strcmp(cmd, "add")) {
         if (!nargs) die("install what? (pkg list -a shows what is available)");
         return cmd_install(nargs, args);
@@ -903,6 +992,7 @@ int main(int argc, char **argv) {
     if (!strcmp(cmd, "files") && nargs) return cmd_files(args[0]);
     if (!strcmp(cmd, "owner") && nargs) return cmd_owner(args[0]);
     if (!strcmp(cmd, "repos")) return cmd_repos();
+    if (!strcmp(cmd, "update")) return cmd_update();
     usage();
     return 2;
 }
