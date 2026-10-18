@@ -317,6 +317,11 @@ void ui_window_on_destroy(ui_window *win, ui_window_fn cb, void *data) {
     win->destroy_data = data;
 }
 
+void ui_window_on_resize(ui_window *win, ui_window_fn cb, void *data) {
+    win->on_resize = cb;
+    win->resize_data = data;
+}
+
 void ui_window_on_key(ui_window *win, ui_key_fn cb, void *data) {
     win->on_key = cb;
     win->key_data = data;
@@ -570,7 +575,10 @@ static void handle(const struct wire_header *h) {
         const struct wire_rect *m = (const void *)h;
         ui_window *win = find_window(m->window);
         if (!win) break;
-        if ((m->w != win->w || m->h != win->h) && alloc_buffer(win, m->w, m->h)) paint(win);
+        if ((m->w != win->w || m->h != win->h) && alloc_buffer(win, m->w, m->h)) {
+            paint(win);
+            if (win->on_resize) win->on_resize(win, win->resize_data);
+        }
         struct wire_attach a = {{MSG_ATTACH, sizeof(a)}, win->id, win->w, win->h, {0}};
         memcpy(a.shm, win->shm, sizeof(a.shm));
         ui_send(&a, sizeof(a));

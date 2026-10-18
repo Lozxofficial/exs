@@ -8,7 +8,8 @@
 # (DO-178C 5.2.2), which goes to the safety assessment (cert/plans/PSAC.md).
 #
 # This first set covers the units the host unit tests reach: the C library,
-# pkg's integrity code and the kernel's string library. The rest of the
+# pkg's integrity code, the kernel's string library and network configuration,
+# and the window manager's geometry (desktop/exsd/layout.c). The rest of the
 # kernel and the programs are verified at the HLR level only (see
 # cert/gap-analysis.md).
 
@@ -432,3 +433,73 @@ text = """hostname_parse shall take the first line of its text without surroundi
 the host name when it is 1 to 64 letters, digits, '-' and '.', and otherwise return -1
 and leave the name it was given unchanged. The host name shall be exs until set."""
 code = ["kernel/net/netconf.c:hostname_parse"]
+
+# --- desktop: window geometry (desktop/exsd/layout.c) ------------------------
+
+[[req]]
+id = "LLR-DESK-WM-001"
+parents = ["HLR-DESK-007", "HLR-DESK-002"]
+text = """layout_hit shall return what part of a window is at a point: for a decorated, resizable
+window that is not maximized, a resize handle naming the edges (left, right, top, bottom)
+within 6 pixels outside to 3 pixels inside the frame, widened to a corner within 16 pixels
+of one, and the bottom-right 14 x 14 pixels of the frame; otherwise the close, maximize
+(resizable windows only) and minimize buttons, 40 pixels wide from the right of the 32-pixel
+title bar, the rest of the title bar, the content, or nothing outside the frame;
+layout_is_resize shall tell the resize handles from the other parts.
+layout_frame shall add the 32-pixel title bar and the 1-pixel border to a content rectangle."""
+code = ["desktop/exsd/layout.c:layout_hit", "desktop/exsd/layout.c:layout_frame", "desktop/exsd/layout.c:contains",
+        "desktop/exsd/layout.c:layout_is_resize"]
+
+[[req]]
+id = "LLR-DESK-WM-002"
+parents = ["HLR-DESK-005"]
+text = """layout_snap_zone shall give, for the pointer within 6 pixels of the left or right edge of the
+screen, that side's top or bottom quarter within 80 pixels of the top of the screen or of the
+taskbar, and that half otherwise; the whole screen within 6 pixels of the top; and no zone
+anywhere else."""
+code = ["desktop/exsd/layout.c:layout_snap_zone"]
+
+[[req]]
+id = "LLR-DESK-WM-003"
+parents = ["HLR-DESK-004", "HLR-DESK-005"]
+text = """layout_work_area shall be the screen above the 42-pixel taskbar. layout_snap_rect shall give
+the content rectangle whose frame fills the zone's part of the work area: all of it, the left
+or right half, or a quarter, the left half and top quarters taking the smaller half of an odd
+size, so that the halves and quarters meet without gaps or overlap."""
+code = ["desktop/exsd/layout.c:layout_snap_rect", "desktop/exsd/layout.c:layout_work_area"]
+
+[[req]]
+id = "LLR-DESK-WM-004"
+parents = ["HLR-DESK-004"]
+text = """layout_key_snap shall give the zone Super+arrow moves a window to: Left (Right) puts a free,
+maximized or same-side window in that half, a window in the other half back to its own size,
+and a quarter in that side's quarter of the same row; Up maximizes a free or maximized window
+and the top quarters, takes a half to its top quarter and a bottom quarter to its half; Down
+restores a maximized window, takes a half to its bottom quarter and a top quarter to its
+half, and minimizes a free window or a bottom quarter. Other keys leave the zone as it is."""
+code = ["desktop/exsd/layout.c:layout_key_snap"]
+
+[[req]]
+id = "LLR-DESK-WM-005"
+parents = ["HLR-DESK-005"]
+text = """layout_unsnap_x shall place a snapped window going back to its own width so that the pointer
+is at the same fraction of the title bar's width as before (the pointer clamped to the
+window), and centre the window on the pointer when the snapped width is not positive."""
+code = ["desktop/exsd/layout.c:layout_unsnap_x"]
+
+[[req]]
+id = "LLR-DESK-WM-006"
+parents = ["HLR-DESK-007"]
+text = """layout_resize shall move the dragged edges of a window by the pointer's movement and keep the
+others in place, keep the content at least 160 x 60 pixels, and keep the top of the frame at
+or below the top of the screen."""
+code = ["desktop/exsd/layout.c:layout_resize"]
+
+[[req]]
+id = "LLR-DESK-WM-007"
+parents = ["HLR-DESK-007"]
+text = """layout_place_moved shall move a frame edge within 12 pixels of the matching edge of the work
+area onto it (left before right, top before bottom), then keep the frame's top between the
+top of the screen and 8 pixels plus the title bar above the taskbar, and at least 64 pixels of
+the frame's width on screen, without changing the window's size."""
+code = ["desktop/exsd/layout.c:layout_place_moved", "desktop/exsd/layout.c:dist"]

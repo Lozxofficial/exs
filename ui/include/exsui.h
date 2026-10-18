@@ -80,6 +80,8 @@ void *ui_window_data(ui_window *win);
 // Called once the window is gone (after its widgets), to free what data points to.
 typedef void (*ui_window_fn)(ui_window *win, void *data);
 void ui_window_on_destroy(ui_window *win, ui_window_fn cb, void *data);
+// Called after the window manager gives the window a new size (resizing, maximizing, tiling).
+void ui_window_on_resize(ui_window *win, ui_window_fn cb, void *data);
 
 // --- events (for canvas widgets) -----------------------------------------------------
 

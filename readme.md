@@ -217,10 +217,29 @@ returns to the text console.
 - **exsd** is the window server and window manager in one process. It takes
   over the framebuffer (`/dev/fb0`) and input (`/dev/events`), composites
   windows with drop shadows over the wallpaper, draws title bars, the
-  taskbar and the cursor, and only redraws what changed. Windows move by
-  their title bar, resize from any edge, maximize on a double click and
-  minimize to the taskbar. Alt+Tab cycles windows, Alt+F4 closes one,
-  Ctrl+Alt+T opens a terminal.
+  taskbar and the cursor, and only redraws what changed.
+- **Window management:** windows move by their title bar (or anywhere with
+  Alt held), resize from every edge and corner, maximize on a double click
+  and minimize to the taskbar. Drag a window to the left or right edge of
+  the screen to fill that half, to a corner for a quarter, or to the top to
+  maximize; a preview shows where it will go, and dragging it away gives it
+  back its size. Windows stick to the screen edges as they come close, and
+  can't be lost off screen.
+
+  | Keys | |
+  |---|---|
+  | Super+Left / Super+Right | tile to the left or right half (again from the other side: back to normal) |
+  | Super+Up / Super+Down | maximize / restore; on a tiled window, move between halves and quarters |
+  | Super+Down on a normal window | minimize |
+  | Super+D | show the desktop, and again to bring the windows back |
+  | Alt+Tab, Shift+Alt+Tab | switcher with window previews, most recent first; let go of Alt to switch, Esc to stay |
+  | Alt+F4 | close the window |
+  | Ctrl+Alt+T | open a terminal |
+  | Super (alone) | the app menu |
+
+  Middle-clicking a taskbar button closes that window. The geometry
+  (hit testing, snap zones, tiling, resizing and placement) is in
+  `desktop/exsd/layout.c`, unit-tested on the host by `make verify-unit`.
 - **Apps** connect to it over a local socket (`exsd`). Each window's pixels
   live in shared memory (`/dev/shm`), so drawing never goes through the
   server; the app only says which part changed. The protocol is in

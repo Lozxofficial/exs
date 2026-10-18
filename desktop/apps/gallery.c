@@ -37,6 +37,11 @@ static void about(ui_widget *w, void *data) {
     ui_message(ui_widget_window(w), "About", "exsui widget gallery. Everything here is drawn by the exs UI toolkit.");
 }
 
+static void resized(ui_window *win, void *data) {
+    printf("gallery: size %dx%d\n", ui_window_width(win), ui_window_height(win));
+    fflush(stdout);
+}
+
 static void swatch(ui_widget *w, struct gfx *g, int width, int height, void *data) {
     static const uint32_t colors[] = {0x3B82F6, 0x10B981, 0xF59E0B, 0xEF4444, 0x8B5CF6, 0x06B6D4};
     int n = 6, gap = 8, sw = (width - gap * (n - 1)) / n;
@@ -96,6 +101,7 @@ int main(void) {
     ui_box_add(root, bottom, false);
 
     ui_window_set_content(win, root);
+    ui_window_on_resize(win, resized, 0);
     ui_window_show(win);
     printf("gallery: window shown\n");
     fflush(stdout);

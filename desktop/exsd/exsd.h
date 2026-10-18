@@ -4,13 +4,14 @@
 #include <stdint.h>
 #include "exs_gfx.h"
 #include "exs_wire.h"
+#include "layout.h"
 
-#define TITLE_H 32
-#define BORDER 1
 #define SHADOW 14 // extra pixels a window's shadow may touch on each side
-#define TASKBAR_H 42
-#define BTN_W 40  // title bar buttons
 #define MAX_DAMAGE 32
+#define SWITCHER_MAX 16 // windows the Alt+Tab switcher shows
+
+// cursor shapes of the server's own, after the ones clients can ask for
+enum { CURSOR_RESIZE_H = CURSOR_COUNT, CURSOR_RESIZE_V, CURSOR_RESIZE_NWSE, CURSOR_RESIZE_NESW, CURSOR_MOVE, CURSOR_ALL };
 
 struct client {
     int fd;
@@ -30,19 +31,16 @@ struct window {
     int bw, bh;       // buffer size
     uint64_t map_len;
     char title[96];
-    bool visible, minimized, maximized;
-    struct gfx_rect restore; // geometry before maximizing
+    bool visible, minimized;
+    bool desktop_hidden;     // minimized by Super+D, which brings it back
+    enum snap snap;          // maximized (SNAP_MAX), tiled to a half or quarter, or free
+    struct gfx_rect restore; // free geometry, to go back to from a snap
     int cursor;
     int seq;          // creation order, for the taskbar
     struct window *parent;
     bool configure_pending; // a MSG_CONFIGURE awaits its MSG_ATTACH
     int want_w, want_h;     // size to configure next
     struct window *next;    // z-order, bottom to top
-};
-
-enum hit {
-    HIT_NONE, HIT_CONTENT, HIT_TITLE, HIT_CLOSE, HIT_MAXIMIZE, HIT_MINIMIZE,
-    HIT_RESIZE_R, HIT_RESIZE_B, HIT_RESIZE_BR, HIT_RESIZE_L, HIT_RESIZE_BL,
 };
 
 struct server {
@@ -70,6 +68,8 @@ struct server {
     int drag_dx, drag_dy;
     struct gfx_rect drag_start;
     int drag_px, drag_py;
+    bool drag_moved;        // the pointer has left the press position
+    enum snap snap_preview; // the zone a window being moved will snap to
     uint64_t last_configure_ms;
 
     // title-bar double click
@@ -82,6 +82,13 @@ struct server {
     int menu_hover;
     int taskbar_hover; // index of the hovered taskbar button, -1 none
     bool start_hover;
+    bool meta_alone;  // Meta is held and no other key was pressed with it
+    bool alt_down;
+
+    // Alt+Tab switcher: open while Alt is held after Alt+Tab
+    bool switcher_open;
+    struct window *switcher[SWITCHER_MAX];
+    int switcher_n, switcher_sel;
     char clock[32];
 
     struct gfx_rect damage[MAX_DAMAGE];
@@ -111,6 +118,8 @@ int menu_count(void);
 const char *menu_command(int i);
 void menu_load(void);
 struct gfx_rect taskbar_rect(void);
+struct gfx_rect switcher_rect(void);
+struct gfx_rect snap_preview_rect(void);
 bool update_clock(void);
 
 // wm.c
@@ -121,6 +130,8 @@ void wm_raise(struct window *w);
 void wm_place(struct window *w);
 void wm_window_gone(struct window *w);
 void wm_maximize(struct window *w, bool on);
+void wm_snap(struct window *w, enum snap z);
+static inline bool is_maximized(const struct window *w) { return w->snap == SNAP_MAX; }
 void wm_minimize(struct window *w);
 struct window *window_at(int x, int y);
 uint64_t now_ms(void);

@@ -17,15 +17,16 @@ WARN    := -Wall -Wextra -Wno-unused-parameter
 LIBC_UT := -std=gnu11 -O1 -g $(WARN) -ffreestanding -fno-builtin -fno-stack-protector -nostdlibinc \
            -isystem libc/include $(COV)
 KERN_UT := -std=gnu11 -O1 -g $(WARN) -ffreestanding -fno-builtin -fno-stack-protector -I include -I kernel $(COV)
-TEST_CF := -std=gnu11 -O0 -g $(WARN) -Wno-unused-function -I tests/unit -I cov -I $(OUT)
+TEST_CF := -std=gnu11 -O0 -g $(WARN) -Wno-unused-function -I tests/unit -I cov -I $(OUT) -I desktop/exsd -I ui/include
 
 # the units under test
 LIBC_UNITS := libc/src/string.c libc/src/stdlib.c libc/src/printf.c libc/src/scanf.c \
               libc/src/malloc.c libc/src/math.c libc/src/time.c
 PKG_UNITS  := user/pkg/sha256.c user/pkg/inflate.c user/pkg/tar.c
 KERN_UNITS := kernel/lib/lib.c kernel/net/netconf.c
+DESK_UNITS := desktop/exsd/layout.c
 
-EXS_OBJS  := $(patsubst %.c,$(OUT)/obj/%.o,$(LIBC_UNITS) $(PKG_UNITS))
+EXS_OBJS  := $(patsubst %.c,$(OUT)/obj/%.o,$(LIBC_UNITS) $(PKG_UNITS) $(DESK_UNITS))
 KERN_OBJS := $(patsubst %.c,$(OUT)/obj/%.o,$(KERN_UNITS))
 TESTS     := $(wildcard tests/unit/test_*.c)
 TEST_OBJS := $(patsubst %.c,$(OUT)/obj/%.o,$(TESTS) tests/unit/check.c tests/unit/stubs.c tests/unit/covdump.c) \
@@ -42,6 +43,10 @@ $(OUT)/obj/libc/%.o: libc/%.c
 $(OUT)/obj/user/pkg/%.o: user/pkg/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(LIBC_UT) -c $< -o $@
+
+$(OUT)/obj/desktop/%.o: desktop/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBC_UT) -I ui/include -I ui/fonts -c $< -o $@
 
 $(OUT)/obj/kernel/%.o: kernel/%.c
 	@mkdir -p $(dir $@)

@@ -152,15 +152,39 @@ class Machine:
             if label:
                 passed.append(label)
 
-    def click(self, x, y, width=1280, height=800):
-        """Moves the USB tablet to (x, y) and clicks the left button."""
+    def point(self, x, y, width=1280, height=800):
+        """Moves the USB tablet to (x, y)."""
         self.qmp.cmd("input-send-event", events=[
             {"type": "abs", "data": {"axis": "x", "value": x * 32767 // (width - 1)}},
             {"type": "abs", "data": {"axis": "y", "value": y * 32767 // (height - 1)}}])
+
+    def button(self, down):
+        self.qmp.cmd("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
+
+    def click(self, x, y):
+        """Moves the USB tablet to (x, y) and clicks the left button."""
+        self.point(x, y)
         time.sleep(0.1)
         for down in (True, False):
-            self.qmp.cmd("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
+            self.button(down)
             time.sleep(0.1)
+
+    def drag(self, x0, y0, x1, y1, steps=10):
+        """Presses the left button at (x0, y0), moves to (x1, y1) and lets go."""
+        self.point(x0, y0)
+        time.sleep(0.1)
+        self.button(True)
+        time.sleep(0.1)
+        for i in range(1, steps + 1):
+            self.point(x0 + (x1 - x0) * i // steps, y0 + (y1 - y0) * i // steps)
+            time.sleep(0.05)
+        time.sleep(0.2)
+        self.button(False)
+        time.sleep(0.1)
+
+    def keys(self, *names):
+        """Presses the keys together (QEMU key names), then lets them go."""
+        self.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in names])
 
     def screenshot(self, out, name="screen"):
         ppm = os.path.join(out, f"{name}.ppm")
@@ -328,11 +352,48 @@ def desktop(m, out, passed):
         m.click(760, 182)  # the Say hello button
         m.pos = wait_for(m.log, "gallery: Hello, exs2!", m.pos)
         passed.append("a mouse click presses a button")
+    window_management(m, out, passed)
     time.sleep(1)
     m.screenshot(out, "desktop")
     m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
     m.pos = wait_for(m.log, "$ ", m.pos)
     m.run([("echo back in the console\n", "\nback in the console\n", "Ctrl+Alt+Backspace leaves the desktop")], passed)
+
+
+# The gallery's window is 560x440; the screen 1280x800 has a 42-pixel taskbar and
+# window frames add a 32-pixel title bar and a 1-pixel border.
+GALLERY_FREE = "gallery: size 560x440"
+GALLERY_LEFT = "gallery: size 638x724"
+
+
+def window_management(m, out, passed):
+    """Tiles the gallery with Super+arrows, snaps it by dragging (with the
+    tablet), then switches back to it with Alt+Tab from a new terminal."""
+    m.keys("meta_l", "left")
+    m.pos = wait_for(m.log, GALLERY_LEFT, m.pos)
+    m.keys("meta_l", "right")  # back from the left half
+    m.pos = wait_for(m.log, GALLERY_FREE, m.pos)
+    m.keys("meta_l", "up")
+    m.pos = wait_for(m.log, "gallery: size 1278x724", m.pos)
+    m.keys("meta_l", "down")
+    m.pos = wait_for(m.log, GALLERY_FREE, m.pos)
+    passed.append("Super+arrow keys tile and maximize the focused window")
+    if "tablet on port" in read_log(m.log):
+        m.drag(420, 95, 0, 400)  # by the title bar to the left edge of the screen
+        m.pos = wait_for(m.log, GALLERY_LEFT, m.pos)
+        m.drag(300, 17, 640, 300)  # and away again
+        m.pos = wait_for(m.log, GALLERY_FREE, m.pos)
+        passed.append("dragging a window to a screen edge snaps it and dragging it away restores it")
+    m.keys("ctrl", "alt", "t")  # a terminal opens and takes the focus
+    time.sleep(4)
+    m.screenshot(out, "desktop-two-windows")
+    m.keys("alt", "tab")
+    time.sleep(0.5)
+    m.keys("meta_l", "left")  # tiles whichever window has the focus
+    m.pos = wait_for(m.log, GALLERY_LEFT, m.pos)
+    passed.append("Alt+Tab switches to another window")
+    m.keys("meta_l", "right")
+    m.pos = wait_for(m.log, GALLERY_FREE, m.pos)
 
 
 KOTLIN = [
