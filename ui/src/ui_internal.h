@@ -53,6 +53,8 @@ struct ui_window {
     void *key_data;
     void (*on_destroy)(ui_window *win, void *data);
     void *destroy_data;
+    void (*on_resize)(ui_window *win, void *data);
+    void *resize_data;
     void *data;
     uint64_t last_click_ms;
     int last_click_x, last_click_y, clicks;

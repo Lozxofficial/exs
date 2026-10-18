@@ -140,6 +140,20 @@ int kexs_strcmp(const char *a, const char *b);
 int kexs_strncmp(const char *a, const char *b, size_t n);
 char *kexs_strchr(const char *s, int c);
 
+/* desktop/exsd/layout.c: its own header, with the functions' renamed names */
+#define layout_work_area exs_layout_work_area
+#define layout_frame exs_layout_frame
+#define layout_hit exs_layout_hit
+#define layout_is_resize exs_layout_is_resize
+#define layout_snap_zone exs_layout_snap_zone
+#define layout_snap_rect exs_layout_snap_rect
+#define layout_key_snap exs_layout_key_snap
+#define layout_unsnap_x exs_layout_unsnap_x
+#define layout_resize exs_layout_resize
+#define layout_place_moved exs_layout_place_moved
+#include "layout.h"
+#include "exs_wire.h"
+
 /* kernel/net/netconf.c */
 struct kexs_netconf {
     _Bool is_static;

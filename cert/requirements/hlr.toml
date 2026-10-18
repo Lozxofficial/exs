@@ -438,6 +438,45 @@ kind = "functional"
 tests = ["Package Maker builds and uploads a package", "Package Maker saves the package it builds",
          "a package from Package Maker installs and runs"]
 
+[[req]]
+id = "HLR-DESK-005"
+title = "Tiling with the keyboard"
+text = """Super+Left and Super+Right shall tile the focused resizable window to the left or right
+half of the screen above the taskbar (or back to its own size from the opposite half),
+Super+Up shall maximize it and Super+Down shall restore a maximized window, and the app
+shall be told its new size."""
+kind = "functional"
+tests = ["Super+arrow keys tile and maximize the focused window"]
+note = "Super+Up and Super+Down also move a tiled window between halves and quarters, and Super+Down minimizes a free window (LLR-DESK-WM-004)."
+
+[[req]]
+id = "HLR-DESK-006"
+title = "Snapping by dragging"
+text = """A window dragged by its title bar until the pointer touches the left or right edge of the
+screen shall fill that half when let go (a corner: that quarter; the top edge: the whole
+screen), with a preview of the area while it is held there; dragging a snapped window by
+its title bar shall give it back its own size."""
+kind = "functional"
+tests = ["dragging a window to a screen edge snaps it and dragging it away restores it"]
+
+[[req]]
+id = "HLR-DESK-007"
+title = "Switching windows"
+text = """Alt+Tab shall show the open windows, most recently used first, and switch the focus to the
+one picked when Alt is let go (Tab and Shift+Tab move through them, Esc keeps the current one)."""
+kind = "functional"
+tests = ["Alt+Tab switches to another window"]
+
+[[req]]
+id = "HLR-DESK-008"
+title = "Moving and resizing windows"
+text = """Windows shall move by their title bar (or anywhere with Alt held) and resize from every edge
+and corner, never smaller than 160x60, and a moved window shall keep its title bar on screen
+above the taskbar."""
+kind = "functional"
+tests = ["dragging a window to a screen edge snaps it and dragging it away restores it"]
+note = "Verified mainly through its low-level requirements (LLR-DESK-WM-001, -006, -007) by the host unit tests."
+
 # --- Kotlin ------------------------------------------------------------------
 
 [[req]]

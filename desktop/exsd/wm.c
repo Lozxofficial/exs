@@ -1,13 +1,11 @@
 // Window management: pointer and keyboard input, focus, stacking, moving,
-// resizing, maximizing and the taskbar and launcher interactions.
+// resizing, snapping and tiling, the Alt+Tab switcher, and the taskbar and
+// launcher interactions. The geometry itself is in layout.c.
 #include "exsd.h"
 #include <exs/input.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
-
-#define MIN_W 160
-#define MIN_H 60
 
 uint64_t now_ms(void) {
     struct timespec ts;
@@ -95,6 +93,15 @@ void wm_window_gone(struct window *w) {
     if (S.drag == w) S.drag = 0;
     if (S.deco_hover == w) S.deco_hover = 0;
     if (S.last_click_win == w) S.last_click_win = 0;
+    for (int i = 0; i < S.switcher_n; i++)
+        if (S.switcher[i] == w) {
+            struct gfx_rect r = switcher_rect();
+            damage(r.x - SHADOW, r.y - SHADOW, r.w + 2 * SHADOW, r.h + 2 * SHADOW);
+            for (int j = i; j + 1 < S.switcher_n; j++) S.switcher[j] = S.switcher[j + 1];
+            if (--S.switcher_n < 1) S.switcher_open = false;
+            if (S.switcher_sel >= S.switcher_n) S.switcher_sel = 0;
+            break;
+        }
     if (S.focus == w) {
         S.focus = 0;
         wm_focus(topmost_normal(w));
@@ -103,22 +110,22 @@ void wm_window_gone(struct window *w) {
     damage(tb.x, tb.y, tb.w, tb.h);
 }
 
-void wm_maximize(struct window *w, bool on) {
-    if (!(w->flags & WIN_RESIZABLE) || w->maximized == on) return;
-    damage_window(w);
-    if (on) {
-        w->restore = (struct gfx_rect){w->x, w->y, w->w, w->h};
-        w->x = BORDER;
-        w->y = TITLE_H + BORDER;
-        w->w = S.width - 2 * BORDER;
-        w->h = S.height - TASKBAR_H - TITLE_H - 2 * BORDER;
-    } else {
-        w->x = w->restore.x, w->y = w->restore.y, w->w = w->restore.w, w->h = w->restore.h;
+void wm_snap(struct window *w, enum snap z) {
+    if (z == SNAP_MINIMIZE) {
+        wm_minimize(w);
+        return;
     }
-    w->maximized = on;
+    if (!(w->flags & WIN_RESIZABLE) || w->snap == z) return;
+    damage_window(w);
+    if (w->snap == SNAP_NONE) w->restore = (struct gfx_rect){w->x, w->y, w->w, w->h};
+    struct gfx_rect r = z == SNAP_NONE ? w->restore : layout_snap_rect(z, S.width, S.height);
+    w->x = r.x, w->y = r.y, w->w = r.w, w->h = r.h;
+    w->snap = z;
     damage_window(w);
     send_configure(w, w->w, w->h);
 }
+
+void wm_maximize(struct window *w, bool on) { wm_snap(w, on ? SNAP_MAX : SNAP_NONE); }
 
 void wm_minimize(struct window *w) {
     damage_window(w);
@@ -130,12 +137,13 @@ void wm_minimize(struct window *w) {
 
 static void restore_window(struct window *w) {
     w->minimized = false;
+    w->desktop_hidden = false;
     wm_raise(w);
     wm_focus(w);
 }
 
 static void set_cursor(int c) {
-    if (c < 0 || c >= CURSOR_COUNT) c = CURSOR_ARROW;
+    if (c < 0 || c >= CURSOR_ALL) c = CURSOR_ARROW;
     S.cursor = c; // compose() notices the change of shape through cursor_bounds
     damage(S.cursor_rect.x, S.cursor_rect.y, S.cursor_rect.w, S.cursor_rect.h);
 }
@@ -174,34 +182,76 @@ static void send_pointer(struct window *w, int kind, int code, int value) {
 
 // --- pointer ----------------------------------------------------------------------
 
+static void damage_snap_preview(void) {
+    struct gfx_rect r = snap_preview_rect();
+    damage(r.x, r.y, r.w, r.h);
+}
+
+static void start_drag(struct window *w, enum hit kind) {
+    S.drag = w;
+    S.drag_kind = kind;
+    S.drag_moved = false;
+    S.snap_preview = SNAP_NONE;
+    S.drag_px = S.px, S.drag_py = S.py;
+    S.drag_start = (struct gfx_rect){w->x, w->y, w->w, w->h};
+}
+
 static void drag_update(bool final) {
     struct window *w = S.drag;
     int dx = S.px - S.drag_px, dy = S.py - S.drag_py;
+    if (!S.drag_moved) { // a press that has not moved yet (or the first half of a double click)
+        if (dx * dx + dy * dy < 16) return;
+        S.drag_moved = true;
+        if (S.drag_kind == HIT_TITLE) set_cursor(CURSOR_MOVE);
+    }
     damage_window(w);
     if (S.drag_kind == HIT_TITLE) {
-        w->x = S.drag_start.x + dx;
-        w->y = S.drag_start.y + dy;
-        if (w->y < TITLE_H + BORDER) w->y = TITLE_H + BORDER;
-        if (w->y > S.height - TASKBAR_H - 8) w->y = S.height - TASKBAR_H - 8;
+        if (w->snap != SNAP_NONE) { // pulled out of a snap: back to its free size, under the pointer
+            w->x = layout_unsnap_x(S.px, (struct gfx_rect){w->x, w->y, w->w, w->h}, w->restore.w);
+            w->w = w->restore.w, w->h = w->restore.h;
+            w->snap = SNAP_NONE;
+            start_drag(w, HIT_TITLE);
+            S.drag_moved = true;
+            dx = dy = 0;
+            send_configure(w, w->w, w->h);
+        }
+        struct gfx_rect r = {S.drag_start.x + dx, S.drag_start.y + dy, w->w, w->h};
+        r = layout_place_moved(r, S.width, S.height);
+        w->x = r.x, w->y = r.y;
+        enum snap z = (w->flags & WIN_RESIZABLE) ? layout_snap_zone(S.px, S.py, S.width, S.height) : SNAP_NONE;
+        if (z != S.snap_preview) {
+            damage_snap_preview();
+            S.snap_preview = z;
+            damage_snap_preview();
+        }
     } else {
-        struct gfx_rect r = S.drag_start;
-        int nw = r.w, nh = r.h, nx = r.x;
-        if (S.drag_kind == HIT_RESIZE_R || S.drag_kind == HIT_RESIZE_BR) nw = r.w + dx;
-        if (S.drag_kind == HIT_RESIZE_L || S.drag_kind == HIT_RESIZE_BL) nw = r.w - dx;
-        if (S.drag_kind == HIT_RESIZE_B || S.drag_kind == HIT_RESIZE_BR || S.drag_kind == HIT_RESIZE_BL) nh = r.h + dy;
-        if (nw < MIN_W) nw = MIN_W;
-        if (nh < MIN_H) nh = MIN_H;
-        if (S.drag_kind == HIT_RESIZE_L || S.drag_kind == HIT_RESIZE_BL) nx = r.x + r.w - nw;
-        w->x = nx;
-        w->w = nw;
-        w->h = nh;
+        w->snap = SNAP_NONE; // resizing a tiled window frees it
+        struct gfx_rect r = layout_resize(S.drag_start, S.drag_kind & 15, dx, dy);
+        w->x = r.x, w->y = r.y, w->w = r.w, w->h = r.h;
         uint64_t t = now_ms();
         if (final || t - S.last_configure_ms > 40) {
-            send_configure(w, nw, nh);
+            send_configure(w, r.w, r.h);
             S.last_configure_ms = t;
         }
     }
     damage_window(w);
+}
+
+static void end_drag(void) {
+    drag_update(true);
+    struct window *w = S.drag;
+    enum snap z = S.drag_kind == HIT_TITLE && S.drag_moved ? S.snap_preview : SNAP_NONE;
+    damage_snap_preview();
+    S.drag = 0;
+    S.snap_preview = SNAP_NONE;
+    if (z != SNAP_NONE) wm_snap(w, z);
+}
+
+static int resize_cursor(enum hit h) {
+    int e = h & 15;
+    bool across = e & (EDGE_L | EDGE_R), down = e & (EDGE_T | EDGE_B);
+    if (across && down) return !(e & EDGE_L) == !(e & EDGE_T) ? CURSOR_RESIZE_NWSE : CURSOR_RESIZE_NESW;
+    return across ? CURSOR_RESIZE_H : CURSOR_RESIZE_V;
 }
 
 static void hover_update(void) {
@@ -240,7 +290,7 @@ static void hover_update(void) {
         S.deco_hover = dw;
         S.deco_hit = dh;
     }
-    if (h >= HIT_RESIZE_R) set_cursor(CURSOR_RESIZE);
+    if (layout_is_resize(h)) set_cursor(resize_cursor(h));
     else if (content) set_cursor(content->cursor);
     else set_cursor(CURSOR_ARROW);
 }
@@ -286,6 +336,7 @@ static void left_press(void) {
     dismiss_popups(w);
     if (!w) return;
     enum hit h = hit_test(w, S.px, S.py);
+    if (S.alt_down && h == HIT_CONTENT && !(w->flags & WIN_POPUP)) h = HIT_TITLE; // Alt+drag moves from anywhere
     if (!(w->flags & WIN_POPUP)) {
         if (w != topmost_normal(0)) wm_raise(w);
         wm_focus(w);
@@ -297,30 +348,21 @@ static void left_press(void) {
         break;
     case HIT_TITLE: {
         uint64_t t = now_ms();
-        if (S.last_click_win == w && t - S.last_click_ms < 400) {
-            wm_maximize(w, !w->maximized);
+        if (S.last_click_win == w && t - S.last_click_ms < 400 && !S.alt_down) {
+            wm_snap(w, w->snap == SNAP_NONE ? SNAP_MAX : SNAP_NONE);
             S.last_click_win = 0;
             break;
         }
         S.last_click_win = w;
         S.last_click_ms = t;
-        if (w->maximized) break;
-        S.drag = w;
-        S.drag_kind = HIT_TITLE;
-        S.drag_px = S.px, S.drag_py = S.py;
-        S.drag_start = (struct gfx_rect){w->x, w->y, w->w, w->h};
+        start_drag(w, HIT_TITLE);
         break;
     }
     case HIT_CLOSE: send_event(w, EVENT_CLOSE, 0, 0, 0, 0, 0, 0); break;
-    case HIT_MAXIMIZE: wm_maximize(w, !w->maximized); break;
+    case HIT_MAXIMIZE: wm_maximize(w, !is_maximized(w)); break;
     case HIT_MINIMIZE: wm_minimize(w); break;
     default:
-        if (h >= HIT_RESIZE_R) {
-            S.drag = w;
-            S.drag_kind = h;
-            S.drag_px = S.px, S.drag_py = S.py;
-            S.drag_start = (struct gfx_rect){w->x, w->y, w->w, w->h};
-        }
+        if (layout_is_resize(h)) start_drag(w, h);
     }
 }
 
@@ -330,6 +372,11 @@ static void button(int which, bool down) {
     if (down) {
         if (which == 1 && !S.grab) {
             left_press();
+            return;
+        }
+        struct window *tw;
+        if (which == 3 && !S.grab && taskbar_button_at(S.px, S.py, &tw) >= 0) { // middle click closes
+            send_event(tw, EVENT_CLOSE, 0, 0, 0, 0, 0, 0);
             return;
         }
         if (!S.grab) {
@@ -349,8 +396,7 @@ static void button(int which, bool down) {
         return;
     }
     if (S.drag && which == 1) {
-        drag_update(true);
-        S.drag = 0;
+        end_drag();
         hover_update();
         return;
     }
@@ -365,18 +411,83 @@ static void button(int which, bool down) {
 
 // --- keyboard ---------------------------------------------------------------------
 
-static void cycle_focus(void) {
-    // bring the bottom-most normal window to the top
-    for (struct window *w = S.windows; w; w = w->next)
-        if (w->visible && !(w->flags & (WIN_POPUP | WIN_NO_TASKBAR)) && w != S.focus) {
-            restore_window(w);
+// The Alt+Tab switcher lists the windows most recently used first; Tab and
+// Shift+Tab (or the arrow keys) pick one while Alt is held, letting go of Alt
+// switches to it and Esc keeps the current one.
+static void damage_switcher(void) {
+    struct gfx_rect r = switcher_rect();
+    damage(r.x - SHADOW, r.y - SHADOW, r.w + 2 * SHADOW, r.h + 2 * SHADOW);
+}
+
+static void switcher_step(int dir) {
+    if (!S.switcher_open) {
+        S.switcher_n = 0;
+        if (S.focus && !(S.focus->flags & (WIN_POPUP | WIN_NO_TASKBAR))) S.switcher[S.switcher_n++] = S.focus;
+        struct window *all[64];
+        int n = 0;
+        for (struct window *w = S.windows; w && n < 64; w = w->next)
+            if (w->visible && !(w->flags & (WIN_POPUP | WIN_NO_TASKBAR)) && w != S.focus) all[n++] = w;
+        while (n-- > 0 && S.switcher_n < SWITCHER_MAX) S.switcher[S.switcher_n++] = all[n]; // top of the stack first
+        if (S.switcher_n == 0) return;
+        if (S.switcher_n == 1) {
+            restore_window(S.switcher[0]);
             return;
         }
+        S.switcher_open = true;
+        S.switcher_sel = 0;
+    }
+    damage_switcher();
+    S.switcher_sel = (S.switcher_sel + dir + S.switcher_n) % S.switcher_n;
+    damage_switcher();
+}
+
+static void switcher_finish(bool pick) {
+    if (!S.switcher_open) return;
+    damage_switcher();
+    S.switcher_open = false;
+    if (pick && S.switcher_sel < S.switcher_n) restore_window(S.switcher[S.switcher_sel]);
+}
+
+static bool normal_window(struct window *w) { return w->visible && !(w->flags & (WIN_POPUP | WIN_NO_TASKBAR)); }
+
+// Super+D: minimizes every window, or brings back the ones it minimized.
+static void show_desktop(void) {
+    bool any = false;
+    for (struct window *w = S.windows; w; w = w->next)
+        if (normal_window(w) && !w->minimized) any = true;
+    for (struct window *w = S.windows; w; w = w->next) {
+        if (!normal_window(w)) continue;
+        if (any && !w->minimized) {
+            wm_minimize(w);
+            w->desktop_hidden = true;
+        } else if (!any && w->desktop_hidden) {
+            w->minimized = w->desktop_hidden = false;
+            damage_window(w);
+        }
+    }
+    if (!any) wm_focus(topmost_normal(0));
+    struct gfx_rect tb = taskbar_rect();
+    damage(tb.x, tb.y, tb.w, tb.h);
 }
 
 static void key(const struct exs_input_event *e) {
-    bool ctrl = e->mods & MOD_CTRL, alt = e->mods & MOD_ALT;
+    bool ctrl = e->mods & MOD_CTRL, alt = e->mods & MOD_ALT, shift = e->mods & MOD_SHIFT;
+    bool meta = e->mods & MOD_META;
+    if (e->code == KEY_LEFTALT || e->code == KEY_RIGHTALT) {
+        S.alt_down = e->value != 0;
+        if (!e->value && S.switcher_open) {
+            switcher_finish(true);
+            return;
+        }
+    }
+    if (e->code == KEY_LEFTMETA || e->code == KEY_RIGHTMETA) { // alone, it opens the menu when let go
+        if (e->value == 1) S.meta_alone = true;
+        if (e->value == 0 && S.meta_alone) toggle_menu();
+        if (e->value == 0) S.meta_alone = false;
+        return;
+    }
     if (e->value) {
+        S.meta_alone = false;
         if (ctrl && alt && e->code == KEY_BACKSPACE) {
             S.quit = true;
             return;
@@ -386,15 +497,26 @@ static void key(const struct exs_input_event *e) {
             return;
         }
         if (alt && e->code == KEY_TAB) {
-            cycle_focus();
+            switcher_step(shift ? -1 : 1);
+            return;
+        }
+        if (S.switcher_open) { // the switcher has the keyboard while it is open
+            if (e->code == KEY_ESC) switcher_finish(false);
+            else if (e->code == KEY_ENTER) switcher_finish(true);
+            else if (e->code == KEY_LEFT || e->code == KEY_UP) switcher_step(-1);
+            else if (e->code == KEY_RIGHT || e->code == KEY_DOWN) switcher_step(1);
             return;
         }
         if (alt && e->code == KEY_F4) {
             if (S.focus) send_event(S.focus, EVENT_CLOSE, 0, 0, 0, 0, 0, 0);
             return;
         }
-        if (e->code == KEY_LEFTMETA || e->code == KEY_RIGHTMETA) {
-            if (e->value == 1) toggle_menu();
+        if (meta && (e->code == KEY_LEFT || e->code == KEY_RIGHT || e->code == KEY_UP || e->code == KEY_DOWN)) {
+            if (S.focus && !S.focus->minimized) wm_snap(S.focus, layout_key_snap(S.focus->snap, e->code));
+            return;
+        }
+        if (meta && e->code == KEY_D) {
+            show_desktop();
             return;
         }
         if (S.menu_open && e->code == KEY_ESC) {

@@ -46,8 +46,8 @@ void damage(int x, int y, int w, int h) {
 void damage_all(void) { damage(0, 0, S.width, S.height); }
 
 struct gfx_rect frame_rect(struct window *w) {
-    if (!(w->flags & WIN_DECORATED)) return (struct gfx_rect){w->x, w->y, w->w, w->h};
-    return (struct gfx_rect){w->x - BORDER, w->y - TITLE_H - BORDER, w->w + 2 * BORDER, w->h + TITLE_H + 2 * BORDER};
+    struct gfx_rect c = {w->x, w->y, w->w, w->h};
+    return (w->flags & WIN_DECORATED) ? layout_frame(c) : c;
 }
 
 struct gfx_rect window_bounds(struct window *w) {
@@ -62,33 +62,7 @@ void damage_window(struct window *w) {
 }
 
 enum hit hit_test(struct window *w, int x, int y) {
-    struct gfx_rect f = frame_rect(w);
-    bool decorated = w->flags & WIN_DECORATED;
-    bool resizable = decorated && (w->flags & WIN_RESIZABLE) && !w->maximized;
-    if (resizable) { // a few pixels outside the border count as resize handles
-        int g = 6;
-        bool right = x >= f.x + f.w - 2 && x < f.x + f.w + g, left = x < f.x + 2 && x >= f.x - g;
-        bool bottom = y >= f.y + f.h - 2 && y < f.y + f.h + g;
-        bool inside_y = y >= f.y + TITLE_H && y < f.y + f.h + g, inside_x = x >= f.x - g && x < f.x + f.w + g;
-        if (bottom && right) return HIT_RESIZE_BR;
-        if (bottom && left) return HIT_RESIZE_BL;
-        if (right && inside_y) return HIT_RESIZE_R;
-        if (left && inside_y) return HIT_RESIZE_L;
-        if (bottom && inside_x) return HIT_RESIZE_B;
-        // a larger grip in the content's bottom-right corner
-        if (x >= f.x + f.w - 14 && y >= f.y + f.h - 14 && gfx_rect_contains(f, x, y)) return HIT_RESIZE_BR;
-    }
-    if (!gfx_rect_contains(f, x, y)) return HIT_NONE;
-    if (!decorated || y >= w->y) return HIT_CONTENT;
-    int bx = f.x + f.w - BORDER - x; // distance from the right edge
-    if (bx < BTN_W) return HIT_CLOSE;
-    if (w->flags & WIN_RESIZABLE) {
-        if (bx < 2 * BTN_W) return HIT_MAXIMIZE;
-        if (bx < 3 * BTN_W) return HIT_MINIMIZE;
-    } else if (bx < 2 * BTN_W) {
-        return HIT_MINIMIZE;
-    }
-    return HIT_TITLE;
+    return layout_hit((struct gfx_rect){w->x, w->y, w->w, w->h}, w->flags, is_maximized(w), x, y);
 }
 
 // --- wallpaper ------------------------------------------------------------------------
@@ -129,7 +103,7 @@ struct cursor_shape {
 };
 
 // 'X' pixels are drawn black with a white outline around the shape.
-static const struct cursor_shape cursors[CURSOR_COUNT] = {
+static const struct cursor_shape cursors[CURSOR_ALL] = {
     [CURSOR_ARROW] = {1, 1, {"X", "XX", "XXX", "XXXX", "XXXXX", "XXXXXX", "XXXXXXX", "XXXXXXXX", "XXXXXXXXX",
                              "XXXXXXXXXX", "XXXXXX", "XXX XXX", "XX  XXX", "X    XXX", "     XXX", "      X", 0}},
     [CURSOR_TEXT] = {3, 8, {"XXX XXX", "   X", "   X", "   X", "   X", "   X", "   X", "   X", "   X", "   X",
@@ -138,6 +112,17 @@ static const struct cursor_shape cursors[CURSOR_COUNT] = {
                             "XXXXXXXXXX", "XXXXXX", "XXX XXX", "XX  XXX", "X    XXX", "     XXX", "      X", 0}},
     [CURSOR_RESIZE] = {6, 6, {"XXXXX", "XXXX", "XXX", "XX X", "X   X", "     X", "      X", "       X   X",
                               "        X XX", "         XXX", "        XXXX", "       XXXXX", 0}},
+    [CURSOR_RESIZE_NWSE] = {6, 6, {"XXXXX", "XXXX", "XXX", "XX X", "X   X", "     X", "      X", "       X   X",
+                                   "        X XX", "         XXX", "        XXXX", "       XXXXX", 0}},
+    [CURSOR_RESIZE_NESW] = {5, 6, {"       XXXXX", "        XXXX", "         XXX", "        X XX", "       X   X",
+                                   "      X", "     X", "X   X", "XX X", "XXX", "XXXX", "XXXXX", 0}},
+    [CURSOR_RESIZE_H] = {6, 3, {"   X     X", "  XX     XX", " XXXXXXXXXXX", "XXXXXXXXXXXXX", " XXXXXXXXXXX",
+                                "  XX     XX", "   X     X", 0}},
+    [CURSOR_RESIZE_V] = {3, 6, {"   X", "  XXX", " XXXXX", "XXXXXXX", "  XXX", "  XXX", "  XXX", "  XXX", "  XXX",
+                                "XXXXXXX", " XXXXX", "  XXX", "   X", 0}},
+    [CURSOR_MOVE] = {6, 6, {"      X", "     XXX", "    XXXXX", "      X", "  X   X   X", " XX   X   XX",
+                            "XXXXXXXXXXXXX", " XX   X   XX", "  X   X   X", "      X", "    XXXXX", "     XXX",
+                            "      X", 0}},
     [CURSOR_WAIT] = {1, 1, {"X", "XX", "XXX", "XXXX", "XXXXX", "XXXXXX", "XXXXXXX", "XXXXXXXX", "XXXXXXXXX",
                             "XXXXXXXXXX", "XXXXXX", "XXX XXX", "XX  XXX", "X    XXX", "     XXX", "      X", 0}},
 };
@@ -189,7 +174,7 @@ static void draw_title_button(struct gfx *g, struct window *w, enum hit kind, in
         }
         break;
     case HIT_MAXIMIZE:
-        if (w->maximized) {
+        if (is_maximized(w)) {
             gfx_outline(g, cx - 4, cy - 2, 7, 7, ink);
             gfx_hline(g, cx - 2, cy - 4, 7, ink);
             gfx_vline(g, cx + 4, cy - 4, 7, ink);
@@ -389,23 +374,108 @@ static void draw_menu(struct gfx *g) {
     }
 }
 
+// --- snap preview ---------------------------------------------------------------------
+
+// The frame a window being moved will fill if it is let go now (empty if none).
+struct gfx_rect snap_preview_rect(void) {
+    if (!S.drag || S.drag_kind != HIT_TITLE || S.snap_preview == SNAP_NONE) return (struct gfx_rect){0, 0, 0, 0};
+    return layout_frame(layout_snap_rect(S.snap_preview, S.width, S.height));
+}
+
+static void draw_snap_preview(struct gfx *g) {
+    struct gfx_rect r = snap_preview_rect();
+    if (r.w <= 16 || r.h <= 16) return;
+    gfx_round_fill(g, r.x + 8, r.y + 8, r.w - 16, r.h - 16, 12, RGBA(59, 130, 246, 60));
+    gfx_round_outline(g, r.x + 8, r.y + 8, r.w - 16, r.h - 16, 12, RGBA(191, 219, 254, 210));
+}
+
+// --- Alt+Tab switcher -----------------------------------------------------------------
+
+#define SW_CARD_W 184
+#define SW_CARD_H 148
+#define SW_THUMB_H 100
+#define SW_GAP 10
+#define SW_PAD 16
+
+static int switcher_cols(void) {
+    int fit = (S.width - 80 - 2 * SW_PAD + SW_GAP) / (SW_CARD_W + SW_GAP);
+    if (fit < 1) fit = 1;
+    return S.switcher_n < fit ? S.switcher_n : fit;
+}
+
+struct gfx_rect switcher_rect(void) {
+    int cols = switcher_cols(), rows = cols ? (S.switcher_n + cols - 1) / cols : 0;
+    int w = 2 * SW_PAD + cols * SW_CARD_W + (cols - 1) * SW_GAP;
+    int h = 2 * SW_PAD + rows * SW_CARD_H + (rows - 1) * SW_GAP;
+    return (struct gfx_rect){(S.width - w) / 2, (S.height - TASKBAR_H - h) / 2, w, h};
+}
+
+// The window's pixels scaled down into box, keeping their proportions.
+static void draw_thumbnail(struct gfx *g, struct window *w, struct gfx_rect box) {
+    if (!w->buf || w->bw <= 0 || w->bh <= 0) {
+        gfx_round_fill(g, box.x, box.y, box.w, box.h, 4, C_WINDOW_BG);
+        return;
+    }
+    int tw = box.w, th = (int)((long)w->bh * box.w / w->bw);
+    if (th > box.h) th = box.h, tw = (int)((long)w->bw * box.h / w->bh);
+    if (tw < 1 || th < 1) return;
+    int ox = box.x + (box.w - tw) / 2, oy = box.y + (box.h - th) / 2;
+    gfx_shadow(g, ox, oy, tw, th, 4, 4, 50);
+    struct gfx_rect c;
+    if (!gfx_rect_intersect((struct gfx_rect){ox, oy, tw, th}, g->clip, &c)) return;
+    for (int y = c.y; y < c.y + c.h; y++) {
+        const uint32_t *src = &w->buf[(long)((y - oy) * w->bh / th) * w->bw];
+        uint32_t *dst = &g->px[(long)y * g->stride];
+        for (int x = c.x; x < c.x + c.w; x++) dst[x] = src[(long)(x - ox) * w->bw / tw] | 0xFF000000u;
+    }
+}
+
+static void draw_switcher(struct gfx *g) {
+    struct gfx_rect p = switcher_rect();
+    gfx_shadow(g, p.x, p.y, p.w, p.h, 14, 14, 110);
+    gfx_round_fill(g, p.x, p.y, p.w, p.h, 14, RGBA(48, 55, 74, 244));
+    gfx_round_outline(g, p.x, p.y, p.w, p.h, 14, RGBA(255, 255, 255, 64));
+    int cols = switcher_cols();
+    for (int i = 0; i < S.switcher_n; i++) {
+        struct window *w = S.switcher[i];
+        int cx = p.x + SW_PAD + (i % cols) * (SW_CARD_W + SW_GAP);
+        int cy = p.y + SW_PAD + (i / cols) * (SW_CARD_H + SW_GAP);
+        if (i == S.switcher_sel) {
+            gfx_round_fill(g, cx, cy, SW_CARD_W, SW_CARD_H, 10, RGBA(59, 130, 246, 70));
+            gfx_round_outline(g, cx, cy, SW_CARD_W, SW_CARD_H, 10, HEX(0x60A5FA));
+        }
+        draw_thumbnail(g, w, (struct gfx_rect){cx + 8, cy + 8, SW_CARD_W - 16, SW_THUMB_H});
+        int base = cy + 8 + SW_THUMB_H + 24;
+        int tw = gfx_text_width(&ui_font_regular, w->title);
+        int maxw = SW_CARD_W - 20, x = tw < maxw ? cx + (SW_CARD_W - tw) / 2 : cx + 10;
+        gfx_text_fit(g, x, base, &ui_font_regular, w->title, maxw, w->minimized ? HEX(0x9AA3B5) : HEX(0xF2F4F8));
+    }
+}
+
 // --- composition ----------------------------------------------------------------------
 
 static void draw_scene(struct gfx_rect r) {
     struct gfx *g = &S.screen;
     gfx_set_clip(g, r);
     gfx_blit(g, 0, 0, S.wallpaper, S.width, S.height, S.width, false);
+    struct gfx_rect x, preview = snap_preview_rect();
     for (struct window *w = S.windows; w; w = w->next) {
+        if (w == S.drag && preview.w && gfx_rect_intersect(preview, r, &x)) draw_snap_preview(g); // under the window moved
         if (!w->visible || w->minimized) continue;
-        struct gfx_rect b = window_bounds(w), x;
+        struct gfx_rect b = window_bounds(w);
         if (gfx_rect_intersect(b, r, &x)) draw_window(g, w);
     }
-    struct gfx_rect tb = taskbar_rect(), x;
+    struct gfx_rect tb = taskbar_rect();
     if (gfx_rect_intersect(tb, r, &x)) draw_taskbar(g);
     if (S.menu_open) {
         struct gfx_rect m = menu_rect();
         m = (struct gfx_rect){m.x - SHADOW, m.y - SHADOW, m.w + 2 * SHADOW, m.h + 2 * SHADOW};
         if (gfx_rect_intersect(m, r, &x)) draw_menu(g);
+    }
+    if (S.switcher_open) {
+        struct gfx_rect sw = switcher_rect();
+        sw = (struct gfx_rect){sw.x - SHADOW, sw.y - SHADOW, sw.w + 2 * SHADOW, sw.h + 2 * SHADOW};
+        if (gfx_rect_intersect(sw, r, &x)) draw_switcher(g);
     }
     if (gfx_rect_intersect(cursor_bounds(), r, &x)) draw_cursor(g);
     gfx_set_clip(g, (struct gfx_rect){0, 0, S.width, S.height});
