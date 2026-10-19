@@ -3,6 +3,7 @@
 // launcher interactions. The geometry itself is in layout.c.
 #include "exsd.h"
 #include <exs/input.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
@@ -14,6 +15,7 @@ uint64_t now_ms(void) {
 }
 
 void launch(const char *cmd) {
+    fprintf(stderr, "exsd: starting %s\n", cmd);
     pid_t pid = fork();
     if (pid == 0) {
         for (int fd = 3; fd < 64; fd++) close(fd);
@@ -150,9 +152,8 @@ static void set_cursor(int c) {
 
 static void close_menu(void) {
     if (!S.menu_open) return;
+    menu_damage();
     S.menu_open = false;
-    struct gfx_rect m = menu_rect();
-    damage(m.x - SHADOW, m.y - SHADOW, m.w + 2 * SHADOW, m.h + 2 * SHADOW);
     struct gfx_rect tb = taskbar_rect();
     damage(tb.x, tb.y, tb.w, tb.h);
 }
@@ -164,9 +165,8 @@ static void toggle_menu(void) {
     }
     menu_load();
     S.menu_open = true;
-    S.menu_hover = -1;
-    struct gfx_rect m = menu_rect();
-    damage(m.x - SHADOW, m.y - SHADOW, m.w + 2 * SHADOW, m.h + 2 * SHADOW);
+    S.menu_hover = menu_item_at(S.px, S.py);
+    menu_damage();
     struct gfx_rect tb = taskbar_rect();
     damage(tb.x, tb.y, tb.w, tb.h);
 }
@@ -259,20 +259,20 @@ static void hover_update(void) {
     struct window *tw;
     int tb = taskbar_button_at(S.px, S.py, &tw);
     bool sh = start_button_at(S.px, S.py);
-    int mh = S.menu_open ? menu_item_at(S.px, S.py) : -1;
+    int mh = S.menu_open ? menu_item_at(S.px, S.py) : MENU_OUTSIDE;
     if (tb != S.taskbar_hover || sh != S.start_hover) {
         S.taskbar_hover = tb;
         S.start_hover = sh;
         struct gfx_rect r = taskbar_rect();
         damage(r.x, r.y, r.w, r.h);
     }
-    if (mh != S.menu_hover) {
+    if (S.menu_open && mh != S.menu_hover) { // the highlight follows the pointer when it moves to another row
+        if (mh == MENU_LOGOUT || S.menu_hover == MENU_LOGOUT) menu_damage();
         S.menu_hover = mh;
-        struct gfx_rect m = menu_rect();
-        damage(m.x, m.y, m.w, m.h);
+        menu_point(mh);
     }
 
-    bool over_ui = gfx_rect_contains(taskbar_rect(), S.px, S.py) || (S.menu_open && mh != -2);
+    bool over_ui = gfx_rect_contains(taskbar_rect(), S.px, S.py) || (S.menu_open && mh != MENU_OUTSIDE);
     struct window *w = over_ui ? 0 : window_at(S.px, S.py);
     enum hit h = w ? hit_test(w, S.px, S.py) : HIT_NONE;
     struct window *content = h == HIT_CONTENT ? w : 0;
@@ -307,18 +307,29 @@ void wm_pointer_moved(void) {
     hover_update();
 }
 
+// Starts what launcher row i stands for, and closes the menu.
+static void menu_start(int i) {
+    const char *cmd = menu_activate(i);
+    if (!cmd) return;
+    close_menu();
+    launch(cmd);
+}
+
 static void left_press(void) {
     if (S.menu_open) {
         int i = menu_item_at(S.px, S.py);
         if (i >= 0) {
-            close_menu();
-            const char *cmd = menu_command(i);
-            if (!cmd[0]) S.quit = true;
-            else launch(cmd);
+            menu_start(i);
             return;
         }
+        if (i == MENU_LOGOUT) {
+            close_menu();
+            S.quit = true;
+            return;
+        }
+        if (i == MENU_NOTHING) return; // the search box or a heading: the menu stays open
         close_menu();
-        if (i == -1 || start_button_at(S.px, S.py)) return; // the menu header, or the button that toggles it
+        if (start_button_at(S.px, S.py)) return; // the button that toggles it
     }
     if (start_button_at(S.px, S.py)) {
         toggle_menu();
@@ -519,10 +530,17 @@ static void key(const struct exs_input_event *e) {
             show_desktop();
             return;
         }
-        if (S.menu_open && e->code == KEY_ESC) {
-            close_menu();
-            return;
+    }
+    if (S.menu_open) { // the launcher has the keyboard while it is open
+        if (!e->value || ctrl || alt || meta) return;
+        if (e->code == KEY_ESC) {
+            if (!menu_clear_query()) close_menu();
+        } else if (e->code == KEY_ENTER) {
+            menu_start(menu_selected());
+        } else {
+            menu_key(e->code, e->ch);
         }
+        return;
     }
     struct window *target = S.focus;
     for (struct window *w = S.windows; w; w = w->next) // an open popup takes the keyboard
@@ -573,6 +591,10 @@ void wm_input(const void *p) {
     case EV_SYN:
         if (moved) wm_pointer_moved();
         moved = false;
+        if (wheel && S.menu_open && menu_item_at(S.px, S.py) != MENU_OUTSIDE) {
+            menu_scroll(wheel);
+            wheel = 0;
+        }
         if (wheel) {
             struct window *w = S.grab ? S.grab : S.hover;
             if (w) send_pointer(w, EVENT_WHEEL, 0, wheel);

@@ -177,6 +177,8 @@ const char *ui_textarea_text(ui_widget *w);
 void ui_textarea_set_text(ui_widget *w, const char *text);
 void ui_textarea_set_mono(ui_widget *w, bool mono);
 void ui_textarea_set_readonly(ui_widget *w, bool readonly);
+// Puts the cursor after the last character and scrolls it into view (a log's newest lines).
+void ui_textarea_scroll_to_end(ui_widget *w);
 void ui_textarea_on_change(ui_widget *w, ui_widget_fn cb, void *data);
 bool ui_textarea_modified(ui_widget *w);
 void ui_textarea_set_modified(ui_widget *w, bool modified);

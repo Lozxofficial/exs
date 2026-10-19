@@ -1,5 +1,5 @@
 // Drawing the screen: wallpaper, windows with their decorations, the
-// taskbar, the launcher menu and the pointer. Only damaged rectangles are
+// taskbar, the launcher menu (menu.c) and the pointer. Only damaged rectangles are
 // redrawn into the back buffer and copied to video memory.
 #include "exsd.h"
 #include <stdio.h>
@@ -17,9 +17,7 @@
 #define C_BORDER RGBA(20, 28, 45, 90)
 #define C_BORDER_INACTIVE RGBA(20, 28, 45, 50)
 #define C_WINDOW_BG HEX(0xF5F6F8)
-#define C_ACCENT HEX(0x3B82F6)
 #define C_TASKBAR RGBA(18, 22, 32, 232)
-#define C_MENU_BG HEX(0xFFFFFF)
 
 // --- damage ---------------------------------------------------------------------------
 
@@ -278,7 +276,7 @@ bool update_clock(void) {
     return true;
 }
 
-static void draw_logo(struct gfx *g, int x, int y, int size) {
+void draw_logo(struct gfx *g, int x, int y, int size) {
     gfx_round_gradient(g, x, y, size, size, size / 4, HEX(0x60A5FA), HEX(0x7C3AED));
     int base = y + (size + ui_font_bold.ascent - ui_font_bold.descent) / 2;
     int tw = gfx_text_width(&ui_font_bold, "e");
@@ -307,71 +305,6 @@ static void draw_taskbar(struct gfx *g) {
     }
     int cw = gfx_text_width(&ui_font_regular, S.clock);
     gfx_text(g, S.width - cw - 16, base, &ui_font_regular, S.clock, HEX(0xF2F4F8));
-}
-
-// --- launcher menu --------------------------------------------------------------------
-
-#define MENU_MAX 24
-static char menu_names[MENU_MAX][48], menu_cmds[MENU_MAX][160];
-static int menu_n;
-#define MENU_ITEM_H 38
-#define MENU_HEAD_H 54
-
-void menu_load(void) {
-    menu_n = 0;
-    FILE *f = fopen("/etc/desktop/apps", "r");
-    char line[256];
-    while (f && fgets(line, sizeof(line), f) && menu_n < MENU_MAX - 1) {
-        line[strcspn(line, "\n")] = 0;
-        char *bar = strchr(line, '|');
-        if (line[0] == '#' || !bar) continue;
-        *bar = 0;
-        snprintf(menu_names[menu_n], sizeof(menu_names[0]), "%s", line);
-        snprintf(menu_cmds[menu_n], sizeof(menu_cmds[0]), "%s", bar + 1);
-        menu_n++;
-    }
-    if (f) fclose(f);
-    strcpy(menu_names[menu_n], "Log out");
-    menu_cmds[menu_n][0] = 0; // special: quit
-    menu_n++;
-}
-
-int menu_count(void) { return menu_n; }
-const char *menu_command(int i) { return menu_cmds[i]; }
-
-struct gfx_rect menu_rect(void) {
-    int h = MENU_HEAD_H + menu_n * MENU_ITEM_H + 10;
-    return (struct gfx_rect){6, S.height - TASKBAR_H - h - 6, 280, h};
-}
-
-int menu_item_at(int x, int y) {
-    struct gfx_rect m = menu_rect();
-    if (!gfx_rect_contains(m, x, y)) return -2; // outside
-    int i = (y - m.y - MENU_HEAD_H) / MENU_ITEM_H;
-    return y < m.y + MENU_HEAD_H || i >= menu_n ? -1 : i;
-}
-
-static void draw_menu(struct gfx *g) {
-    struct gfx_rect m = menu_rect();
-    gfx_shadow(g, m.x, m.y, m.w, m.h, 12, 14, 80);
-    gfx_round_fill(g, m.x, m.y, m.w, m.h, 12, C_MENU_BG);
-    gfx_round_outline(g, m.x, m.y, m.w, m.h, 12, RGBA(0, 0, 0, 30));
-    draw_logo(g, m.x + 16, m.y + 14, 28);
-    gfx_text(g, m.x + 54, m.y + 26, &ui_font_bold, "exs", HEX(0x1F2430));
-    gfx_text(g, m.x + 54, m.y + 42, &ui_font_small, "Applications", HEX(0x7A8292));
-    for (int i = 0; i < menu_n; i++) {
-        int y = m.y + MENU_HEAD_H + i * MENU_ITEM_H;
-        bool quit = !menu_cmds[i][0];
-        if (quit) gfx_hline(g, m.x + 14, y - 1, m.w - 28, RGBA(0, 0, 0, 22));
-        if (S.menu_hover == i) gfx_round_fill(g, m.x + 6, y + 2, m.w - 12, MENU_ITEM_H - 4, 7, HEX(0xEAF1FE));
-        static const uint32_t tints[] = {0x3B82F6, 0x10B981, 0xF59E0B, 0xEF4444, 0x8B5CF6, 0x06B6D4, 0xEC4899};
-        uint32_t tint = quit ? 0x6B7280 : tints[i % 7];
-        gfx_round_fill(g, m.x + 16, y + 8, 22, 22, 6, HEX(tint));
-        char letter[2] = {menu_names[i][0], 0};
-        int lw = gfx_text_width(&ui_font_bold, letter);
-        gfx_text(g, m.x + 27 - lw / 2, y + 24, &ui_font_bold, letter, HEX(0xFFFFFF));
-        gfx_text(g, m.x + 50, y + 24, &ui_font_regular, menu_names[i], HEX(0x1F2430));
-    }
 }
 
 // --- snap preview ---------------------------------------------------------------------
@@ -470,7 +403,7 @@ static void draw_scene(struct gfx_rect r) {
     if (S.menu_open) {
         struct gfx_rect m = menu_rect();
         m = (struct gfx_rect){m.x - SHADOW, m.y - SHADOW, m.w + 2 * SHADOW, m.h + 2 * SHADOW};
-        if (gfx_rect_intersect(m, r, &x)) draw_menu(g);
+        if (gfx_rect_intersect(m, r, &x)) menu_draw(g);
     }
     if (S.switcher_open) {
         struct gfx_rect sw = switcher_rect();
@@ -516,7 +449,7 @@ void compose_init(void) {
     update_clock();
     menu_load();
     S.taskbar_hover = -1;
-    S.menu_hover = -1;
+    S.menu_hover = MENU_NOTHING;
     S.cursor_rect = cursor_bounds();
     damage_all();
 }

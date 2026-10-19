@@ -9,7 +9,8 @@
 #
 # This first set covers the units the host unit tests reach: the C library,
 # pkg's integrity code, the kernel's string library and network configuration,
-# and the window manager's geometry (desktop/exsd/layout.c). The rest of the
+# and the window manager's geometry and launcher (desktop/exsd/layout.c,
+# launcher.c). The rest of the
 # kernel and the programs are verified at the HLR level only (see
 # cert/gap-analysis.md).
 
@@ -548,3 +549,70 @@ area onto it (left before right, top before bottom), then keep the frame's top b
 top of the screen and 8 pixels plus the title bar above the taskbar, and at least 64 pixels of
 the frame's width on screen, without changing the window's size."""
 code = ["desktop/exsd/layout.c:layout_place_moved", "desktop/exsd/layout.c:dist"]
+
+# --- desktop: the launcher (desktop/exsd/launcher.c) --------------------------
+
+[[req]]
+id = "LLR-DESK-LAUNCH-001"
+parents = ["HLR-DESK-009", "HLR-DESK-010"]
+text = """launcher_parse shall read a line "name|command|category|description", ignoring its line
+break: each field trimmed of spaces and tabs and cut to its size (47, 159, 23 and 95
+characters), the description keeping any further bars, the category "Other" when missing or
+empty and the description empty when missing; it shall return false for comments (first
+non-blank character #), blank lines and lines with an empty name or command."""
+code = ["desktop/exsd/launcher.c:launcher_parse", "desktop/exsd/launcher.c:field"]
+
+[[req]]
+id = "LLR-DESK-LAUNCH-002"
+parents = ["HLR-DESK-009"]
+text = """launcher_match shall score an app against the search text, ignoring the case of ASCII
+letters: 1 for empty text; 400 when the name starts with it, 300 when a word of the name does
+(after a space, - or _), 200 when the name contains it; for text of two characters or more,
+150 when the command starts with it, 100 when the command contains it, 50 when the category
+or the description contains it; otherwise 0."""
+code = ["desktop/exsd/launcher.c:launcher_match", "desktop/exsd/launcher.c:find", "desktop/exsd/launcher.c:word_start",
+        "desktop/exsd/launcher.c:lower"]
+
+[[req]]
+id = "LLR-DESK-LAUNCH-003"
+parents = ["HLR-DESK-009"]
+text = """launcher_rows shall give, at most max rows: with empty search text, a Recent heading and the
+recent apps that exist (most recent first) when there are any, then for each category in the
+order it first appears its heading and its apps in file order; with search text, the apps
+scoring above 0, highest first and in file order between equal scores, then a Run row."""
+code = ["desktop/exsd/launcher.c:launcher_rows"]
+
+[[req]]
+id = "LLR-DESK-LAUNCH-004"
+parents = ["HLR-DESK-009"]
+text = """launcher_selectable shall be true for the app and Run rows only. launcher_move shall move the
+highlight by delta selectable rows (down when positive), stopping at the first and last
+selectable rows; from a row that is not selectable it shall go to the first selectable row,
+and give -1 when there is none."""
+code = ["desktop/exsd/launcher.c:launcher_move", "desktop/exsd/launcher.c:launcher_selectable"]
+
+[[req]]
+id = "LLR-DESK-LAUNCH-005"
+parents = ["HLR-DESK-009"]
+text = """launcher_rows_height shall add 28 pixels per heading and 44 per other row. launcher_scroll
+shall give the first row shown in a list of a given height: the highlighted row (or its
+heading just above it) when it is above the current first row, otherwise the smallest
+first row from the current one that shows the highlighted row whole (or the highlighted row
+itself when it does not fit); then moved up while the rows from there to the end still fit,
+and kept within the rows."""
+code = ["desktop/exsd/launcher.c:launcher_scroll", "desktop/exsd/launcher.c:launcher_rows_height"]
+
+[[req]]
+id = "LLR-DESK-LAUNCH-006"
+parents = ["HLR-DESK-009"]
+text = """launcher_remember shall put an app first in the recent list, removing its earlier place, and
+keep at most 3 apps, dropping the oldest."""
+code = ["desktop/exsd/launcher.c:launcher_remember"]
+
+[[req]]
+id = "LLR-DESK-LAUNCH-007"
+parents = ["HLR-DESK-009"]
+text = """launcher_edit shall remove the last character of the search text on Backspace and add a
+printable ASCII character (32 to 126) when there is room for it and its terminating zero,
+returning whether the text changed."""
+code = ["desktop/exsd/launcher.c:launcher_edit"]

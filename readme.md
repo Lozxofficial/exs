@@ -82,6 +82,7 @@ pkg install /mnt/nvme0/hello-1.0.pkg   # a package file
 pkg upgrade              # newer versions from the repositories
 pkg remove fortune; pkg autoremove     # autoremove drops unneeded dependencies
 pkg info grep; pkg files grep; pkg owner /usr/bin/grep
+pkg -p list -a           # tab-separated name, version, state, description (for programs)
 ```
 
 A package is a gzip-compressed tar archive with a `.PKGINFO` file (name,
@@ -235,8 +236,20 @@ after 3 when nothing on the local network has the address.
 
 Type `exsd` at the shell to start it (`exsd files` starts it with another
 app). It opens with a terminal. The **exs** button (or the Meta key) opens
-the app menu, the taskbar switches between windows, and Ctrl+Alt+Backspace
+the launcher, the taskbar switches between windows, and Ctrl+Alt+Backspace
 returns to the text console.
+
+- **The launcher** lists the apps by category, with a line on what each
+  does and the three you started last at the top. Just start typing to
+  search: names match first, then (from two letters) commands, categories
+  and descriptions. The arrow keys, Page Up/Down, Home and End move the
+  highlight, Enter or a click starts it, and if nothing matches, Enter runs
+  what you typed as a command (the **Run** row). Esc clears the search, then
+  closes it. The list comes from `/etc/desktop/apps` plus every file in
+  `/usr/share/desktop/apps.d/`, so a package can add its own app with a
+  file there (`Name|command|category|description`); apps whose program is
+  not installed are left out. The matching, rows and scrolling are in
+  `desktop/exsd/launcher.c`, unit-tested on the host.
 
 - **exsd** is the window server and window manager in one process. It takes
   over the framebuffer (`/dev/fb0`) and input (`/dev/events`), composites
@@ -259,7 +272,7 @@ returns to the text console.
   | Alt+Tab, Shift+Alt+Tab | switcher with window previews, most recent first; let go of Alt to switch, Esc to stay |
   | Alt+F4 | close the window |
   | Ctrl+Alt+T | open a terminal |
-  | Super (alone) | the app menu |
+  | Super (alone) | the launcher |
 
   Middle-clicking a taskbar button closes that window. The geometry
   (hit testing, snap zones, tiling, resizing and placement) is in
@@ -277,10 +290,15 @@ returns to the text console.
 - **Apps:** Terminal (VT100/xterm, colours, scrollback, selection copies,
   middle click pastes), Files (browse, open, make, rename and delete), Text
   Editor (Ctrl+S, Ctrl+O, Ctrl+N), System Monitor (CPU and memory graphs,
-  per-process CPU and memory, End process), Package Maker (build packages
-  and upload them to a package server) and a Widget Gallery.
+  per-process CPU and memory, End process), Software (browse, search,
+  install, update and remove packages with `pkg`), Clock (clock face,
+  stopwatch with laps, countdown timer), Calendar (month view, ISO weeks,
+  keyboard navigation), Paint (brush, line, rectangle, ellipse, fill and
+  eraser, undo, PPM files), Mines (three sizes, first click always safe,
+  playable from the keyboard), Package Maker (build packages and upload
+  them to a package server) and a Widget Gallery.
   Each is one file in `desktop/apps/`; `rootfs/etc/desktop/apps` lists
-  what the menu shows.
+  what the launcher shows.
 
 The kernel gained what the desktop needed: a framebuffer device that apps
 can map, an input event device for keyboards, mice (PS/2 with wheel, USB

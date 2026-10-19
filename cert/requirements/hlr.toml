@@ -296,6 +296,16 @@ install paths, and the package shall install with pkg install."""
 kind = "functional"
 tests = ["pkg create makes a package from a folder", "a package from pkg create installs and runs"]
 
+[[req]]
+id = "HLR-PKG-009"
+title = "Package lists for programs"
+text = """pkg -p list shall print one line for each installed package and pkg -p list -a one line
+for each package the repositories offer, each line giving the name, the version, the state
+(installed, dependency, update or available) and the description separated by tabs, without
+colours or headings."""
+kind = "functional"
+tests = ["pkg -p lists packages for programs", "Software installs a package"]
+
 # --- network -----------------------------------------------------------------
 
 [[req]]
@@ -476,6 +486,75 @@ above the taskbar."""
 kind = "functional"
 tests = ["dragging a window to a screen edge snaps it and dragging it away restores it"]
 note = "Verified mainly through its low-level requirements (LLR-DESK-WM-001, -006, -007) by the host unit tests."
+
+[[req]]
+id = "HLR-DESK-009"
+title = "Application launcher"
+text = """The launcher (the exs button, or the Super key pressed alone) shall list the apps of
+/etc/desktop/apps whose program is installed, grouped under their categories with a
+description, the three most recently started first; typing shall filter them by name (and,
+from two characters, by command, category or description), the best matches first; the
+arrow keys, Page Up, Page Down, Home and End shall move the highlight, and Enter or a click
+shall start the highlighted app; when what was typed is not an app, Enter on its Run row
+shall run it as a command. Esc shall clear the search, then close the launcher."""
+kind = "functional"
+tests = ["the launcher finds an app by typing and starts it with Enter", "the arrow keys move the launcher's highlight",
+         "a click on a launcher row starts its app", "the launcher runs a typed command"]
+note = "Verified also through its low-level requirements (LLR-DESK-LAUNCH-001 to -007) by the host unit tests."
+
+[[req]]
+id = "HLR-DESK-010"
+title = "Apps that packages add"
+text = """The launcher shall also list the apps described, in the format of /etc/desktop/apps, by the
+files in /usr/share/desktop/apps.d, where packages install them."""
+kind = "functional"
+tests = ["the launcher lists apps that packages add"]
+
+[[req]]
+id = "HLR-DESK-011"
+title = "Software"
+text = """The Software desktop app shall list the packages the repositories offer and the installed
+ones with their version, state and description, filter them by a search and by state (all,
+installed, with an update), install or update the selected package (Enter or a double
+click does too), remove it after asking, and show what pkg reports."""
+kind = "functional"
+tests = ["Software installs a package"]
+
+[[req]]
+id = "HLR-DESK-012"
+title = "Clock"
+text = """The Clock desktop app shall show the time on a clock face and in figures with the date, and
+offer a stopwatch with laps and a countdown timer that says when the time is up; Space shall
+start and stop the stopwatch or timer on show."""
+kind = "functional"
+tests = ["the Clock's stopwatch starts and stops with Space"]
+
+[[req]]
+id = "HLR-DESK-013"
+title = "Calendar"
+text = """The Calendar desktop app shall show a month as weeks from Monday with today marked, and the
+selected day's weekday, day of the year and ISO week; the arrow keys shall move the selected
+day, Page Up and Page Down change the month and Home go back to today."""
+kind = "functional"
+tests = ["the Calendar goes to the next month with Page Down"]
+
+[[req]]
+id = "HLR-DESK-014"
+title = "Paint"
+text = """The Paint desktop app shall draw on a picture with the mouse (brush, line, rectangle, ellipse,
+fill and eraser, in twelve colours and four sizes), undo the last changes, and save and open
+pictures as PPM (P6) files."""
+kind = "functional"
+tests = ["Paint draws with the mouse", "Paint saves the picture as a PPM file"]
+
+[[req]]
+id = "HLR-DESK-015"
+title = "Mines"
+text = """The Mines desktop game shall open a cell when clicked or chosen from the keyboard (never a
+mine on the first one, and the empty area around a cell with no mine next to it), flag cells,
+and end the game when a mine is opened or every other cell is."""
+kind = "functional"
+tests = ["Mines opens cells from the keyboard"]
 
 # --- Kotlin ------------------------------------------------------------------
 

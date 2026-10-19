@@ -45,6 +45,7 @@ struct pkg {
 static const char *root = "/usr";
 static char db_dir[512], cache_dir[512];
 static bool force, assume_yes;
+static bool porcelain; // -p: list prints name, version, state and description separated by tabs
 static bool refresh_indexes; // fetch the INDEX of HTTP repositories even when cached
 
 // --- small helpers ---------------------------------------------------------------
@@ -815,6 +816,12 @@ static int cmd_list(bool all) {
             if (find_available(p->name) != p) continue; // only the newest of each
             struct pkg inst;
             bool have = load_installed(p->name, &inst);
+            if (porcelain) {
+                const char *state = !have ? "available" : vercmp(inst.version, p->version) < 0 ? "update" : "installed";
+                printf("%s\t%s\t%s\t%s\n", p->name, p->version, state, p->description);
+                if (have) free_pkg(&inst);
+                continue;
+            }
             printf(BOLD "%-16s" RESET " %-10s %s%s\n", p->name, p->version, p->description,
                    have ? (vercmp(inst.version, p->version) < 0 ? YELLOW " [installed, update available]" RESET
                                                                  : GREEN " [installed]" RESET)
@@ -825,11 +832,12 @@ static int cmd_list(bool all) {
     }
     char names[256][64];
     int n = list_installed(names, 256);
-    if (!n) printf("No packages installed. Try 'pkg list -a' or 'pkg search'.\n");
+    if (!n && !porcelain) printf("No packages installed. Try 'pkg list -a' or 'pkg search'.\n");
     for (int i = 0; i < n; i++) {
         struct pkg p;
         if (!load_installed(names[i], &p)) continue;
-        printf(BOLD "%-16s" RESET " %-10s %s%s\n", p.name, p.version, p.description,
+        if (porcelain) printf("%s\t%s\t%s\t%s\n", p.name, p.version, p.explicit_ ? "installed" : "dependency", p.description);
+        else printf(BOLD "%-16s" RESET " %-10s %s%s\n", p.name, p.version, p.description,
                p.explicit_ ? "" : GREY " (dependency)" RESET);
         free_pkg(&p);
     }
@@ -1015,7 +1023,7 @@ static int cmd_publish(const char *file, const char *server) {
 }
 
 static void usage(void) {
-    printf("usage: pkg [-y] [-f] command [args]\n"
+    printf("usage: pkg [-y] [-f] [-p] command [args]\n"
            "  install name|file.pkg...  install packages and what they depend on\n"
            "  remove name...            remove packages\n"
            "  upgrade                   upgrade everything that has a newer version\n"
@@ -1029,14 +1037,16 @@ static void usage(void) {
            "  update                    fetch the package lists of http:// repositories\n"
            "  create dir [file.pkg]     make a package from dir/PKGINFO and dir/files/\n"
            "  publish file.pkg [url]    upload a package to a server (tools/pkgserver.py)\n"
-           "  -y  answer yes to questions    -f  overwrite files / ignore dependents\n");
+           "  -y  answer yes to questions    -f  overwrite files / ignore dependents\n"
+           "  -p  list: name, version, state and description separated by tabs, for programs\n");
 }
 
 int main(int argc, char **argv) {
     int opt;
-    while ((opt = getopt(argc, argv, "yfh")) != -1) {
+    while ((opt = getopt(argc, argv, "yfph")) != -1) {
         if (opt == 'y') assume_yes = true;
         else if (opt == 'f') force = true;
+        else if (opt == 'p') porcelain = true;
         else {
             usage();
             return opt == 'h' ? 0 : 2;

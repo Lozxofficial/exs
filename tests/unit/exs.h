@@ -152,6 +152,18 @@ char *kexs_strchr(const char *s, int c);
 #define layout_resize exs_layout_resize
 #define layout_place_moved exs_layout_place_moved
 #include "layout.h"
+
+/* desktop/exsd/launcher.c */
+#define launcher_parse exs_launcher_parse
+#define launcher_match exs_launcher_match
+#define launcher_rows exs_launcher_rows
+#define launcher_selectable exs_launcher_selectable
+#define launcher_move exs_launcher_move
+#define launcher_scroll exs_launcher_scroll
+#define launcher_rows_height exs_launcher_rows_height
+#define launcher_remember exs_launcher_remember
+#define launcher_edit exs_launcher_edit
+#include "launcher.h"
 #include "exs_wire.h"
 
 /* kernel/net/netconf.c */

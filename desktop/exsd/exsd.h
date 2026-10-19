@@ -4,11 +4,20 @@
 #include <stdint.h>
 #include "exs_gfx.h"
 #include "exs_wire.h"
+#include "launcher.h"
 #include "layout.h"
 
 #define SHADOW 14 // extra pixels a window's shadow may touch on each side
 #define MAX_DAMAGE 32
 #define SWITCHER_MAX 16 // windows the Alt+Tab switcher shows
+
+#define C_ACCENT HEX(0x3B82F6)
+#define C_MENU_BG HEX(0xFFFFFF)
+
+// what menu_item_at finds, besides a row of the launcher
+#define MENU_NOTHING -1 // inside the menu: the search box, a heading, empty space
+#define MENU_OUTSIDE -2
+#define MENU_LOGOUT -3
 
 // cursor shapes of the server's own, after the ones clients can ask for
 enum { CURSOR_RESIZE_H = CURSOR_COUNT, CURSOR_RESIZE_V, CURSOR_RESIZE_NWSE, CURSOR_RESIZE_NESW, CURSOR_MOVE, CURSOR_ALL };
@@ -79,7 +88,7 @@ struct server {
     struct window *deco_hover; // window whose decorations are under the pointer
     enum hit deco_hit;
     bool menu_open;
-    int menu_hover;
+    int menu_hover; // what menu_item_at found under the pointer
     int taskbar_hover; // index of the hovered taskbar button, -1 none
     bool start_hover;
     bool meta_alone;  // Meta is held and no other key was pressed with it
@@ -112,15 +121,24 @@ enum hit hit_test(struct window *w, int x, int y);
 void taskbar_layout(void);
 int taskbar_button_at(int x, int y, struct window **out);
 bool start_button_at(int x, int y);
-int menu_item_at(int x, int y);
-struct gfx_rect menu_rect(void);
-int menu_count(void);
-const char *menu_command(int i);
-void menu_load(void);
 struct gfx_rect taskbar_rect(void);
 struct gfx_rect switcher_rect(void);
 struct gfx_rect snap_preview_rect(void);
 bool update_clock(void);
+void draw_logo(struct gfx *g, int x, int y, int size);
+
+// menu.c: the launcher
+void menu_load(void);                 // reads the entries; empty search, first app highlighted
+struct gfx_rect menu_rect(void);
+void menu_damage(void);               // the menu and its shadow
+int menu_item_at(int x, int y);       // a row, or MENU_NOTHING, MENU_OUTSIDE, MENU_LOGOUT
+void menu_point(int row);             // the pointer moved onto a row: highlight it
+int menu_selected(void);              // the highlighted row, -1 if none
+const char *menu_activate(int row);   // the command a row starts (0: none), noted as recent
+bool menu_clear_query(void);          // false if the search was empty already
+void menu_key(int code, int ch);      // moves the highlight or edits the search
+void menu_scroll(int notches);
+void menu_draw(struct gfx *g);
 
 // wm.c
 void wm_input(const void *ev);
