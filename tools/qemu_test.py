@@ -304,6 +304,8 @@ PACKAGES = [
     ("fortune | wc -l\n", None, None),
     ("pkg list\n", "fortune-data     1.0        Sayings for fortune (dependency)", "pkg list marks dependencies"),
     ("pkg -y install grep calc hexdump\n", "(3/3) installing hexdump 1.0... done", None),
+    ("pkg -p list | grep fortune-data | cut -f 3\n", "\ndependency\n", None),
+    ("pkg -p list -a | grep hello | cut -f 2,3 | tr '\\t' /\n", "\n1.1/available\n", "pkg -p lists packages for programs"),
     ("calc '2^10 + 3*4'\n", "\n1036\n", "calc (from a package) does arithmetic"),
     ("calc 'sqrt(2)'\n", "\n1.414213562\n", "libc math and float printing"),
     ("cat /mnt/sata1p1/notes.txt | grep -n GPT\n", "\n1:a file on a GPT partition\n", "grep (from a package) in a pipeline"),
@@ -340,7 +342,10 @@ THREADS = [
 
 def desktop(m, out, passed):
     """Starts the desktop with the widget gallery, types and clicks in it,
-    then leaves with Ctrl+Alt+Backspace."""
+    manages its window, starts the other apps from the launcher, then leaves
+    with Ctrl+Alt+Backspace."""
+    m.run([("mkdir -p /usr/share/desktop/apps.d; echo 'Hello Package|echo apps.d-entry-works|Other|Added by a package'"
+            " > /usr/share/desktop/apps.d/hello\n", None, None)], passed)
     m.qmp.type("exsd gallery\n")
     m.pos = wait_for(m.log, "gallery: window shown", m.pos)
     passed.append("the desktop starts and an app opens a window")
@@ -353,11 +358,13 @@ def desktop(m, out, passed):
         m.pos = wait_for(m.log, "gallery: Hello, exs2!", m.pos)
         passed.append("a mouse click presses a button")
     window_management(m, out, passed)
+    launcher_and_apps(m, out, passed)
     time.sleep(1)
     m.screenshot(out, "desktop")
     m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
     m.pos = wait_for(m.log, "$ ", m.pos)
-    m.run([("echo back in the console\n", "\nback in the console\n", "Ctrl+Alt+Backspace leaves the desktop")], passed)
+    m.run([("echo back in the console\n", "\nback in the console\n", "Ctrl+Alt+Backspace leaves the desktop"),
+           ("wc -c /picture.ppm\n", "806415", "Paint saves the picture as a PPM file")], passed)
 
 
 # The gallery's window is 560x440; the screen 1280x800 has a 42-pixel taskbar and
@@ -394,6 +401,96 @@ def window_management(m, out, passed):
     passed.append("Alt+Tab switches to another window")
     m.keys("meta_l", "right")
     m.pos = wait_for(m.log, GALLERY_FREE, m.pos)
+
+
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December"]
+
+
+def launcher_and_apps(m, out, passed):
+    """Starts apps from the launcher (Super alone opens it) by typing their
+    name, with the arrow keys, with a click and as a typed command, then uses
+    each new app a little."""
+    def launcher(typed):
+        m.keys("meta_l")
+        time.sleep(0.7)
+        m.qmp.type(typed)
+
+    tablet = "tablet on port" in read_log(m.log)
+    launcher("clock\n")
+    m.pos = wait_for(m.log, "exsd: starting clock", m.pos)
+    m.pos = wait_for(m.log, "clock: ready", m.pos)
+    passed.append("the launcher finds an app by typing and starts it with Enter")
+    time.sleep(0.5)
+    m.keys("ctrl", "tab")  # the stopwatch
+    time.sleep(0.3)
+    m.keys("spc")
+    m.pos = wait_for(m.log, "clock: stopwatch started", m.pos)
+    time.sleep(0.5)
+    m.keys("spc")
+    m.pos = wait_for(m.log, "clock: stopwatch stopped", m.pos)
+    passed.append("the Clock's stopwatch starts and stops with Space")
+
+    launcher("c{down}\n")  # Clock, Calendar, ... : the second one
+    m.pos = wait_for(m.log, "calendar: ready", m.pos)
+    passed.append("the arrow keys move the launcher's highlight")
+    time.sleep(0.5)
+    now = time.gmtime()
+    m.keys("pgdn")
+    m.pos = wait_for(m.log, f"calendar: {MONTHS[now.tm_mon % 12]} {now.tm_year + (now.tm_mon == 12)}", m.pos)
+    passed.append("the Calendar goes to the next month with Page Down")
+
+    launcher("mines\n")
+    m.pos = wait_for(m.log, "mines: ready", m.pos)
+    time.sleep(0.5)
+    m.keys("spc")
+    m.pos = wait_for(m.log, " cells open", m.pos)
+    passed.append("Mines opens cells from the keyboard")
+
+    launcher("paint\n")
+    m.pos = wait_for(m.log, "paint: ready", m.pos)
+    time.sleep(0.5)
+    if tablet:
+        m.keys("meta_l", "up")  # maximized: the 640x420 picture is around the middle of the screen
+        time.sleep(1)
+        m.drag(500, 380, 780, 480)
+        m.pos = wait_for(m.log, "paint: drew with the Brush", m.pos)
+        passed.append("Paint draws with the mouse")
+    m.keys("ctrl", "s")
+    time.sleep(1)
+    m.qmp.type("\n")  # the name it offers
+    m.pos = wait_for(m.log, "paint: saved /picture.ppm", m.pos)
+    m.screenshot(out, "paint")
+
+    launcher("software\n")
+    m.pos = wait_for(m.log, "software: loaded", m.pos)
+    time.sleep(0.5)
+    m.qmp.type("fortune\n")  # Enter in the search picks the first match...
+    time.sleep(0.5)
+    m.qmp.type("\n")  # ...and Enter on it installs it
+    m.pos = wait_for(m.log, "software: install fortune done", m.pos, timeout=60)
+    m.pos = wait_for(m.log, "software: loaded", m.pos)
+    passed.append("Software installs a package")
+    time.sleep(0.5)
+    m.screenshot(out, "software")
+
+    launcher("echo launcher-run-ok | rev\n")  # no app called that: the Run row
+    m.pos = wait_for(m.log, "ko-nur-rehcnual", m.pos)
+    passed.append("the launcher runs a typed command")
+    launcher("hello pack\n")
+    m.pos = wait_for(m.log, "\napps.d-entry-works", m.pos)
+    passed.append("the launcher lists apps that packages add")
+    if tablet:
+        launcher("gallery")
+        time.sleep(0.5)
+        m.click(150, 112)  # the first row: the launcher is as tall as the screen allows
+        m.pos = wait_for(m.log, "gallery: window shown", m.pos)
+        passed.append("a click on a launcher row starts its app")
+    m.keys("meta_l")
+    time.sleep(1)
+    m.screenshot(out, "launcher")
+    m.keys("esc")
+    time.sleep(0.5)
 
 
 KOTLIN = [

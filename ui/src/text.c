@@ -561,6 +561,13 @@ void ui_textarea_set_text(ui_widget *w, const char *text) {
     ui_widget_redraw(w);
 }
 
+void ui_textarea_scroll_to_end(ui_widget *w) {
+    struct textarea *t = w->priv;
+    t->b.cursor = t->b.anchor = t->b.len;
+    ta_scroll_to_cursor(w);
+    ui_widget_redraw(w);
+}
+
 void ui_textarea_set_mono(ui_widget *w, bool mono) {
     ((struct textarea *)w->priv)->mono = mono;
     ui_widget_redraw(w);
