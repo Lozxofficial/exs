@@ -76,7 +76,7 @@ Legend: **Met** — evidence exists and is produced by `make verify`.
 
 | Objective | Status | Evidence / gap |
 |---|---|---|
-| Complies with HLRs | Met for present HLRs | 85 boot-test checks (10 more with the Java runtime, 3 more with the Kotlin samples), all passing; requirement-based. |
+| Complies with HLRs | Met for present HLRs | 112 boot-test checks (10 more with the Java runtime, 3 more with the Kotlin samples), all passing; requirement-based. |
 | Robust with HLRs | Partly | Robustness HLRs: faulting program, unknown command, missing file and directory, closed pipe, unknown package, damaged package, unreachable server. Missing: full disks, corrupt filesystems, malformed network packets, resource exhaustion in the kernel. |
 | Complies with LLRs | Met for LLR-covered units | 98 unit tests. |
 | Robust with LLRs | Met for LLR-covered units | Overflow, truncation, corruption fuzzing, allocation failure. |
