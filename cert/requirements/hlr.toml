@@ -184,6 +184,15 @@ text = "exs shall read the date and time from the machine's real-time clock."
 kind = "functional"
 tests = ["date reads the real-time clock"]
 
+[[req]]
+id = "HLR-TIME-002"
+title = "Time zone"
+text = """localtime and date shall give the time in the time zone named in /usr/etc/timezone, or else
+/etc/timezone, as a fixed offset from UTC of at most 14 hours either way, and in UTC when
+neither names one; a change shall show within a second."""
+kind = "functional"
+tests = ["the time zone chosen in Settings applies to the local time"]
+
 # --- commands ----------------------------------------------------------------
 
 [[req]]
@@ -555,6 +564,34 @@ mine on the first one, and the empty area around a cell with no mine next to it)
 and end the game when a mine is opened or every other cell is."""
 kind = "functional"
 tests = ["Mines opens cells from the keyboard"]
+
+[[req]]
+id = "HLR-DESK-016"
+title = "Settings"
+text = """The Settings desktop app shall show the desktop's settings on six pages (Appearance,
+Windows, Keyboard & Mouse, Date & Time, Display and About), change them with the mouse or the
+keyboard, save each change at once to /usr/etc/desktop/settings (the time zone to
+/usr/etc/timezone), where they are kept across reboots, and tell the desktop to read them
+again; Ctrl+Tab and Ctrl+Shift+Tab shall go to the next and previous page."""
+kind = "functional"
+tests = ["Settings changes the wallpaper and the desktop redraws with it", "the settings are kept across a reboot",
+         "the time zone chosen in Settings applies to the local time"]
+
+[[req]]
+id = "HLR-DESK-017"
+title = "Desktop settings"
+text = """The desktop shall read its settings from /etc/desktop/settings and then
+/usr/etc/desktop/settings when it starts and whenever a program tells it they changed, and
+follow them: the wallpaper (five), the accent colour (six), the exs mark on the wallpaper,
+snapping windows dragged to a screen edge, what a double click on a title bar does
+(maximize, minimize, nothing), where new windows open (cascaded, centered), key repeat,
+the Super key opening the launcher, the pointer speed of mice, left-handed buttons,
+natural scrolling and the taskbar clock (24-hour, seconds, date)."""
+kind = "functional"
+tests = ["Settings changes the wallpaper and the desktop redraws with it",
+         "dragging a window to a screen edge snaps it and dragging it away restores it",
+         "the launcher finds an app by typing and starts it with Enter"]
+note = "The settings' model is verified through LLR-DESK-SET-*; the boot test covers the defaults and the wallpaper."
 
 # --- Kotlin ------------------------------------------------------------------
 

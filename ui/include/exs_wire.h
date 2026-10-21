@@ -34,6 +34,7 @@ enum {
     MSG_CLIPBOARD_SET,  // wire_clipboard: text the user copied
     MSG_CLIPBOARD_GET,  // header only: the server answers with MSG_CLIPBOARD
     MSG_LAUNCH,         // wire_launch: run a program (used by the launcher)
+    MSG_SETTINGS_CHANGED, // header only: the desktop settings files changed; read them again
 };
 
 // Window flags

@@ -92,6 +92,74 @@ TEST(strftime_formats, "LLR-LIBC-TIME-002") {
     CHECK_EQ(exs_strftime(b, 5, "%Y-%m-%d", &tm), 0); /* does not fit */
 }
 
+TEST(timezone_names, "LLR-LIBC-TIME-003") {
+    long off = 1;
+    CHECK_EQ(exs___timezone_parse("UTC", &off), 0);
+    CHECK_EQ(off, 0);
+    CHECK_EQ(exs___timezone_parse("UTC+02:00\n", &off), 0);
+    CHECK_EQ(off, 7200);
+    CHECK_EQ(exs___timezone_parse("  utc-05:30 ", &off), 0);
+    CHECK_EQ(off, -19800);
+    CHECK_EQ(exs___timezone_parse("GMT-5", &off), 0);
+    CHECK_EQ(off, -18000);
+    CHECK_EQ(exs___timezone_parse("+0545", &off), 0);
+    CHECK_EQ(off, 20700);
+    CHECK_EQ(exs___timezone_parse("UTC+14:00", &off), 0);
+    CHECK_EQ(off, 50400);
+    off = 123;
+    CHECK_EQ(exs___timezone_parse("UTC+14:30", &off), -1); /* more than 14 hours */
+    CHECK_EQ(exs___timezone_parse("UTC+15", &off), -1);
+    CHECK_EQ(exs___timezone_parse("UTC+02:60", &off), -1);
+    CHECK_EQ(exs___timezone_parse("UTC+", &off), -1);
+    CHECK_EQ(exs___timezone_parse("UTC+2:3", &off), -1);
+    CHECK_EQ(exs___timezone_parse("+053", &off), -1);
+    CHECK_EQ(exs___timezone_parse("Europe/Paris", &off), -1);
+    CHECK_EQ(off, 123); /* left alone */
+}
+
+TEST(local_time, "LLR-LIBC-TIME-004") {
+    struct exs_tm tm;
+    long t = 1792154096; /* 2026-10-16 12:34:56 UTC */
+    char b[64];
+    /* no file: UTC */
+    unit_usr_timezone = unit_etc_timezone = 0;
+    unit_clock_sec++;
+    exs_localtime_r(&t, &tm);
+    CHECK(tm.tm_hour == 12 && tm.tm_gmtoff == 0);
+    exs_strftime(b, sizeof b, "%H:%M %z %Z", &tm);
+    CHECK_STR(b, "12:34 +0000 UTC");
+    /* /etc/timezone, then /usr/etc/timezone over it */
+    unit_etc_timezone = "UTC-03:00\n";
+    unit_clock_sec++;
+    exs_localtime_r(&t, &tm);
+    CHECK(tm.tm_hour == 9 && tm.tm_gmtoff == -10800);
+    unit_usr_timezone = "UTC+05:30\n";
+    exs_localtime_r(&t, &tm); /* read once a second: still the old zone */
+    CHECK_EQ(tm.tm_hour, 9);
+    unit_clock_sec++;
+    exs_localtime_r(&t, &tm);
+    CHECK(tm.tm_hour == 18 && tm.tm_min == 4 && tm.tm_mday == 16);
+    exs_strftime(b, sizeof b, "%H:%M %z %Z", &tm);
+    CHECK_STR(b, "18:04 +0530 UTC+05:30");
+    /* mktime is its inverse */
+    CHECK_EQ(exs_mktime(&tm), t);
+    /* across midnight */
+    unit_usr_timezone = "UTC+14:00";
+    unit_clock_sec++;
+    exs_localtime_r(&t, &tm);
+    CHECK(tm.tm_mday == 17 && tm.tm_hour == 2);
+    /* a file that does not hold a zone counts as none */
+    unit_usr_timezone = "nonsense";
+    unit_etc_timezone = 0;
+    unit_clock_sec++;
+    exs_localtime_r(&t, &tm);
+    CHECK(tm.tm_hour == 12 && tm.tm_gmtoff == 0);
+    exs_strftime(b, sizeof b, "%Z", &tm);
+    CHECK_STR(b, "UTC");
+    unit_usr_timezone = 0;
+    unit_clock_sec = 1792154096;
+}
+
 TEST(kernel_memory_and_strings, "LLR-KLIB-001") {
     char a[32], b[32];
     CHECK(kexs_memset(a, 'q', 10) == a);

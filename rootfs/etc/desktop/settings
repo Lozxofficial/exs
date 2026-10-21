@@ -1,0 +1,32 @@
+# The desktop's settings, one "key = value" per line. These are the system's
+# defaults; the Settings app writes what you choose to /usr/etc/desktop/settings,
+# which is read after this file and kept across reboots.
+#
+#   wallpaper       aurora, sunset, forest, ocean or graphite
+#   accent          blue, violet, green, orange, red or pink
+#   wallpaper_mark  the "exs" mark on the wallpaper: on or off
+#   snap            dragging a window to a screen edge tiles it: on or off
+#   title_click     a double click on a title bar: maximize, minimize or nothing
+#   placement       where new windows open: cascade or center
+#   key_repeat      keys held down repeat: on or off
+#   meta_launcher   the Super key alone opens the launcher: on or off
+#   pointer_speed   for mice, 1 (slow) to 10 (fast)
+#   left_handed     left and right mouse buttons swapped: on or off
+#   natural_scroll  the wheel moves the content the way the fingers go: on or off
+#   clock_24h, clock_seconds, clock_date   the taskbar clock: on or off
+#
+# The time zone is in /usr/etc/timezone (or /etc/timezone), e.g. UTC+02:00.
+wallpaper = aurora
+accent = blue
+wallpaper_mark = on
+snap = on
+title_click = maximize
+placement = cascade
+key_repeat = on
+meta_launcher = on
+pointer_speed = 5
+left_handed = off
+natural_scroll = off
+clock_24h = on
+clock_seconds = off
+clock_date = on

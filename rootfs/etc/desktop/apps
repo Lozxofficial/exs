@@ -13,5 +13,6 @@ Terminal|terminal|System|The command line
 Files|files|System|Browse and manage files
 System Monitor|monitor|System|CPU, memory and running programs
 Software|software|System|Install, update and remove packages
+Settings|settings|System|Wallpaper, windows, keyboard, mouse and time zone
 Package Maker|pkgmaker|Development|Build packages and publish them
 Widget Gallery|gallery|Development|Every exsui widget in one window

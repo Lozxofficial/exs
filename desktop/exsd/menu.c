@@ -180,7 +180,7 @@ void menu_scroll(int notches) {
 static void draw_search(struct gfx *g, struct gfx_rect m) {
     int x = m.x + 12, y = m.y + 12, w = m.w - 24, h = 36;
     gfx_round_fill(g, x, y, w, h, 9, HEX(0xF1F4F9));
-    gfx_round_outline(g, x, y, w, h, 9, HEX(0x93B4F5));
+    gfx_round_outline(g, x, y, w, h, 9, gfx_mix(HEX(0xFFFFFF), C_ACCENT, 150));
     // a magnifying glass
     int cx = x + 18, cy = y + 16;
     gfx_circle_fill(g, cx, cy, 6, HEX(0x7A8292));
@@ -227,7 +227,7 @@ static void draw_rows(struct gfx *g, struct gfx_rect m) {
             y += LAUNCHER_HEAD_H;
             continue;
         }
-        if (i == sel) gfx_round_fill(g, m.x + 8, y + 2, m.w - 16, LAUNCHER_ROW_H - 4, 8, HEX(0xEAF1FE));
+        if (i == sel) gfx_round_fill(g, m.x + 8, y + 2, m.w - 16, LAUNCHER_ROW_H - 4, 8, gfx_mix(HEX(0xFFFFFF), C_ACCENT, 26));
         const char *name, *detail;
         char run[LAUNCHER_QUERY_MAX + 8];
         if (r->kind == LAUNCHER_RUN) {

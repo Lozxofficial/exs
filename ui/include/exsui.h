@@ -47,6 +47,8 @@ void ui_clipboard_set(const char *text);
 char *ui_clipboard_get(void);
 // Asks the desktop to run a command (as the launcher does).
 void ui_launch(const char *command);
+// Tells the desktop that its settings files changed (what the Settings app does after saving).
+void ui_settings_changed(void);
 
 // --- windows ------------------------------------------------------------------------------
 

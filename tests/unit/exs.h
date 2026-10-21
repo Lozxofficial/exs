@@ -104,6 +104,11 @@ long exs_time(long *t);
 struct exs_tm *exs_gmtime_r(const long *t, struct exs_tm *tm);
 long exs_timegm(struct exs_tm *tm);
 size_t exs_strftime(char *buf, size_t size, const char *fmt, const struct exs_tm *tm);
+struct exs_tm *exs_localtime_r(const long *t, struct exs_tm *tm);
+long exs_mktime(struct exs_tm *tm);
+int exs___timezone_parse(const char *s, long *offset);
+extern long unit_clock_sec;
+extern const char *unit_usr_timezone, *unit_etc_timezone;
 
 /* user/pkg: sha256.c, inflate.c, tar.c */
 void exs_sha256(const void *data, size_t len, uint8_t out[32]);
@@ -165,6 +170,24 @@ char *kexs_strchr(const char *s, int c);
 #define launcher_remember exs_launcher_remember
 #define launcher_edit exs_launcher_edit
 #include "launcher.h"
+
+/* desktop/exsd/settings.c */
+#define settings_defaults exs_settings_defaults
+#define settings_parse_line exs_settings_parse_line
+#define settings_parse exs_settings_parse
+#define settings_format exs_settings_format
+#define settings_wallpaper_name exs_settings_wallpaper_name
+#define settings_wallpaper_label exs_settings_wallpaper_label
+#define settings_accent_name exs_settings_accent_name
+#define settings_accent_label exs_settings_accent_label
+#define settings_title_click_name exs_settings_title_click_name
+#define settings_placement_name exs_settings_placement_name
+#define settings_wallpaper_colors exs_settings_wallpaper_colors
+#define settings_accent_color exs_settings_accent_color
+#define settings_pointer_delta exs_settings_pointer_delta
+#define settings_clock_format exs_settings_clock_format
+#define settings_timezone_name exs_settings_timezone_name
+#include "settings.h"
 #include "exs_wire.h"
 
 /* kernel/net/netconf.c */

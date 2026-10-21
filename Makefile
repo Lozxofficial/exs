@@ -223,11 +223,14 @@ $(BUILD)/rootfs/bin/exsd: $(EXSD_OBJS) $(CRT0) $(UI_LIB) $(LIBC)
 
 $(DESKTOP_APPS): $(BUILD)/rootfs/bin/%: $(BUILD)/desktop/apps/%.o $(CRT0) $(UI_LIB) $(LIBC)
 	@mkdir -p $(dir $@)
-	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(filter $(PKG_LIB_OBJS),$^) $(UI_LIB) $(LIBC)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(filter $(PKG_LIB_OBJS) $(SETTINGS_OBJS),$^) $(UI_LIB) $(LIBC)
 
 # Package Maker builds and uploads packages with pkg's own code
 $(BUILD)/rootfs/bin/pkgmaker: $(PKG_LIB_OBJS)
 $(BUILD)/desktop/apps/pkgmaker.o: user/pkg/pkg.h
+# Settings reads and writes the settings files with exsd's own code
+SETTINGS_OBJS := $(BUILD)/desktop/exsd/settings.o $(BUILD)/desktop/exsd/settings_file.o
+$(BUILD)/rootfs/bin/settings: $(SETTINGS_OBJS)
 
 # --- packages and the repository ---
 

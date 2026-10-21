@@ -348,6 +348,25 @@ parents = ["HLR-LIBC-001", "HLR-TIME-001"]
 text = "strftime shall support the C11 conversions exs uses (a A b B d e H I j m M p S Y y and others) and return 0 when the result does not fit."
 code = ["libc/src/time.c:strftime"]
 
+[[req]]
+id = "LLR-LIBC-TIME-003"
+parents = ["HLR-LIBC-001", "HLR-TIME-002"]
+text = """__timezone_parse shall read a time zone "UTC", "GMT" or nothing, then optionally a sign and
+one or two digits of hours with an optional ":mm", or four digits hhmm, with blanks and a line
+break around it ignored, as seconds east of UTC; it shall return -1 and leave the offset
+alone for anything else and for offsets over 14 hours."""
+code = ["libc/src/time.c:__timezone_parse"]
+
+[[req]]
+id = "LLR-LIBC-TIME-004"
+parents = ["HLR-LIBC-001", "HLR-TIME-002"]
+text = """localtime_r and localtime shall move the time by the offset of /usr/etc/timezone, or else
+/etc/timezone, or by none when neither holds a time zone, read again at most once a second,
+setting tm_gmtoff and tm_zone ("UTC" or "UTC+hh:mm"); mktime shall be their inverse; strftime
+shall write %z as +hhmm or -hhmm and %Z as tm_zone."""
+code = ["libc/src/time.c:localtime_r", "libc/src/time.c:localtime", "libc/src/time.c:tz_current",
+        "libc/src/time.c:tz_read", "libc/src/time.c:mktime"]
+
 # --- pkg: integrity of packages (user/pkg) ----------------------------------
 
 [[req]]
@@ -624,3 +643,70 @@ text = """launcher_edit shall remove the last character of the search text on Ba
 printable ASCII character (32 to 126) when there is room for it and its terminating zero,
 returning whether the text changed."""
 code = ["desktop/exsd/launcher.c:launcher_edit"]
+
+# --- desktop: settings (desktop/exsd/settings.c) ------------------------------
+
+[[req]]
+id = "LLR-DESK-SET-001"
+parents = ["HLR-DESK-016", "HLR-DESK-017"]
+text = """settings_defaults shall set the Aurora wallpaper, the blue accent, the mark shown, snapping
+on, a title double click maximizing, cascaded windows, key repeat on, the Super key opening
+the launcher, pointer speed 5, right-handed buttons, classic scrolling and a 24-hour taskbar
+clock with the date and without seconds."""
+code = ["desktop/exsd/settings.c:settings_defaults"]
+
+[[req]]
+id = "LLR-DESK-SET-002"
+parents = ["HLR-DESK-016", "HLR-DESK-017"]
+text = """settings_parse_line shall apply a line "key = value", ignoring its line break, spaces and
+tabs around key and value and the case of both: on/yes/true/1 and off/no/false/0 for
+switches, a name of its table for choices, and one to three digits for pointer_speed, kept
+within 1 to 10; it shall return false and change nothing for comments, blank lines, lines
+without "=", unknown keys and values that don't fit."""
+code = ["desktop/exsd/settings.c:settings_parse_line", "desktop/exsd/settings.c:is", "desktop/exsd/settings.c:trim",
+        "desktop/exsd/settings.c:lower"]
+
+[[req]]
+id = "LLR-DESK-SET-003"
+parents = ["HLR-DESK-016", "HLR-DESK-017"]
+text = """settings_format shall write every setting as a line "key = value" in a fixed order, a choice
+out of range as its first value, into a buffer it always terminates, returning the length of
+the whole text; settings_parse shall apply every line of a text, the last one with or
+without a line break, returning how many applied, so that it reads back what settings_format
+wrote."""
+code = ["desktop/exsd/settings.c:settings_format", "desktop/exsd/settings.c:settings_parse"]
+
+[[req]]
+id = "LLR-DESK-SET-004"
+parents = ["HLR-DESK-016", "HLR-DESK-017"]
+text = """The name and label functions shall return the file name and the shown name of a wallpaper,
+accent, title click action or placement, and 0 out of range; settings_wallpaper_colors and
+settings_accent_color shall return a wallpaper's two gradient colours and an accent's
+colour, Aurora's and blue out of range."""
+code = ["desktop/exsd/settings.c:settings_wallpaper_name", "desktop/exsd/settings.c:settings_wallpaper_label",
+        "desktop/exsd/settings.c:settings_accent_name", "desktop/exsd/settings.c:settings_accent_label",
+        "desktop/exsd/settings.c:settings_title_click_name", "desktop/exsd/settings.c:settings_placement_name",
+        "desktop/exsd/settings.c:settings_wallpaper_colors", "desktop/exsd/settings.c:settings_accent_color"]
+
+[[req]]
+id = "LLR-DESK-SET-005"
+parents = ["HLR-DESK-017"]
+text = """settings_pointer_delta shall scale a mouse movement by speed/5 (speed kept within 1 to 10),
+rounded away from zero so any movement moves the pointer, then double it when the mouse
+moved more than 3 units and triple it past 10; speed 5 shall leave it as exsd moved it
+before."""
+code = ["desktop/exsd/settings.c:settings_pointer_delta"]
+
+[[req]]
+id = "LLR-DESK-SET-006"
+parents = ["HLR-DESK-017"]
+text = """settings_clock_format shall give the taskbar clock's strftime format: "%a %d %b  " when the
+date is shown, "%H:%M" or "%I:%M", ":%S" with seconds and " %p" for the 12-hour clock."""
+code = ["desktop/exsd/settings.c:settings_clock_format"]
+
+[[req]]
+id = "LLR-DESK-SET-007"
+parents = ["HLR-DESK-016", "HLR-TIME-002"]
+text = """settings_timezone_name shall name an offset of whole minutes east of UTC "UTC" when zero
+and "UTC+hh:mm" or "UTC-hh:mm" otherwise, which __timezone_parse reads back."""
+code = ["desktop/exsd/settings.c:settings_timezone_name"]

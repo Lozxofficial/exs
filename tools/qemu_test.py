@@ -395,7 +395,9 @@ def desktop(m, out, passed):
     m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
     m.pos = wait_for(m.log, "$ ", m.pos)
     m.run([("echo back in the console\n", "\nback in the console\n", "Ctrl+Alt+Backspace leaves the desktop"),
-           ("wc -c /picture.ppm\n", "806415", "Paint saves the picture as a PPM file")], passed)
+           ("wc -c /picture.ppm\n", "806415", "Paint saves the picture as a PPM file"),
+           ("date +%H:%M%Z\n", "UTC+01:00", "the time zone chosen in Settings applies to the local time"),
+           ("rm /usr/etc/timezone; date +%Z\n", "\nUTC\n", None)], passed)
 
 
 # The gallery's window is 560x440; the screen 1280x800 has a 42-pixel taskbar and
@@ -508,6 +510,7 @@ def launcher_and_apps(m, out, passed):
     launcher("echo launcher-run-ok | rev\n")  # no app called that: the Run row
     m.pos = wait_for(m.log, "ko-nur-rehcnual", m.pos)
     passed.append("the launcher runs a typed command")
+    settings(m, out, passed, launcher)
     launcher("hello pack\n")
     m.pos = wait_for(m.log, "\napps.d-entry-works", m.pos)
     passed.append("the launcher lists apps that packages add")
@@ -521,6 +524,32 @@ def launcher_and_apps(m, out, passed):
     time.sleep(1)
     m.screenshot(out, "launcher")
     m.keys("esc")
+    time.sleep(0.5)
+
+
+def settings(m, out, passed, launcher):
+    """Changes the wallpaper and the time zone in Settings from the keyboard.
+    The wallpaper goes back to Aurora so later screenshots look the same; the
+    time zone is checked with date once the desktop is closed."""
+    launcher("settings\n")
+    m.pos = wait_for(m.log, "settings: ready", m.pos)
+    time.sleep(0.5)
+    m.keys("right")  # the wallpaper picker has the keyboard: Aurora -> Sunset
+    m.pos = wait_for(m.log, "settings: wallpaper sunset", m.pos)
+    m.pos = wait_for(m.log, "exsd: settings: wallpaper sunset", m.pos)
+    passed.append("Settings changes the wallpaper and the desktop redraws with it")
+    time.sleep(1)
+    m.screenshot(out, "settings")
+    m.keys("left")
+    m.pos = wait_for(m.log, "exsd: settings: wallpaper aurora", m.pos)
+    for _ in range(3):  # Windows, Keyboard & Mouse, Date & Time
+        m.keys("ctrl", "tab")
+    m.pos = wait_for(m.log, "settings: page datetime", m.pos)
+    time.sleep(0.3)
+    m.keys("right")  # UTC -> UTC+01:00
+    m.pos = wait_for(m.log, "settings: timezone UTC+01:00", m.pos)
+    time.sleep(0.3)
+    m.keys("alt", "f4")
     time.sleep(0.5)
 
 
@@ -677,6 +706,7 @@ def config_static(m, out, passed, bins):
 
 
 AFTER_REBOOT = [
+    ("cat /usr/etc/desktop/settings\n", "wallpaper = aurora", "the settings are kept across a reboot"),
     ("pkg list\n", "hexdump", "installed packages are still there after a reboot"),
     ("calc 6*7\n", "\n42\n", "installed programs still run after a reboot"),
 ]
