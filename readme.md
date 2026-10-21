@@ -1,7 +1,7 @@
 # exs
 
 A from-scratch x86_64 operating system: our own UEFI bootloader, kernel, C
-library, package manager and desktop in C, with apps in C or Kotlin.
+library, package manager and desktop in C, with apps in C, Kotlin or Java.
 
 ![The exs desktop](screenshot-desktop.png)
 
@@ -390,6 +390,49 @@ The samples in `kotlin/samples/` are `calculator` (a desktop app), `khello`
 and `ktest` (which checks the runtime). `make kotlin` builds them all and
 then the system with them.
 
+### Java
+
+exs has its own Java 21 runtime: `pkg install java`, then
+
+```
+exs:/$ java Hello            # Hello.class in the current directory
+exs:/$ java -cp app.jar:lib com.example.Main
+exs:/$ java -jar app.jar     # runs the manifest's Main-Class
+```
+
+Compile on any machine with `javac --release 21` (or earlier releases) and
+copy the class files or jar over. It is not the JDK but a JVM written for exs
+(`java/vm/`, about 5,000 lines of C) and a compact class library written in
+Java (`java/lib/`). Programs using the language and these parts of the library
+print what they print on the JDK, to the digit:
+
+- The language: records, sealed types, pattern matching in `switch` and
+  `instanceof`, enums, lambdas and method references, text blocks, `var`,
+  generics, inner, local and anonymous classes, try-with-resources.
+- `java.lang` (strings, boxes, `Math`, `StringBuilder`, exceptions with stack
+  traces), `java.util` (the collections with the JDK's iteration order,
+  `Formatter`/`printf`, `Scanner`, `Random`, `Optional`, `BitSet`), streams and
+  collectors, `java.util.regex`, `java.math`, `java.io` and `java.nio.file`
+  (files, directories, standard input).
+- Uncaught exceptions and their stack traces, including the JDK's helpful
+  `NullPointerException` messages (`Cannot invoke "String.length()" because
+  "name" is null`).
+
+The JVM interprets bytecode. It has a mark-and-sweep garbage collector that
+finds roots conservatively, loads classes lazily from directories and jars,
+and implements the `invokedynamic` bootstraps javac uses (string concatenation,
+lambdas, record methods, pattern switches) natively. Options: `-cp`, `-jar`,
+`-D`, `-Xmx` (128 MB by default), `-Xss`, `-verbose:class|gc`, `-version`.
+
+Limits: one thread (`Thread.start` throws `UnsupportedOperationException`);
+`Class` has names, `forName` and type tests but no `Method` or `Field` reflection; no networking, no `java.time`, AWT or
+Swing; interpreted, so programs run several times slower than on the JDK.
+
+The class library is compiled by the host's `javac` (JDK 21 or later). Without
+one, the build leaves the `java` package out. `make java-test` runs the
+programs in `java/tests/` on the host build of the JVM and on the JDK and
+compares their output. The boot test runs them on exs as well.
+
 Known limits, to address as later steps need them: one CPU core; disk and USB
 I/O are polled; no USB hubs or hot-plug; no USB storage, so on real hardware
 the boot stick (and its repository) is not readable yet; networking is
@@ -474,12 +517,13 @@ way as `exs.img`.
 | `desktop/exsd/` | the window server: compositing, window management, taskbar, menu |
 | `desktop/apps/` | desktop apps (one `.c` file each) |
 | `kotlin/` | Kotlin: the `exs.ui` bindings, the Gradle plugin, sample apps |
+| `java/` | Java: the JVM (`vm/`), the class library (`lib/`) and test programs (`tests/`) |
 | `exs.conf` | build settings: host name, package repositories, network (see "Configuration") |
 | `rootfs/` | extra files copied into the initrd (the build adds the `/etc` files from `exs.conf`) |
 | `cert/` | DO-178C life cycle data: plans, requirements, gap analysis, problem reports, verification records |
 | `tests/unit/` | host unit tests of libc, pkg and kernel code, by low-level requirement |
 | `cov/` | coverage support for `make COVERAGE=1` builds (`/dev/cov` record format, raw profile writer) |
-| `tools/` | font generator, GPT image maker, configuration writer (`genconfig.py`) and its tests, repository builder (`mkrepo.py`), the package server (`pkgserver.py`) and its tests, QEMU boot test, `exs-ld` (links Kotlin/Native programs), coverage and traceability reports (`covreport.py`, `trace.py`) |
+| `tools/` | font generator, GPT image maker, configuration writer (`genconfig.py`) and its tests, repository builder (`mkrepo.py`), the package server (`pkgserver.py`) and its tests, QEMU boot test, `exs-ld` (links Kotlin/Native programs), `mkjar.py` and `java_test.py` (Java), coverage and traceability reports (`covreport.py`, `trace.py`) |
 
 Memory layout after boot: the kernel runs at `0xFFFFFFFF80000000`, all physical
 memory is mapped at `0xFFFF800000000000`, and low memory is still identity

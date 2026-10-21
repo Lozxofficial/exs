@@ -7,6 +7,8 @@
 // inflate.c: gzip decompression. Returns a malloc'd buffer, or 0 with a
 // message in *err.
 uint8_t *gunzip(const uint8_t *in, size_t in_len, size_t *out_len, const char **err);
+// The same for a raw DEFLATE stream (RFC 1951), as in zip and jar files.
+uint8_t *inflate(const uint8_t *in, size_t in_len, size_t *out_len, const char **err);
 
 // sha256.c
 void sha256(const void *data, size_t len, uint8_t out[32]);

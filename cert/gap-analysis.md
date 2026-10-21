@@ -38,10 +38,10 @@ Legend: **Met** — evidence exists and is produced by `make verify`.
 
 | Objective | Status | Evidence / gap |
 |---|---|---|
-| HLRs developed | Met for present features | 44 HLRs in [requirements/hlr.toml](requirements/hlr.toml), each traced to boot-test checks. |
+| HLRs developed | Met for present features | 68 HLRs in [requirements/hlr.toml](requirements/hlr.toml), each traced to boot-test checks. |
 | Derived HLRs to safety assessment | Outside | No safety assessment exists. |
 | Architecture developed | Partly | `readme.md` and the design comment at the top of each source file; no architecture document with data and control flows. |
-| LLRs developed | Partly | 84 LLRs ([requirements/llr.toml](requirements/llr.toml)) for libc (string, stdlib, printf, scanf, malloc, math, time and time zones), pkg (sha256, inflate, tar), kernel/lib, kernel/net/netconf, exsd's window geometry (desktop/exsd/layout.c), the launcher's model (desktop/exsd/launcher.c) and the desktop settings (desktop/exsd/settings.c). **Missing for:** the kernel proper (memory, scheduler, processes, syscalls, VFS, FAT, drivers, network stack), the shell, pkg's command logic and HTTP client, the UI toolkit, the rest of exsd (input handling, focus, compositing, the launcher menu's drawing) and the apps, the UEFI loader. |
+| LLRs developed | Partly | 85 LLRs ([requirements/llr.toml](requirements/llr.toml)) for libc (string, stdlib, printf, scanf, malloc, math, time and time zones), pkg (sha256, inflate including raw DEFLATE for jars, tar), kernel/lib, kernel/net/netconf, exsd's window geometry (desktop/exsd/layout.c), the launcher's model (desktop/exsd/launcher.c) and the desktop settings (desktop/exsd/settings.c). **Missing for:** the kernel proper (memory, scheduler, processes, syscalls, VFS, FAT, drivers, network stack), the shell, pkg's command logic and HTTP client, the UI toolkit, the rest of exsd (input handling, focus, compositing, the launcher menu's drawing) and the apps, the UEFI loader, the JVM (java/vm) and the Java class library (java/lib), which are verified against the JDK by `make java-test` and the boot test. |
 | Source code developed | Met | The repository. |
 | Executable object code and parameter data | Met | `make`, `make img`, `make iso`; no parameter data items. |
 
@@ -76,9 +76,9 @@ Legend: **Met** — evidence exists and is produced by `make verify`.
 
 | Objective | Status | Evidence / gap |
 |---|---|---|
-| Complies with HLRs | Met for present HLRs | 85 boot-test checks (88 with the Kotlin samples), all passing; requirement-based. |
+| Complies with HLRs | Met for present HLRs | 115 boot-test checks (10 more with the Java runtime, 3 more with the Kotlin samples), all passing; requirement-based. |
 | Robust with HLRs | Partly | Robustness HLRs: faulting program, unknown command, missing file and directory, closed pipe, unknown package, damaged package, unreachable server. Missing: full disks, corrupt filesystems, malformed network packets, resource exhaustion in the kernel. |
-| Complies with LLRs | Met for LLR-covered units | 61 unit tests. |
+| Complies with LLRs | Met for LLR-covered units | 108 unit tests. |
 | Robust with LLRs | Met for LLR-covered units | Overflow, truncation, corruption fuzzing, allocation failure. |
 | Compatible with target computer | Partly | Executable tested on emulated hardware only (deviation recorded in the SVP); unit tests run the same source on the host. |
 
@@ -88,7 +88,7 @@ Legend: **Met** — evidence exists and is produced by `make verify`.
 |---|---|---|---|
 | Test procedures correct | A-D | Partly | Test procedures are code; reviewed through pull requests only. |
 | Test results correct, discrepancies explained | A-D | Met | Results JSON per run; failures fail `make verify`; defects become [problem reports](problem-reports.md). |
-| HLR coverage achieved | A-D | Met | Every HLR has passing tests except HLR-BOOT-003 (PS/2, run by `make test-ps2`), HLR-NET-004 (run by `make test-server`), HLR-KT-001 (needs `make kotlin`), and HLR-NET-005 and HLR-CFG-001 to -003, whose non-default settings are booted by `make test-config` (the default settings are in the `make verify` boot). |
+| HLR coverage achieved | A-D | Met | Every HLR has passing tests except HLR-BOOT-003 (PS/2, run by `make test-ps2`), HLR-NET-004 (run by `make test-server`), HLR-KT-001 (needs `make kotlin`), HLR-JAVA-001 and -002 (need javac 21 or later on the host, which builds the class library; the JVM is also checked against the JDK by `make java-test`), and HLR-NET-005 and HLR-CFG-001 to -003, whose non-default settings are booted by `make test-config` (the default settings are in the `make verify` boot). |
 | LLR coverage achieved | A-C | Met for existing LLRs | Every LLR has passing unit tests. |
 | **Statement coverage** | A-C | **Not met** | Combined unit + system statement coverage 68.1% (12996 of 19089 lines; unit tests alone 88.0% of the units they test, boot test alone 65.4%) (see the record). DAL C needs 100% or each uncovered statement resolved (missing test, missing requirement, dead or deactivated code). The UEFI loader is not instrumented. |
 | Decision coverage | A-B | Not required at C | Measured: 51.3%. |

@@ -1,0 +1,23 @@
+first: hello there
+sum: 100
+rest chars: 13
+[alpha, beta, gamma] true 17 true data.txt 7
+row 0|row 1|row 2
+7 seven 3.5
+cafebabe -2 2.718281828459045 héllo true -1
+29 -54 [-54, -2, -70, -66]
+7 ünï42 ü [-61, -87, -30, -126, -84] 1
+[, a, a/b, a/b/c, a/b/c/deep.txt, a/moved.txt, bin, data.txt, lines.txt, out.txt, pw.txt]
+[a, bin, data.txt, lines.txt, out.txt, pw.txt]
+NSFE missing
+FNFE true
+[a, bin, data.txt, lines.txt, out.txt, pw.txt] 17 true false
+/usr/bin/java /usr/lib/../bin/. 6 lib a/b/c false true true
+cleaned false
+[captured line] [from setIn]
+Exception in thread "main" java.lang.NullPointerException: Cannot invoke "java.util.Map.size()" because "<local1>" is null
+	at Io.deep(Io.java:98)
+	at Io.deep(Io.java:100)
+	at Io.deep(Io.java:100)
+	at Io.deep(Io.java:100)
+	at Io.main(Io.java:92)

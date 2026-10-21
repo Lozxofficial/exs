@@ -604,3 +604,37 @@ kind = "functional"
 tests = ["a Kotlin/Native program runs", "the Kotlin runtime: exceptions, garbage collection, workers",
          "a Kotlin desktop app (exs.ui) takes keyboard input"]
 note = "These checks run only when the Kotlin samples are built (make kotlin)."
+
+# --- Java --------------------------------------------------------------------
+
+[[req]]
+id = "HLR-JAVA-001"
+title = "Java programs"
+text = """pkg install java shall install a Java 21 runtime (java/vm, java/lib) whose java command
+runs class files and jars compiled for Java 21 and earlier, and such programs using the
+language (records, sealed types, pattern switches, lambdas, text blocks) and the class
+library it provides (collections, streams, Formatter, regular expressions, Scanner,
+BigInteger and BigDecimal, files and standard input) shall print what they print on the
+JDK, uncaught exceptions included."""
+kind = "functional"
+tests = ["pkg installs Java", "java -version", "a Java 21 program runs on exs",
+         "Java: records, var and streams print what the JDK prints",
+         "Java: sealed types, pattern switches, text blocks and numbers",
+         "Java: collections, lambdas and streams",
+         "Java: Formatter, regular expressions, Scanner and big numbers",
+         "Java: classes, exceptions and garbage collection",
+         "Java: standard input, files and an uncaught exception"]
+verification = ["make java-test"]
+note = """These checks run when the host has javac 21 or later, which builds the class library.
+make java-test runs the same programs, and one more (Algo), on the host build of the JVM
+and on the JDK and compares their output. One thread only: Thread.start throws
+UnsupportedOperationException."""
+
+[[req]]
+id = "HLR-JAVA-002"
+title = "Java errors"
+text = """java shall report a main class it cannot find, and a program's uncaught exception (with
+the JDK's message, helpful NullPointerException messages included, and stack trace),
+and exit with status 1 without affecting the system."""
+kind = "robustness"
+tests = ["java reports a missing main class", "Java: standard input, files and an uncaught exception"]

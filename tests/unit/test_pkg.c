@@ -66,6 +66,34 @@ TEST(gunzip_header_fields, "LLR-PKG-GZ-002") {
     exs_free(out);
 }
 
+/* a gzip file without its 10-byte header and 8-byte trailer is a raw DEFLATE
+   stream, as zip and jar files hold */
+static void check_inflate(const uint8_t *gz, size_t len, const uint8_t *want, size_t want_len) {
+    const char *err = 0;
+    size_t out_len = 0;
+    uint8_t *out = exs_inflate(gz + 10, len - 18, &out_len, &err);
+    if (!out) check_fail(__FILE__, __LINE__, "inflate failed: %s", err ? err : "?");
+    CHECK_EQ(out_len, want_len);
+    CHECK_MEM(out, want, want_len);
+    exs_free(out);
+}
+
+TEST(inflate_raw_deflate, "LLR-PKG-GZ-004") {
+    check_inflate(GZ_DYNAMIC, sizeof GZ_DYNAMIC, TEXT, sizeof TEXT);
+    check_inflate(GZ_STORED, sizeof GZ_STORED, TEXT, 3000);
+    check_inflate(GZ_FIXED, sizeof GZ_FIXED, (const uint8_t *)"abcabcabcabc hello hello hello", 30);
+    const char *err = 0;
+    size_t n;
+    uint8_t buf[sizeof GZ_DYNAMIC];
+    exs_memcpy(buf, GZ_DYNAMIC, sizeof buf);
+    buf[10] |= 6; /* reserved block type 3 */
+    CHECK(exs_inflate(buf + 10, sizeof buf - 18, &n, &err) == 0);
+    CHECK(err && !strcmp(err, "corrupt compressed data"));
+    err = 0; /* cut short: the stream runs out */
+    CHECK(exs_inflate(GZ_DYNAMIC + 10, (sizeof GZ_DYNAMIC - 18) / 2, &n, &err) == 0);
+    CHECK(err != 0);
+}
+
 static int gunzip_rejects(const uint8_t *gz, size_t len, const char *want_err) {
     const char *err = 0;
     size_t n;

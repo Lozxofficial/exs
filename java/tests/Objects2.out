@@ -1,0 +1,40 @@
+static-init Animal(rex) describe:woof(null) Dog breed=mutt Animal(tom) describe:meow Animal(bit) describe:yip+woof(null) Dog breed=mutt Animal(ace) describe:woof(null) Dog breed=mutt 
+[Dog[ace], Puppy[bit], Dog[rex], Cat[tom]] 4 Cat[tom] 9
+woof(lab) true -; yip+woof(pup) true -; woof(mutt) true -; meow false tom; 
+dcba d c cba z
+caught empty
+37
+11 0 6 0 null 3
+ok 1
+ok 2
+too big: 3 code=3 Objects2$MyException: too big: 3
+too big: 4 code=4 Objects2$MyException: too big: 4
+2 1 true
+open r1
+open r2
+close r2
+close r1
+body suppressed=[java.lang.IllegalStateException: close failed r2, java.lang.IllegalStateException: close failed r1]
+SOE true
+java.lang.ArrayStoreException: java.lang.Integer
+java.lang.NegativeArraySizeException: -1
+java.lang.Error: custom error
+wrapped <- first
+main Objects2 true
+java.lang.Exception: trace me / at Objects2.main(Objects2.java:163)
+(k, 1) (k, [x]) 2 true
+wrapped to red
+{GREEN=1} 1 [RED, GREEN, BLUE]
+No enum constant Objects2.Color.PINK
+false true true true
+false true false true true
+1 99 2 3 7 3 acd cd int[] [[I
+6.5 sq=256.0 neg=-16.0 sqrt=4.0 
+12 2
+20001188890 200 50000 40587 349993
+100000 d -1247777648
+true true true
+true true true dflt true 1
+must not be null
+nil true 0 true else 2
+to stderr

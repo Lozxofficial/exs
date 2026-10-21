@@ -114,6 +114,7 @@ extern const char *unit_usr_timezone, *unit_etc_timezone;
 void exs_sha256(const void *data, size_t len, uint8_t out[32]);
 void exs_sha256_hex(const void *data, size_t len, char out[65]);
 uint8_t *exs_gunzip(const uint8_t *in, size_t in_len, size_t *out_len, const char **err);
+uint8_t *exs_inflate(const uint8_t *in, size_t in_len, size_t *out_len, const char **err);
 struct exs_tar_entry {
     char path[256];
     char type;
