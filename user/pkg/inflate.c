@@ -154,6 +154,31 @@ static int dynamic(struct in *s, struct out *o) {
     return codes(s, o, &lit, &dist);
 }
 
+// The DEFLATE blocks from s->p on, into o; -1 on corrupt data.
+static int blocks(struct in *s, struct out *o) {
+    int last, r = 0;
+    do {
+        last = getbits(s, 1);
+        int type = getbits(s, 2);
+        if (type == 0) { // stored: byte aligned length, then raw bytes
+            s->bits = 0;
+            s->nbits = 0;
+            if (s->end - s->p < 4) return -1;
+            uint16_t n = s->p[0] | s->p[1] << 8, nn = s->p[2] | s->p[3] << 8;
+            s->p += 4;
+            if ((uint16_t)~n != nn || s->end - s->p < n) return -1;
+            for (int i = 0; i < n && !r; i++) r = put(o, *s->p++);
+        } else if (type == 1) {
+            r = fixed(s, o);
+        } else if (type == 2) {
+            r = dynamic(s, o);
+        } else {
+            r = -1;
+        }
+    } while (!last && !r && !s->overrun);
+    return r;
+}
+
 uint32_t crc32(const uint8_t *p, size_t n) {
     static uint32_t table[256];
     if (!table[1])
@@ -188,32 +213,7 @@ uint8_t *gunzip(const uint8_t *in, size_t len, size_t *out_len, const char **err
     }
     struct in s = {in + pos, in + len - 8, 0, 0, 0};
     struct out o = {0, 0, 0};
-    int last, r = 0;
-    do {
-        last = getbits(&s, 1);
-        int type = getbits(&s, 2);
-        if (type == 0) { // stored: byte aligned length, then raw bytes
-            s.bits = 0;
-            s.nbits = 0;
-            if (s.end - s.p < 4) {
-                r = -1;
-                break;
-            }
-            uint16_t n = s.p[0] | s.p[1] << 8, nn = s.p[2] | s.p[3] << 8;
-            s.p += 4;
-            if ((uint16_t)~n != nn || s.end - s.p < n) {
-                r = -1;
-                break;
-            }
-            for (int i = 0; i < n && !r; i++) r = put(&o, *s.p++);
-        } else if (type == 1) {
-            r = fixed(&s, &o);
-        } else if (type == 2) {
-            r = dynamic(&s, &o);
-        } else {
-            r = -1;
-        }
-    } while (!last && !r && !s.overrun);
+    int r = blocks(&s, &o);
     const uint8_t *t = in + len - 8;
     uint32_t want_crc = t[0] | t[1] << 8 | t[2] << 16 | (uint32_t)t[3] << 24;
     uint32_t want_len = t[4] | t[5] << 8 | t[6] << 16 | (uint32_t)t[7] << 24;
@@ -225,6 +225,18 @@ uint8_t *gunzip(const uint8_t *in, size_t len, size_t *out_len, const char **err
     }
     if (r || s.overrun) {
         free(o.buf);
+        return 0;
+    }
+    *out_len = o.len;
+    return o.buf ? o.buf : malloc(1);
+}
+
+uint8_t *inflate(const uint8_t *in, size_t len, size_t *out_len, const char **err) {
+    struct in s = {in, in + len, 0, 0, 0};
+    struct out o = {0, 0, 0};
+    if (blocks(&s, &o) || s.overrun) {
+        free(o.buf);
+        *err = "corrupt compressed data";
         return 0;
     }
     *out_len = o.len;
