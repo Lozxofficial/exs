@@ -251,6 +251,20 @@ returns to the text console.
   not installed are left out. The matching, rows and scrolling are in
   `desktop/exsd/launcher.c`, unit-tested on the host.
 
+- **Settings** changes the desktop while you watch: the wallpaper (Aurora,
+  Sunset, Forest, Ocean, Graphite) and accent colour, window snapping, what
+  a double click on a title bar does and where new windows open, key repeat
+  and the Super key, mouse speed, left-handed buttons and natural scrolling,
+  the time zone and the taskbar clock (24-hour, seconds, date); Display and
+  About show the screen, the system, memory and uptime. Every change is
+  saved at once to `/usr/etc/desktop/settings` (on the EXSDATA disk, so it
+  survives reboots; the defaults are in `/etc/desktop/settings`) and exsd
+  reads it again. The time zone goes to `/usr/etc/timezone`, which libc's
+  `localtime` follows, so `date`, `ls -l`, the Clock and the Calendar show
+  local time too (`date -u` for UTC). Ctrl+Tab moves between the pages.
+
+  ![Settings](screenshot-settings.png)
+
 - **exsd** is the window server and window manager in one process. It takes
   over the framebuffer (`/dev/fb0`) and input (`/dev/events`), composites
   windows with drop shadows over the wallpaper, draws title bars, the
@@ -290,7 +304,7 @@ returns to the text console.
 - **Apps:** Terminal (VT100/xterm, colours, scrollback, selection copies,
   middle click pastes), Files (browse, open, make, rename and delete), Text
   Editor (Ctrl+S, Ctrl+O, Ctrl+N), System Monitor (CPU and memory graphs,
-  per-process CPU and memory, End process), Software (browse, search,
+  per-process CPU and memory, End process), Settings (above), Software (browse, search,
   install, update and remove packages with `pkg`), Clock (clock face,
   stopwatch with laps, countdown timer), Calendar (month view, ISO weeks,
   keyboard navigation), Paint (brush, line, rectangle, ellipse, fill and

@@ -2,6 +2,7 @@
 // taskbar, the launcher menu (menu.c) and the pointer. Only damaged rectangles are
 // redrawn into the back buffer and copied to video memory.
 #include "exsd.h"
+#include "settings_file.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,15 +67,17 @@ enum hit hit_test(struct window *w, int x, int y) {
 // --- wallpaper ------------------------------------------------------------------------
 
 static void make_wallpaper(void) {
-    S.wallpaper = malloc((size_t)S.width * S.height * 4);
+    if (!S.wallpaper) S.wallpaper = malloc((size_t)S.width * S.height * 4);
     struct gfx g;
     gfx_init(&g, S.wallpaper, S.width, S.height, S.width);
-    // a diagonal blend from deep blue to violet, lit from the upper left
+    uint32_t from, to;
+    settings_wallpaper_colors(S.set.wallpaper, &from, &to);
+    // a diagonal blend between the wallpaper's two colours, lit from the upper left
     for (int y = 0; y < S.height; y++) {
         uint32_t *row = &S.wallpaper[(long)y * S.width];
         for (int x = 0; x < S.width; x++) {
             int t = (x * 160 / S.width) + (y * 95 / S.height);
-            uint32_t c = gfx_mix(HEX(0x17357A), HEX(0x4B2A86), t > 255 ? 255 : t);
+            uint32_t c = gfx_mix(from, to, t > 255 ? 255 : t);
             long dx = x - S.width / 5, dy = y - S.height / 6;
             long d = (dx * dx + dy * dy) / ((long)S.width * S.width / 900 + 1);
             int glow = d < 240 ? (240 - (int)d) / 6 : 0;
@@ -88,6 +91,7 @@ static void make_wallpaper(void) {
         gfx_round_outline(&g, cx - r, cy - r, 2 * r, 2 * r, r, RGBA(255, 255, 255, 18 - i * 3));
         gfx_round_outline(&g, cx - r + 1, cy - r + 1, 2 * r - 2, 2 * r - 2, r - 1, RGBA(255, 255, 255, 10 - i * 2));
     }
+    if (!S.set.wallpaper_mark) return;
     const char *mark = "exs";
     int tw = gfx_text_width(&ui_font_large, mark);
     gfx_text(&g, S.width - tw - 28, S.height - TASKBAR_H - 24, &ui_font_large, mark, RGBA(255, 255, 255, 70));
@@ -270,10 +274,23 @@ bool update_clock(void) {
     struct tm tm;
     localtime_r(&t, &tm);
     char buf[32];
-    strftime(buf, sizeof(buf), "%a %d %b  %H:%M", &tm);
+    if (!S.clock_format[0]) settings_clock_format(&S.set, S.clock_format, sizeof(S.clock_format));
+    strftime(buf, sizeof(buf), S.clock_format, &tm);
     if (!strcmp(buf, S.clock)) return false;
     strcpy(S.clock, buf);
     return true;
+}
+
+void settings_reload(void) {
+    struct desk_settings old = S.set;
+    settings_load(&S.set);
+    fprintf(stderr, "exsd: settings: wallpaper %s, accent %s, snap %s\n", settings_wallpaper_name(S.set.wallpaper),
+            settings_accent_name(S.set.accent), S.set.snap ? "on" : "off");
+    if (old.wallpaper != S.set.wallpaper || old.wallpaper_mark != S.set.wallpaper_mark) make_wallpaper();
+    settings_clock_format(&S.set, S.clock_format, sizeof(S.clock_format));
+    S.clock[0] = 0;
+    update_clock();
+    damage_all(); // the accent is all over the desktop
 }
 
 void draw_logo(struct gfx *g, int x, int y, int size) {
@@ -318,8 +335,8 @@ struct gfx_rect snap_preview_rect(void) {
 static void draw_snap_preview(struct gfx *g) {
     struct gfx_rect r = snap_preview_rect();
     if (r.w <= 16 || r.h <= 16) return;
-    gfx_round_fill(g, r.x + 8, r.y + 8, r.w - 16, r.h - 16, 12, RGBA(59, 130, 246, 60));
-    gfx_round_outline(g, r.x + 8, r.y + 8, r.w - 16, r.h - 16, 12, RGBA(191, 219, 254, 210));
+    gfx_round_fill(g, r.x + 8, r.y + 8, r.w - 16, r.h - 16, 12, (C_ACCENT & 0xFFFFFF) | 60u << 24);
+    gfx_round_outline(g, r.x + 8, r.y + 8, r.w - 16, r.h - 16, 12, (gfx_lighten(C_ACCENT, 140) & 0xFFFFFF) | 210u << 24);
 }
 
 // --- Alt+Tab switcher -----------------------------------------------------------------
@@ -374,8 +391,8 @@ static void draw_switcher(struct gfx *g) {
         int cx = p.x + SW_PAD + (i % cols) * (SW_CARD_W + SW_GAP);
         int cy = p.y + SW_PAD + (i / cols) * (SW_CARD_H + SW_GAP);
         if (i == S.switcher_sel) {
-            gfx_round_fill(g, cx, cy, SW_CARD_W, SW_CARD_H, 10, RGBA(59, 130, 246, 70));
-            gfx_round_outline(g, cx, cy, SW_CARD_W, SW_CARD_H, 10, HEX(0x60A5FA));
+            gfx_round_fill(g, cx, cy, SW_CARD_W, SW_CARD_H, 10, (C_ACCENT & 0xFFFFFF) | 70u << 24);
+            gfx_round_outline(g, cx, cy, SW_CARD_W, SW_CARD_H, 10, gfx_lighten(C_ACCENT, 40));
         }
         draw_thumbnail(g, w, (struct gfx_rect){cx + 8, cy + 8, SW_CARD_W - 16, SW_THUMB_H});
         int base = cy + 8 + SW_THUMB_H + 24;

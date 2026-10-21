@@ -12,7 +12,7 @@ static const char *kind(mode_t m) {
 
 static void when(const char *label, time_t t) {
     char buf[32] = "-";
-    if (t > 0) strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", gmtime(&t));
+    if (t > 0) strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", localtime(&t));
     printf("%s: %s\n", label, buf);
 }
 
