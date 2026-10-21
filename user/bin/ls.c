@@ -26,7 +26,7 @@ static void show(const char *dir, const char *name, int type) {
     perms[9] = 0;
     char when[32] = "";
     time_t t = st.st_mtime;
-    if (t > 86400 * 365) strftime(when, sizeof(when), "%Y-%m-%d %H:%M", gmtime(&t));
+    if (t > 86400 * 365) strftime(when, sizeof(when), "%Y-%m-%d %H:%M", localtime(&t));
     printf("%c%s %8ld %16s  %s%s\033[0m\n", kind, perms, (long)st.st_size, when, color, name);
 }
 

@@ -30,3 +30,7 @@ struct tm *localtime_r(const time_t *t, struct tm *out);
 size_t strftime(char *buf, size_t size, const char *fmt, const struct tm *tm);
 char *asctime(const struct tm *tm);
 char *ctime(const time_t *t);
+// exs: reads a time zone as /usr/etc/timezone and /etc/timezone hold it ("UTC",
+// "UTC+02:00", "GMT-5", "+0530"; at most 14 hours either way) into offset,
+// seconds east of UTC. 0, or -1 if s is not one.
+int __timezone_parse(const char *s, long *offset);

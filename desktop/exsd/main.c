@@ -4,6 +4,7 @@
 // Usage: exsd [command]   the command (default "terminal") starts with the desktop.
 // Ctrl+Alt+Backspace or "Log out" in the launcher returns to the console.
 #include "exsd.h"
+#include "settings_file.h"
 #include <errno.h>
 #include <exs/fb.h>
 #include <exs/input.h>
@@ -228,6 +229,7 @@ static void handle(struct client *c, const struct wire_header *h) {
         client_send(c, r, r->hdr.size);
         break;
     }
+    case MSG_SETTINGS_CHANGED: settings_reload(); break;
     case MSG_LAUNCH: {
         const struct wire_launch *m = (const void *)h;
         if (h->size < sizeof(*m)) break;
@@ -319,6 +321,7 @@ int main(int argc, char **argv) {
     }
     S.px = S.width / 2;
     S.py = S.height / 2;
+    settings_load(&S.set);
     compose_init();
     compose();
     fprintf(stderr, "exsd: ready, %dx%d\n", S.width, S.height);

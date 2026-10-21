@@ -6,12 +6,13 @@
 #include "exs_wire.h"
 #include "launcher.h"
 #include "layout.h"
+#include "settings.h"
 
 #define SHADOW 14 // extra pixels a window's shadow may touch on each side
 #define MAX_DAMAGE 32
 #define SWITCHER_MAX 16 // windows the Alt+Tab switcher shows
 
-#define C_ACCENT HEX(0x3B82F6)
+#define C_ACCENT settings_accent_color(S.set.accent)
 #define C_MENU_BG HEX(0xFFFFFF)
 
 // what menu_item_at finds, besides a row of the launcher
@@ -60,6 +61,8 @@ struct server {
     int fb_shift[3];
     struct gfx screen;    // back buffer
     uint32_t *wallpaper;
+    struct desk_settings set; // settings.h: what the Settings app chose
+    char clock_format[40];
 
     struct window *windows; // bottom to top
     struct window *focus;
@@ -125,6 +128,7 @@ struct gfx_rect taskbar_rect(void);
 struct gfx_rect switcher_rect(void);
 struct gfx_rect snap_preview_rect(void);
 bool update_clock(void);
+void settings_reload(void); // reads the settings files again and redraws what they change
 void draw_logo(struct gfx *g, int x, int y, int size);
 
 // menu.c: the launcher

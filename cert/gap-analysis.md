@@ -17,7 +17,7 @@ Legend: **Met** — evidence exists and is produced by `make verify`.
 | A-1 Planning | Partly | Plans exist; not agreed with an authority; no independent review |
 | A-2 Development | Partly | HLRs cover user-visible behaviour; LLRs exist only for libc, pkg integrity code and the kernel string library |
 | A-3 HLR verification | Partly | Traceability and verifiability checked by tool; compliance with system requirements is Outside (there are none) |
-| A-4 LLR and architecture verification | Partly | No architecture document beyond file headers; no LLRs for the kernel, drivers, shell, pkg logic, or the desktop beyond exsd's window geometry and launcher |
+| A-4 LLR and architecture verification | Partly | No architecture document beyond file headers; no LLRs for the kernel, drivers, shell, pkg logic, or the desktop beyond exsd's window geometry, launcher and settings |
 | A-5 Source code verification | Partly | Code→LLR trace for LLR-covered units only; no coding-standard checker |
 | A-6 Testing of the executable | Partly | HLR normal and robustness tests on emulated hardware; LLR tests for covered units |
 | A-7 Verification of verification | Partly | Statement coverage below 100% with no resolution of the rest; data and control coupling not analysed |
@@ -41,7 +41,7 @@ Legend: **Met** — evidence exists and is produced by `make verify`.
 | HLRs developed | Met for present features | 44 HLRs in [requirements/hlr.toml](requirements/hlr.toml), each traced to boot-test checks. |
 | Derived HLRs to safety assessment | Outside | No safety assessment exists. |
 | Architecture developed | Partly | `readme.md` and the design comment at the top of each source file; no architecture document with data and control flows. |
-| LLRs developed | Partly | 75 LLRs ([requirements/llr.toml](requirements/llr.toml)) for libc (string, stdlib, printf, scanf, malloc, math, time), pkg (sha256, inflate, tar), kernel/lib, kernel/net/netconf, exsd's window geometry (desktop/exsd/layout.c) and the launcher's model (desktop/exsd/launcher.c). **Missing for:** the kernel proper (memory, scheduler, processes, syscalls, VFS, FAT, drivers, network stack), the shell, pkg's command logic and HTTP client, the UI toolkit, the rest of exsd (input handling, focus, compositing, the launcher menu's drawing) and the apps, the UEFI loader. |
+| LLRs developed | Partly | 84 LLRs ([requirements/llr.toml](requirements/llr.toml)) for libc (string, stdlib, printf, scanf, malloc, math, time and time zones), pkg (sha256, inflate, tar), kernel/lib, kernel/net/netconf, exsd's window geometry (desktop/exsd/layout.c), the launcher's model (desktop/exsd/launcher.c) and the desktop settings (desktop/exsd/settings.c). **Missing for:** the kernel proper (memory, scheduler, processes, syscalls, VFS, FAT, drivers, network stack), the shell, pkg's command logic and HTTP client, the UI toolkit, the rest of exsd (input handling, focus, compositing, the launcher menu's drawing) and the apps, the UEFI loader. |
 | Source code developed | Met | The repository. |
 | Executable object code and parameter data | Met | `make`, `make img`, `make iso`; no parameter data items. |
 

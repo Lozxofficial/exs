@@ -78,7 +78,10 @@ void wm_place(struct window *w) {
     } else if ((w->flags & WIN_DIALOG) && w->parent) {
         w->x = w->parent->x + (w->parent->w - w->w) / 2;
         w->y = w->parent->y + (w->parent->h - w->h) / 2;
-    } else if (w->x < 0 || w->y < 0) {
+    } else if ((w->x < 0 || w->y < 0) && S.set.placement == PLACE_CENTER) {
+        w->x = (work.w - w->w) / 2;
+        w->y = (work.h - w->h - deco) / 2 + deco;
+    } else if (w->x < 0 || w->y < 0) { // cascaded down from the middle
         int step = (placed++ % 8) * 32;
         w->x = (work.w - w->w) / 2 - 96 + step;
         w->y = (work.h - w->h - deco) / 2 + deco - 64 + step;
@@ -218,7 +221,7 @@ static void drag_update(bool final) {
         struct gfx_rect r = {S.drag_start.x + dx, S.drag_start.y + dy, w->w, w->h};
         r = layout_place_moved(r, S.width, S.height);
         w->x = r.x, w->y = r.y;
-        enum snap z = (w->flags & WIN_RESIZABLE) ? layout_snap_zone(S.px, S.py, S.width, S.height) : SNAP_NONE;
+        enum snap z = (w->flags & WIN_RESIZABLE) && S.set.snap ? layout_snap_zone(S.px, S.py, S.width, S.height) : SNAP_NONE;
         if (z != S.snap_preview) {
             damage_snap_preview();
             S.snap_preview = z;
@@ -359,8 +362,10 @@ static void left_press(void) {
         break;
     case HIT_TITLE: {
         uint64_t t = now_ms();
-        if (S.last_click_win == w && t - S.last_click_ms < 400 && !S.alt_down) {
-            wm_snap(w, w->snap == SNAP_NONE ? SNAP_MAX : SNAP_NONE);
+        bool dbl = S.last_click_win == w && t - S.last_click_ms < 400 && !S.alt_down;
+        if (dbl && S.set.title_click != TITLE_CLICK_NOTHING) { // a double click (nothing: the second one drags)
+            if (S.set.title_click == TITLE_CLICK_MINIMIZE) wm_minimize(w);
+            else wm_snap(w, w->snap == SNAP_NONE ? SNAP_MAX : SNAP_NONE);
             S.last_click_win = 0;
             break;
         }
@@ -482,6 +487,7 @@ static void show_desktop(void) {
 }
 
 static void key(const struct exs_input_event *e) {
+    if (e->value == 2 && !S.set.key_repeat) return; // a key held down, with repeating turned off
     bool ctrl = e->mods & MOD_CTRL, alt = e->mods & MOD_ALT, shift = e->mods & MOD_SHIFT;
     bool meta = e->mods & MOD_META;
     if (e->code == KEY_LEFTALT || e->code == KEY_RIGHTALT) {
@@ -493,7 +499,7 @@ static void key(const struct exs_input_event *e) {
     }
     if (e->code == KEY_LEFTMETA || e->code == KEY_RIGHTMETA) { // alone, it opens the menu when let go
         if (e->value == 1) S.meta_alone = true;
-        if (e->value == 0 && S.meta_alone) toggle_menu();
+        if (e->value == 0 && S.meta_alone && S.set.meta_launcher) toggle_menu();
         if (e->value == 0) S.meta_alone = false;
         return;
     }
@@ -558,12 +564,11 @@ void wm_input(const void *p) {
     switch (e->type) {
     case EV_REL:
         if (e->code == REL_WHEEL) {
-            wheel += e->value;
+            wheel += S.set.natural_scroll ? -e->value : e->value;
             break;
         }
         {
-            int d = e->value, ad = d < 0 ? -d : d;
-            if (ad > 3) d = d * (ad > 10 ? 3 : 2); // simple acceleration
+            int d = settings_pointer_delta(e->value, S.set.pointer_speed); // with acceleration
             if (e->code == REL_X) S.px += d;
             else S.py += d;
         }
@@ -582,8 +587,8 @@ void wm_input(const void *p) {
         if (e->code >= BTN_LEFT && e->code <= BTN_MIDDLE) {
             if (moved) wm_pointer_moved();
             moved = false;
-            static const int map[] = {1, 2, 3}; // left, right, middle
-            button(map[e->code - BTN_LEFT], e->value != 0);
+            static const int map[] = {1, 2, 3}, left_handed[] = {2, 1, 3}; // left, right, middle
+            button((S.set.left_handed ? left_handed : map)[e->code - BTN_LEFT], e->value != 0);
         } else {
             key(e);
         }

@@ -191,6 +191,11 @@ void ui_launch(const char *command) {
     ui_send(&m, sizeof(m));
 }
 
+void ui_settings_changed(void) {
+    struct wire_header h = {MSG_SETTINGS_CHANGED, sizeof(h)};
+    ui_send(&h, sizeof(h));
+}
+
 // --- windows --------------------------------------------------------------------
 
 static bool alloc_buffer(ui_window *win, int w, int h) {
