@@ -1,0 +1,11 @@
+dist 0 73 27 72 73 79 100 105 74 90 98 96 103 65 79 81 39 81 48 59 73 68 58 83 56 81 59 75 51 95 91 112 79 57 110 74 48 105 75 61 89 20 103 114 104 28 64 59 70 53 96 74 75 17 92 65 24 103 69 72 55 93 64 74 69 93 106 47 62 124 72 82 87 77 108 77 74 66 120 86 53 96 67 35 74 79 84 69 57 67 83 32 68 80 77 109 98 90 78 38 76 113 71 83 46 115 71 68 81 104 52 94 57 108 99 81 76 109 75 54 43 65 30 133 100 52 61 46 68 57 62 49 80 67 119 104 83 39 63 84 99 60 45 94 70 38 48 85 62 68 60 60 67 73 58 56 54 51 80 71 77 73 84 43 67 38 83 58 94 77 78 54 37 82 83 75 46 37 55 80 109 47 84 123 90 79 49 87 65 55 73 33 43 53 83 14 62 40 77 74 98 68 68 84 25 93 78 69 78 91 84 74 71 111 83 93 67 63 53 79 64 62 93 50 79 69 40 65 61 69 59 79 91 79 71 87 54 97 49 66 55 52 80 69 75 73 53 68 75 97 19 63 53 69 71 106 25 80 123 68 103 85 56 117 75 63 61 71 161 40 66 64 65 74 96 81 70 68 85 72 65 91 99 67 37 75 67 31 76 79 61 54 110 49 43 81 161 34 25 61
+lcs(ACCGGTCGAGTGCGCGGAAGCCGGCCGAA, GTCGTTCGGAATGCCGTTGCTCTGTAAA) = 20
+lcs(kitten, sitting) = 4
+lcs(abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij, acegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqsacegikmoqs) = 150
+148933 primes, last 1999993, sum 142913828922
+5040 gfedcba abcdefg 5040
+queens(10) = 724
+2 500691 999994 999994 2
+{0=29997, 1=30053, 2=29891, 3=30037, 4=29818, 5=29933, 6=29951, 7=29977, 8=30129, 9=30214}
+0 ffk uv4 1aao 1pq8 323417925779883344
+series 1.070795817358

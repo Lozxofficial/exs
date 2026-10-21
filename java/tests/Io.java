@@ -78,6 +78,16 @@ public class Io {
             for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
         }
         System.out.println("cleaned " + Files.exists(dir));
+        PrintStream saved = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        System.out.println("captured line");
+        System.setOut(saved);
+        InputStream savedIn = System.in;
+        System.setIn(new ByteArrayInputStream("from setIn\n".getBytes(StandardCharsets.UTF_8)));
+        String fromIn = new BufferedReader(new InputStreamReader(System.in)).readLine();
+        System.setIn(savedIn);
+        System.out.println("[" + captured.toString(StandardCharsets.UTF_8).trim() + "] [" + fromIn + "]");
         System.out.flush();
         deep(3);
     }

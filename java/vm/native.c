@@ -226,6 +226,22 @@ N(system_halt0) {
     fflush(stdout);
     exit(a[0].i);
 }
+// System.in, out and err are final: setIn, setOut and setErr store them here
+static void set_system_stream(const char *name, const char *desc, Object *value) {
+    Class *sys = load_class("java/lang/System");
+    Field *f = sys ? find_field(sys, sym(name), sym(desc)) : 0;
+    if (!f) fatal("java/lang/System has no field %s", name);
+    sys->statics[f->slot].l = value;
+}
+N(system_setIn0) {
+    set_system_stream("in", "Ljava/io/InputStream;", a[0].l);
+}
+N(system_setOut0) {
+    set_system_stream("out", "Ljava/io/PrintStream;", a[0].l);
+}
+N(system_setErr0) {
+    set_system_stream("err", "Ljava/io/PrintStream;", a[0].l);
+}
 // the initial system properties, as key/value pairs
 N(system_initProperties) {
     char cwd[1024];
@@ -649,6 +665,9 @@ static const struct {
     {"java/lang/System", "getenv0", "(Ljava/lang/String;)Ljava/lang/String;", system_getenv0},
     {"java/lang/System", "getenvAll", "()[Ljava/lang/String;", system_getenvAll},
     {"java/lang/System", "halt0", "(I)V", system_halt0},
+    {"java/lang/System", "setIn0", "(Ljava/io/InputStream;)V", system_setIn0},
+    {"java/lang/System", "setOut0", "(Ljava/io/PrintStream;)V", system_setOut0},
+    {"java/lang/System", "setErr0", "(Ljava/io/PrintStream;)V", system_setErr0},
     {"java/lang/System", "initProperties", "()[Ljava/lang/String;", system_initProperties},
     {"java/lang/Runtime", "freeMemory", "()J", runtime_freeMemory},
     {"java/lang/Runtime", "totalMemory", "()J", runtime_totalMemory},

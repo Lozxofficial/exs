@@ -9,6 +9,8 @@
 #   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /bin
+#   make java-test run the Java test programs (java/tests) on the host, on exs's
+#                 JVM and on the JDK, and compare what they print
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
 #   make config   show the /etc files the settings in exs.conf produce
 #   make test-config  tests of the build configuration, and a boot with non-default settings
@@ -103,7 +105,7 @@ TEST_DISK_FLAGS := \
     -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1
 TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
 
-.PHONY: all run run-nographic test test-ps2 test-only img iso clean check-ovmf kotlin
+.PHONY: all run run-nographic test test-ps2 test-only img iso clean check-ovmf kotlin java-test
 .SECONDARY:
 
 LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
@@ -116,6 +118,15 @@ PKG_OBJS      := $(patsubst user/pkg/%.c,$(BUILD)/user/pkg/%.o,$(wildcard user/p
 PKG_LIB_OBJS  := $(filter-out %/main.o,$(PKG_OBJS))
 PKG_BINS      := $(patsubst packages/%.c,$(BUILD)/pkgbin/%,$(wildcard packages/*/src/*.c))
 REPO_INDEX    := $(ESP)/repo/INDEX
+# Java: the `java` package is built from java/ (see "Java" below) when the
+# host has javac 21 or later, and left out of the repository otherwise
+JAVAC      ?= javac
+HAVE_JAVAC := $(shell $(JAVAC) -version 2>&1 | awk '/^javac/ { split($$2, v, "."); if (v[1] + 0 >= 21) print "yes" }')
+PACKAGES   := $(filter-out $(if $(HAVE_JAVAC),,packages/java),$(wildcard packages/*))
+JVM_OBJS   := $(patsubst %.c,$(BUILD)/%.o,$(wildcard java/vm/*.c)) $(BUILD)/user/pkg/inflate.o
+JAVA_ROOT  := $(BUILD)/pkgbin/java/root
+JAVA_PKG_FILES := $(if $(HAVE_JAVAC),$(JAVA_ROOT)/bin/java $(JAVA_ROOT)/lib/java/rt.jar)
+JAVA_LIB_SRCS  := $(shell find java/lib -name '*.java')
 # the desktop: the UI toolkit library, the display server and the apps
 UI_SRCS       := $(wildcard ui/src/*.c ui/fonts/*.c)
 UI_OBJS       := $(patsubst %.c,$(BUILD)/%.o,$(UI_SRCS))
@@ -228,8 +239,54 @@ $(BUILD)/pkgbin/%: $(BUILD)/pkgobj/%.o $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
-$(REPO_INDEX): $(PKG_BINS) $(shell find packages -type f) tools/mkrepo.py
-	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(ESP)/repo $(wildcard packages/*)
+$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
+	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(ESP)/repo $(PACKAGES)
+
+# --- Java: exs's JVM (java/vm) and its class library (java/lib) ---
+# The `java` package installs bin/java and lib/java/rt.jar. The library is
+# Java source, compiled by the host's javac (JDK 21 or later); without one,
+# the package is left out of the repository.
+
+$(BUILD)/java/vm/%.o: java/vm/%.c java/vm/jvm.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(JAVA_ROOT)/bin/java: $(JVM_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(JVM_OBJS) $(LIBC)
+
+# javac compiles the library as java.base, with string concatenation inlined
+# (the library is where the bootstraps live)
+$(JAVA_ROOT)/lib/java/rt.jar: $(JAVA_LIB_SRCS) tools/mkjar.py
+	rm -rf $(BUILD)/java/classes
+	@mkdir -p $(BUILD)/java
+	$(file >$(BUILD)/java/sources.txt,$(JAVA_LIB_SRCS))
+	$(JAVAC) --system none -XDstringConcat=inline -nowarn -Xlint:none --module-source-path java/lib \
+	    -d $(BUILD)/java/classes @$(BUILD)/java/sources.txt
+	@mkdir -p $(dir $@)
+	python3 tools/mkjar.py $(BUILD)/java/classes/java.base $@
+
+# The JVM built for the host, for java-test
+HOST_JVM := $(BUILD)/host/java
+$(HOST_JVM): $(wildcard java/vm/*.c java/vm/*.h) user/pkg/inflate.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g $(WARN) -o $@ $(wildcard java/vm/*.c) user/pkg/inflate.c -lm
+
+java-test: $(HOST_JVM) $(JAVA_ROOT)/lib/java/rt.jar
+	python3 tools/java_test.py --jvm $(HOST_JVM) --rt $(JAVA_ROOT)/lib/java/rt.jar --out $(BUILD)/java-test $(if $(UPDATE),--update)
+
+# The test programs for the boot test, on the boot disk: compiled into a jar,
+# with their input and the output the JDK gives (java/tests/*.out, written by
+# `make java-test UPDATE=1`)
+JAVA_TEST_DIR   := $(ESP)/java-tests
+JAVA_TEST_FILES := $(if $(HAVE_JAVAC),$(JAVA_TEST_DIR)/tests.jar)
+JAVA_TEST        = $(if $(HAVE_JAVAC),--java)
+$(JAVA_TEST_DIR)/tests.jar: $(wildcard java/tests/*) tools/mkjar.py
+	rm -rf $(BUILD)/java/test-classes $(JAVA_TEST_DIR)
+	$(JAVAC) --release 21 -nowarn -d $(BUILD)/java/test-classes $(wildcard java/tests/*.java)
+	@mkdir -p $(JAVA_TEST_DIR)
+	cp $(wildcard java/tests/*.in java/tests/*.out) $(JAVA_TEST_DIR)/
+	python3 tools/mkjar.py $(BUILD)/java/test-classes $@
 
 # hello 1.0, an older release for testing upgrades
 $(BUILD)/oldpkg/hello-1.0.pkg: packages/hello/src/hello.c packages/hello/PKGINFO $(CRT0) $(LIBC) tools/mkrepo.py
@@ -314,16 +371,16 @@ test-data-disk:
 
 TEST_QEMU = $(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img)
 
-test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST)
+test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES)
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST) $(JAVA_TEST)
 
 # (with the e1000e card instead, so both network cards are covered)
-test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
-	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST)
+test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES)
+	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST) $(JAVA_TEST)
 
 # One boot running only the named check groups: make test-only GROUPS=ipc
-test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS)
+test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES)
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS) $(JAVA_TEST)
 
 # --- verification (cert/README.md) ---
 # make verify        everything below, then the traceability matrix and report
@@ -342,10 +399,10 @@ verify-unit:
 	python3 tools/test_covtools.py $(VERIFY)/covtools
 	$(MAKE) -f tests/unit/unit.mk OUT=$(VERIFY)/unit
 
-verify-system: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
+verify-system: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES)
 	@mkdir -p $(VERIFY)/system
 	-python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(VERIFY)/system \
-	    --bins $(BUILD)/pkgbin --results $(VERIFY)/system/results.json $(if $(GROUPS),--only $(GROUPS)) $(if $(filter 1,$(COVERAGE)),--coverage) $(KOTLIN_TEST)
+	    --bins $(BUILD)/pkgbin --results $(VERIFY)/system/results.json $(if $(GROUPS),--only $(GROUPS)) $(if $(filter 1,$(COVERAGE)),--coverage) $(KOTLIN_TEST) $(JAVA_TEST)
 	$(if $(filter 1,$(COVERAGE)),-python3 tools/covreport.py --build $(BUILD) --logs $(VERIFY)/system --out $(VERIFY)/system/coverage)
 
 # Unit and boot test coverage together, then the trace and the report.
@@ -362,8 +419,8 @@ verify-report:
 #   curl -T foo-1.0.pkg -H "Authorization: Bearer secret" http://localhost:8080/
 SERVE_REPO ?= $(BUILD)/server-repo
 .PHONY: serve
-serve: $(PKG_BINS)
-	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(SERVE_REPO) --no-index $(wildcard packages/*)
+serve: $(PKG_BINS) $(JAVA_PKG_FILES)
+	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(SERVE_REPO) --no-index $(PACKAGES)
 	@python3 tools/genconfig.py --show $(CONFIG_ARGS) > /dev/null
 	python3 tools/pkgserver.py --repo $(SERVE_REPO) --bind $(SERVE_BIND) --port $(SERVE_PORT) $(if $(PKG_TOKEN),--token $(PKG_TOKEN))
 
@@ -411,7 +468,7 @@ iso: all
 	    $(BUILD)/iso/root
 	@echo "wrote $(BUILD)/exs.iso"
 
--include $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(UI_OBJS:.o=.d) $(EXSD_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/desktop/apps/%.d,$(DESKTOP_APPS)) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS)) \
+-include $(JVM_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(UI_OBJS:.o=.d) $(EXSD_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/desktop/apps/%.d,$(DESKTOP_APPS)) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS)) \
     $(patsubst $(BUILD)/pkgbin/%,$(BUILD)/pkgobj/%.d,$(PKG_BINS))
 
 clean:

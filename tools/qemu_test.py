@@ -138,7 +138,10 @@ class Machine:
         self.pos = wait_for(self.log, "exs:/$ ", 0, timeout=60)
 
     def run(self, checks, passed):
-        for typed, expect, label in checks:
+        for check in checks:
+            # (typed, expected output, label) and optionally seconds to wait
+            typed, expect, label = check[:3]
+            timeout = check[3] if len(check) > 3 else 30
             self.current = label or typed.strip()
             self.qmp.type(typed)
             if "{" not in typed:
@@ -147,7 +150,7 @@ class Machine:
                 nl = typed.endswith("\n")
                 self.pos = wait_for(self.log, typed.rstrip("\n") + ("\n" if nl else ""), self.pos) - nl
             if expect:
-                self.pos = wait_for(self.log, expect, self.pos)
+                self.pos = wait_for(self.log, expect, self.pos, timeout)
             self.pos = wait_for(self.log, "$ ", self.pos)
             if label:
                 passed.append(label)
@@ -330,6 +333,34 @@ ROBUSTNESS = [
     ("pkg -y install /mnt/nvme0/damaged.pkg\n", "damaged.pkg: corrupt compressed data",
      "pkg refuses a damaged package file"),
     ("pkg list\n", "hexdump", "the package database is intact after the refusals"),
+]
+
+# Java (make test passes --java when the host has javac 21): the java package
+# from the boot disk's repository, then the programs in java/tests, compiled
+# into java-tests/tests.jar on the boot disk, each compared with what the JDK
+# printed for it (java/tests/*.out). exs runs them interpreted under QEMU's
+# emulation, hence the long waits.
+JT = "/mnt/sata0p1/java-tests"
+
+
+def java_program(name, label, args="", stdin=None, timeout=300):
+    feed = f" < {JT}/{name}.in" if stdin else ""
+    return (f"java -cp {JT}/tests.jar {name}{args}{feed} 2>&1 | cmp - {JT}/{name}.out && echo same as JDK: {name}\n",
+            f"\nsame as JDK: {name}\n", label, timeout)
+
+
+JAVA = [
+    ("pkg -y install java\n", "(1/1) installing java 21.0...", "pkg installs Java"),
+    ("java -version\n", 'java version "21"', "java -version"),
+    (f"java -cp {JT}/tests.jar Hello there\n", "Hello, there! (3)", "a Java 21 program runs on exs", 120),
+    java_program("Hello", "Java: records, var and streams print what the JDK prints"),
+    java_program("Lang", "Java: sealed types, pattern switches, text blocks and numbers"),
+    java_program("Collect", "Java: collections, lambdas and streams"),
+    java_program("Text", "Java: Formatter, regular expressions, Scanner and big numbers"),
+    java_program("Objects2", "Java: classes, exceptions and garbage collection"),
+    java_program("Io", "Java: standard input, files and an uncaught exception", stdin=True),
+    ("java NoSuchClass\n", "Error: Could not find or load main class NoSuchClass",
+     "java reports a missing main class", 60),
 ]
 
 IPC = [
@@ -675,12 +706,16 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", help="run just these check groups (comma separated), one boot")
     ap.add_argument("--kotlin", action="store_true", help="also run the Kotlin samples (make kotlin)")
+    ap.add_argument("--java", action="store_true",
+                    help="the repository has the java package; run the Java checks (java-tests on the boot disk)")
     ap.add_argument("--bins", default="build/pkgbin", help="built package programs (for the network test)")
     ap.add_argument("--results", help="write each check's outcome to this JSON file")
     ap.add_argument("--coverage", action="store_true", help="collect coverage counters (COVERAGE=1 builds)")
     args = ap.parse_args()
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
+    if args.java:
+        PACKAGES[0] = ("pkg repos\n", "(7 packages)", PACKAGES[0][2])
     passed = RUN["passed"]
     if args.only:
         m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage)
@@ -714,6 +749,8 @@ def main():
         if args.kotlin:
             m.run(KOTLIN, passed)
             kotlin_desktop(m, args.out, passed)
+        if args.java:
+            m.run(JAVA, passed)
         m.qmp.type("pkg list -a")  # leave a listing on screen for the screenshot
         m.qmp.type("\n")
         time.sleep(2)

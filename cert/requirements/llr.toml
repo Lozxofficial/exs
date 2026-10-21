@@ -360,7 +360,7 @@ code = ["user/pkg/sha256.c:sha256", "user/pkg/sha256.c:sha256_hex", "user/pkg/sh
 id = "LLR-PKG-GZ-001"
 parents = ["HLR-PKG-002", "HLR-PKG-007"]
 text = "gunzip shall decompress DEFLATE streams with stored, fixed-Huffman and dynamic-Huffman blocks (RFC 1951)."
-code = ["user/pkg/inflate.c:gunzip", "user/pkg/inflate.c:codes", "user/pkg/inflate.c:fixed",
+code = ["user/pkg/inflate.c:gunzip", "user/pkg/inflate.c:blocks", "user/pkg/inflate.c:codes", "user/pkg/inflate.c:fixed",
         "user/pkg/inflate.c:dynamic", "user/pkg/inflate.c:decode", "user/pkg/inflate.c:build",
         "user/pkg/inflate.c:getbits", "user/pkg/inflate.c:put"]
 
@@ -378,6 +378,14 @@ growing its output without bound, input that is not gzip, a truncated header,
 corrupt compressed data, and data whose CRC-32 or length does not match the trailer."""
 code = ["user/pkg/inflate.c:gunzip", "user/pkg/inflate.c:codes", "user/pkg/inflate.c:decode",
         "user/pkg/inflate.c:crc32"]
+
+[[req]]
+id = "LLR-PKG-GZ-004"
+parents = ["HLR-JAVA-001"]
+text = """inflate shall decompress a raw DEFLATE stream (RFC 1951, no gzip header or trailer, as
+in zip and jar files) with the same block decoding as gunzip, and reject corrupt or
+truncated data with an error message."""
+code = ["user/pkg/inflate.c:inflate", "user/pkg/inflate.c:blocks"]
 
 [[req]]
 id = "LLR-PKG-TAR-001"

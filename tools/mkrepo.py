@@ -5,6 +5,8 @@ Each packages/<name>/ directory holds:
   PKGINFO   name, version, description, depends ("key: value" lines)
   src/*.c   programs, compiled by make into <bins>/<name>/ and installed to bin/
   files/    anything else, installed as-is relative to /usr
+and make may put files it built for a package in <bins>/<name>/root/, also
+installed as-is relative to /usr (the java package's bin/java and rt.jar).
 
 Usage: mkrepo.py --bins build/pkgbin --out build/esp/repo packages/*
        mkrepo.py --bins ... --out dir --set-version 1.0 --no-index packages/hello
@@ -121,6 +123,12 @@ def build(pkgdir, bins, out, version=None):
             rel = os.path.relpath(full, files)
             text = open(full, "rb").read().replace(b"@VERSION@", info["version"].encode())
             payload[rel] = (text, 0o755 if os.access(full, os.X_OK) else 0o644)
+    built = os.path.join(bins, os.path.basename(pkgdir.rstrip("/")), "root")
+    for dirpath, _, names in os.walk(built):
+        for n in sorted(names):
+            full = os.path.join(dirpath, n)
+            rel = os.path.relpath(full, built)
+            payload[rel] = (open(full, "rb").read(), 0o755 if os.access(full, os.X_OK) else 0o644)
     size = sum(len(d) for d, _ in payload.values())
     pkginfo = "".join(f"{k}: {info[k]}\n" for k in ("name", "version", "description", "depends"))
     pkginfo += f"size: {size}\n"
