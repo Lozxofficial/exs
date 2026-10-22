@@ -89,6 +89,7 @@ int uname(struct utsname *u) { return __ret(__sc1(SYS_uname, u)); }
 int sysinfo(struct sysinfo *si) { return __ret(__sc1(SYS_sysinfo, si)); }
 int exs_proclist(struct exs_procinfo *buf, int max) { return __ret(__sc2(SYS_exs_proclist, buf, max)); }
 int exs_cpustat(uint64_t *idle, uint64_t *total) { return __ret(__sc2(SYS_exs_cpustat, idle, total)); }
+int exs_trace(int on) { return __ret(__sc1(SYS_exs_trace, on)); }
 int gethostname(char *name, size_t len) {
     struct utsname u;
     if (uname(&u) < 0) return -1;
@@ -161,32 +162,41 @@ void cfmakeraw(struct termios *t) {
     t->c_cc[VTIME] = 0;
 }
 
-// --- signals: recorded, not delivered (the kernel has none yet) ---
+// --- signals ---
 
-static sighandler_t handlers[NSIG];
+void __sigreturn(void); // sigreturn.S: what a handler returns into
+
+int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
+    struct sigaction k;
+    if (act) {
+        k = *act;
+        k.sa_flags |= SA_RESTORER;
+        k.sa_restorer = __sigreturn;
+    }
+    return __ret(__sc4(SYS_rt_sigaction, sig, act ? &k : 0, old, sizeof(sigset_t)));
+}
 sighandler_t signal(int sig, sighandler_t handler) {
-    if (sig <= 0 || sig >= NSIG || sig == SIGKILL || sig == SIGSTOP) {
-        errno = EINVAL;
-        return SIG_ERR;
-    }
-    sighandler_t old = handlers[sig];
-    handlers[sig] = handler;
-    return old;
+    struct sigaction sa = {.sa_handler = handler, .sa_flags = SA_RESTART}, old;
+    if (sigaction(sig, &sa, &old) < 0) return SIG_ERR;
+    return old.sa_handler;
 }
-int raise(int sig) {
-    if (sig <= 0 || sig >= NSIG) {
-        errno = EINVAL;
-        return -1;
-    }
-    sighandler_t h = handlers[sig];
-    if (h == SIG_IGN) return 0;
-    if (h != SIG_DFL) {
-        h(sig);
-        return 0;
-    }
-    if (sig == SIGCHLD || sig == SIGWINCH || sig == SIGCONT) return 0;
-    _exit(128 + sig);
+int sigprocmask(int how, const sigset_t *set, sigset_t *old) {
+    return __ret(__sc4(SYS_rt_sigprocmask, how, set, old, sizeof(sigset_t)));
 }
+int sigsuspend(const sigset_t *mask) { return __ret(__sc2(SYS_rt_sigsuspend, mask, sizeof(sigset_t))); }
+int sigpending(sigset_t *set) { return __ret(__sc2(SYS_rt_sigpending, set, sizeof(sigset_t))); }
+int sigaltstack(const stack_t *ss, stack_t *old) { return __ret(__sc2(SYS_sigaltstack, ss, old)); }
+int raise(int sig) { return __ret(__sc3(SYS_tgkill, getpid(), __sc0(SYS_gettid), sig)); }
+int pause(void) { return __ret(__sc0(SYS_pause)); }
+unsigned alarm(unsigned seconds) { return __sc1(SYS_alarm, seconds); }
+pid_t getpgrp(void) { return __sc0(SYS_getpgrp); }
+int setpgid(pid_t pid, pid_t pgid) { return __ret(__sc2(SYS_setpgid, pid, pgid)); }
+pid_t setsid(void) { return __ret(__sc0(SYS_setsid)); }
+pid_t tcgetpgrp(int fd) {
+    pid_t pg;
+    return ioctl(fd, 0x540F, &pg) < 0 ? -1 : pg; // TIOCGPGRP
+}
+int tcsetpgrp(int fd, pid_t pg) { return ioctl(fd, 0x5410, &pg); } // TIOCSPGRP
 int sigemptyset(sigset_t *s) { *s = 0; return 0; }
 int sigfillset(sigset_t *s) { *s = ~(sigset_t)0; return 0; }
 int sigaddset(sigset_t *s, int sig) { *s |= 1ULL << (sig - 1); return 0; }

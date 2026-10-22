@@ -13,6 +13,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -590,11 +591,16 @@ static void redirect(struct cmd *c) {
     if (c->err_to_out) dup2(1, 2);
 }
 
+// Interactive shells run each pipeline in its own process group and make it
+// the terminal's foreground group, so Ctrl+C interrupts the pipeline and not
+// the shell.
+static bool job_control;
+
 // Runs one pipeline of n commands; sets last_status from the last one.
 static void run_pipeline(struct cmd *cmds, int n) {
     if (n == 1 && cmds[0].argc && !cmds[0].in && !cmds[0].out && !cmds[0].err && builtin(&cmds[0])) return;
     fflush(stdout);
-    pid_t pids[16];
+    pid_t pids[16], pgid = 0;
     int prev_read = -1;
     for (int i = 0; i < n; i++) {
         int fds[2] = {-1, -1};
@@ -610,6 +616,11 @@ static void run_pipeline(struct cmd *cmds, int n) {
             break;
         }
         if (pid == 0) {
+            if (job_control) {
+                setpgid(0, pgid);
+                signal(SIGINT, SIG_DFL);
+                signal(SIGQUIT, SIG_DFL);
+            }
             if (prev_read >= 0) dup2(prev_read, 0), close(prev_read);
             if (fds[1] >= 0) dup2(fds[1], 1), close(fds[1]), close(fds[0]);
             redirect(&cmds[i]);
@@ -628,11 +639,16 @@ static void run_pipeline(struct cmd *cmds, int n) {
             _exit(126);
         }
         pids[i] = pid;
+        if (job_control) {
+            if (!pgid) pgid = pid;
+            setpgid(pid, pgid); // the child does it too: whichever runs first
+        }
         if (prev_read >= 0) close(prev_read);
         if (fds[1] >= 0) close(fds[1]);
         prev_read = fds[0];
     }
     if (prev_read >= 0) close(prev_read);
+    if (job_control && pgid) tcsetpgrp(0, pgid);
     for (int i = 0; i < n; i++) {
         int status = 0;
         if (waitpid(pids[i], &status, 0) < 0) continue;
@@ -641,9 +657,12 @@ static void run_pipeline(struct cmd *cmds, int n) {
             last_status = WEXITSTATUS(status);
         } else {
             last_status = 128 + WTERMSIG(status);
-            fprintf(stderr, "sh: %s: %s\n", cmds[i].argv[0], strsignal(WTERMSIG(status)));
+            if (WTERMSIG(status) == SIGINT) fputc('\n', stderr); // the ^C on screen says it all
+            else if (WTERMSIG(status) != SIGPIPE)
+                fprintf(stderr, "sh: %s: %s\n", cmds[i].argv[0], strsignal(WTERMSIG(status)));
         }
     }
+    if (job_control && pgid) tcsetpgrp(0, getpgrp());
 }
 
 // Runs one pipeline (no ; && || inside), expanding variables now so that
@@ -765,7 +784,12 @@ int main(int argc, char **argv) {
     bool tty = tcgetattr(0, &cooked) == 0;
     raw = cooked;
     raw.c_lflag &= ~(ICANON | ECHO | ISIG);
-    if (tty) hist_load();
+    if (tty) {
+        hist_load();
+        job_control = setpgid(0, 0) == 0;
+        signal(SIGINT, SIG_IGN);
+        signal(SIGQUIT, SIG_IGN);
+    }
     for (;;) {
         if (!getcwd(cwd, sizeof(cwd))) strcpy(cwd, "?");
         snprintf(prompt, sizeof(prompt), "\033[92mexs\033[0m:\033[94m%s\033[0m%s ", cwd,

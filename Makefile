@@ -374,16 +374,29 @@ test-data-disk:
 
 TEST_QEMU = $(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img)
 
-test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES)
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST) $(JAVA_TEST)
+# Unmodified Linux programs for the boot test, on the boot disk in linux/: the
+# host's busybox if it is statically linked (or BUSYBOX=/path/to/one), and
+# tests/linux/*.c built with the host's compiler and -static. Checks for
+# whatever the host can't provide are skipped.
+HOST_CC   ?= cc
+BUSYBOX   ?= $(shell command -v busybox 2>/dev/null)
+LINUX_DIR := $(ESP)/linux
+LINUX_TEST_FILES := $(LINUX_DIR)/.built
+LINUX_TEST = --linux $(LINUX_DIR)
+$(LINUX_DIR)/.built: $(wildcard tests/linux/*) tools/linuxbins.py $(BUSYBOX)
+	python3 tools/linuxbins.py --out $(LINUX_DIR) --cc $(HOST_CC) $(if $(BUSYBOX),--busybox $(BUSYBOX)) $(wildcard tests/linux/*)
+	@touch $@
+
+test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST)
 
 # (with the e1000e card instead, so both network cards are covered)
-test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES)
-	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST) $(JAVA_TEST)
+test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)
+	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST)
 
 # One boot running only the named check groups: make test-only GROUPS=ipc
-test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES)
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS) $(JAVA_TEST)
+test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS) $(JAVA_TEST) $(LINUX_TEST)
 
 # --- verification (cert/README.md) ---
 # make verify        everything below, then the traceability matrix and report
@@ -402,10 +415,10 @@ verify-unit:
 	python3 tools/test_covtools.py $(VERIFY)/covtools
 	$(MAKE) -f tests/unit/unit.mk OUT=$(VERIFY)/unit
 
-verify-system: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES)
+verify-system: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)
 	@mkdir -p $(VERIFY)/system
 	-python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(VERIFY)/system \
-	    --bins $(BUILD)/pkgbin --results $(VERIFY)/system/results.json $(if $(GROUPS),--only $(GROUPS)) $(if $(filter 1,$(COVERAGE)),--coverage) $(KOTLIN_TEST) $(JAVA_TEST)
+	    --bins $(BUILD)/pkgbin --results $(VERIFY)/system/results.json $(if $(GROUPS),--only $(GROUPS)) $(if $(filter 1,$(COVERAGE)),--coverage) $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST)
 	$(if $(filter 1,$(COVERAGE)),-python3 tools/covreport.py --build $(BUILD) --logs $(VERIFY)/system --out $(VERIFY)/system/coverage)
 
 # Unit and boot test coverage together, then the trace and the report.

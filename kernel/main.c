@@ -57,6 +57,8 @@ void kmain(struct boot_info *bi) {
     if (files < 0) panic("initrd is not a valid tar archive");
     kprintf("initrd: %d files, %lu KiB\n", files, bi->initrd_size / 1024);
     devices_init();
+    struct vnode *proc;
+    if (!vfs_mkdir("/proc", 0) && !vfs_lookup("/proc", 0, &proc)) vfs_mount(proc, procfs_create_root(), "proc", "proc");
     pmm_reclaim_bootloader(); // boot_info, the initrd image and loader page tables
     bi = 0;
 

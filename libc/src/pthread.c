@@ -208,7 +208,10 @@ int pthread_kill(pthread_t th, int sig) {
 }
 
 int pthread_cancel(pthread_t th) { return ENOSYS; }
-int pthread_sigmask(int how, const void *set, void *old) { return 0; } // no signal handlers yet
+int pthread_sigmask(int how, const void *set, void *old) {
+    long r = __sc4(SYS_rt_sigprocmask, how, set, old, 8);
+    return r < 0 ? (int)-r : 0;
+}
 
 int pthread_getattr_np(pthread_t th, pthread_attr_t *attr) {
     struct __pthread *t = (struct __pthread *)th;

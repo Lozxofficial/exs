@@ -371,6 +371,36 @@ THREADS = [
     ("threadtest\n", "threadtest: all passed", "threads, locks, condition variables and thread-local storage"),
 ]
 
+
+# Unmodified Linux programs (make test passes --linux with the directory
+# tools/linuxbins.py filled): a static busybox from the host and
+# tests/linux/*.c built there with -static, run from the boot disk.
+LD = "/mnt/sata0p1/linux"
+BB = f"{LD}/busybox"
+LINUX_SIGNALS = [
+    (f"{LD}/signals | tail -n 1\n", "\nsignals: all passed\n",
+     "Linux program: signal handlers, masks, SA_RESTART, sigaltstack, timers (18 checks)", 60),
+]
+LINUX_BUSYBOX = [
+    (f"export B={BB}\n", None, None),  # keeps the lines short
+    (f"$B sh {LD}/script.sh $B | tail -n 1\n", "\nscript: all passed\n",
+     "Linux busybox sh runs a script: functions, loops, traps, background jobs", 60),
+    ("$B id\n", "uid=0(root) gid=0(root)", "Linux busybox id reads /etc/passwd and /etc/group"),
+    ("$B ps\n", "/bin/init", "Linux busybox ps reads /proc"),
+    ("$B free | $B grep -c Mem:\n", "\n1\n", "Linux busybox free reads /proc/meminfo"),
+    ("$B grep proc /proc/mounts\n", "proc /proc proc rw", "/proc/mounts lists the mounted filesystems"),
+    ("$B readlink /proc/self/exe\n", f"\n{BB}\n", "/proc/self/exe names the running program"),
+    ("$B date +%Y\n", "\n20", "Linux busybox date reads the clock"),
+    ("$B awk 'BEGIN { printf \"%d\\n\", 6 * 7 }'\n", "\n42\n", "Linux busybox awk"),
+    ("$B md5sum /etc/passwd\n", "6364768eaa4b516d0f90bc1c84f85433  /etc/passwd", "Linux busybox md5sum"),
+    ("$B touch /mnt/nvme0/stamp && $B ls /mnt/nvme0/stamp\n", "\n/mnt/nvme0/stamp\n",
+     "Linux busybox touch creates a file (utimensat)"),
+    ("$B tar cf - /etc 2>/dev/null | $B gzip > /etc.tgz\n", None, None),
+    ("$B gzip -dc /etc.tgz | $B tar tf - | $B grep passwd\n", "\netc/passwd\n", "Linux busybox tar and gzip"),
+    ("$B timeout 1 $B sleep 5; echo status $?\n", "\nstatus 143\n", "Linux busybox timeout kills a slow program"),
+    ("strace $B true\n", "] 231(0", "strace logs a program's system calls"),
+]
+
 def desktop(m, out, passed):
     """Starts the desktop with the widget gallery, types and clicks in it,
     manages its window, starts the other apps from the launcher, then leaves
@@ -610,6 +640,31 @@ class RepoServer:
         self.server.shutdown()
 
 
+def interrupt(m, out, passed):
+    """Ctrl+C ends the foreground program (in its own process group), not the shell."""
+    m.current = "Ctrl+C interrupts the running program, not the shell"
+    m.qmp.type("sleep 30\n")
+    m.pos = wait_for(m.log, "sleep 30\n", m.pos)
+    time.sleep(1)  # until sleep is running and owns the terminal
+    m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": "ctrl"}, {"type": "qcode", "data": "c"}])
+    m.pos = wait_for(m.log, "^C\n", m.pos, timeout=10)
+    m.pos = wait_for(m.log, "$ ", m.pos, timeout=10)
+    m.run([("echo status $?\n", "\nstatus 130\n", "Ctrl+C interrupts the running program, not the shell")], passed)
+
+
+def linux(m, out, passed, linux_dir):
+    """The unmodified Linux programs tools/linuxbins.py could provide."""
+    have = set(os.listdir(linux_dir)) if linux_dir and os.path.isdir(linux_dir) else set()
+    if "signals" in have:
+        m.run(LINUX_SIGNALS, passed)
+    else:
+        print("note: no static test programs (host cc -static); Linux signal checks skipped")
+    if "busybox" in have:
+        m.run(LINUX_BUSYBOX, passed)
+    else:
+        print("note: no static busybox on the host; Linux busybox checks skipped")
+
+
 def network(m, out, passed, bins):
     """Installs and upgrades packages from tools/pkgserver.py over the network."""
     srv = RepoServer(out, bins)
@@ -739,6 +794,7 @@ def main():
     ap.add_argument("--java", action="store_true",
                     help="the repository has the java package; run the Java checks (java-tests on the boot disk)")
     ap.add_argument("--bins", default="build/pkgbin", help="built package programs (for the network test)")
+    ap.add_argument("--linux", help="directory of unmodified Linux programs on the boot disk (tools/linuxbins.py)")
     ap.add_argument("--results", help="write each check's outcome to this JSON file")
     ap.add_argument("--coverage", action="store_true", help="collect coverage counters (COVERAGE=1 builds)")
     args = ap.parse_args()
@@ -761,6 +817,10 @@ def main():
                     publishing(m, args.out, passed, args.bins)
                 elif g == "config_static":
                     config_static(m, args.out, passed, args.bins)
+                elif g == "interrupt":
+                    interrupt(m, args.out, passed)
+                elif g == "linux":
+                    linux(m, args.out, passed, args.linux)
                 else:
                     m.run(globals()[g.upper()], passed)
         finally:
@@ -773,6 +833,8 @@ def main():
     try:
         passed.append("boots to the shell prompt")
         m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + CONFIG + IPC + THREADS + PACKAGES + ROBUSTNESS, passed)
+        interrupt(m, args.out, passed)
+        linux(m, args.out, passed, args.linux)
         network(m, args.out, passed, args.bins)
         publishing(m, args.out, passed, args.bins)
         desktop(m, args.out, passed)

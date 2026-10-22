@@ -158,7 +158,10 @@ static int64_t ev_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off) 
             irq_restore(fl);
             return -EAGAIN;
         }
-        wait_on(&readers);
+        if (wait_on(&readers)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     }
     uint64_t n = 0;
     struct exs_input_event *out = buf;

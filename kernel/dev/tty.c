@@ -21,6 +21,10 @@
 #define TCGETS 0x5401
 #define TCSETS 0x5402
 #define TIOCGPGRP 0x540F
+#define TIOCSPGRP 0x5410
+#define TIOCSCTTY 0x540E
+#define TIOCNOTTY 0x5422
+#define TIOCGSID 0x5429
 #define TIOCGWINSZ 0x5413
 #define TIOCSWINSZ 0x5414
 #define TIOCGPTN 0x80045430
@@ -54,6 +58,7 @@ struct tty {
     uint16_t rows, cols;
     void (*output)(struct tty *t, const char *s, uint64_t n);
     bool echoing; // output is echo of input: must not sleep
+    int fg_pgid;  // the foreground process group (tcsetpgrp), which ^C and ^\ signal; 0: none
 
     // pseudo-terminals only
     int index;
@@ -95,6 +100,12 @@ static void commit(struct tty *t) {
 // One input character; interrupts are off.
 static void input_locked(struct tty *t, char c) {
     if (c == '\r' && (t->tio.c_iflag & ICRNL)) c = '\n';
+    if ((t->tio.c_lflag & ISIG) && t->fg_pgid && (c == 0x03 || c == 0x1C)) { // ^C, ^\ //
+        signal_group(t->fg_pgid, c == 0x03 ? SIGINT : SIGQUIT);
+        t->line_len = 0;
+        echo(t, c == 0x03 ? "^C\n" : "^\\\n", 3);
+        return;
+    }
     if (!(t->tio.c_lflag & ICANON)) {
         push_ready(t, c);
         wake_all(&t->readers);
@@ -125,7 +136,7 @@ static void input_locked(struct tty *t, char c) {
             echo(t, "\b \b", 3);
         }
         return;
-    case 0x03: // ^C: no signals yet, so just drop the line
+    case 0x03: // ^C with no foreground process group to signal: just drop the line
         t->line_len = 0;
         echo(t, "^C\n", 3);
         commit(t);
@@ -178,7 +189,10 @@ static int64_t tty_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off)
             irq_restore(fl);
             return -EAGAIN;
         }
-        wait_on(&t->readers);
+        if (wait_on(&t->readers)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     }
     bool canon = t->tio.c_lflag & ICANON;
     uint64_t n = 0;
@@ -238,9 +252,22 @@ static int tty_ioctl_common(struct tty *t, uint64_t req, uint64_t arg) {
         return 0;
     }
     case TIOCGPGRP: {
-        int pg = 1;
+        int pg = t->fg_pgid ? t->fg_pgid : thread_current()->proc->pgid;
         return copy_to_user((void *)arg, &pg, sizeof(pg));
     }
+    case TIOCSPGRP: {
+        int pg;
+        if (copy_from_user(&pg, (void *)arg, sizeof(pg))) return -EFAULT;
+        if (pg <= 0) return -EINVAL;
+        t->fg_pgid = pg;
+        return 0;
+    }
+    case TIOCGSID: {
+        int sid = thread_current()->proc->sid;
+        return copy_to_user((void *)arg, &sid, sizeof(sid));
+    }
+    case TIOCSCTTY:
+    case TIOCNOTTY: return 0; // every process shares the terminal it was given
     }
     return -ENOTTY;
 }
@@ -264,8 +291,9 @@ static void pty_output(struct tty *t, const char *s, uint64_t n) {
         if (t->echoing && out_used(t) + 2 > PTY_OUT_SIZE) break; // drop echo rather than sleep
         while (out_used(t) + (crlf ? 2 : 1) > PTY_OUT_SIZE && t->master_open) {
             wake_all(&t->out_readers);
-            wait_on(&t->out_writers); // the terminal emulator is behind
+            if (wait_on(&t->out_writers)) break; // the terminal emulator is behind
         }
+        if (out_used(t) + (crlf ? 2 : 1) > PTY_OUT_SIZE) break; // a signal came: drop the rest
         if (!t->master_open) break;
         if (crlf) t->out[t->out_head++ % PTY_OUT_SIZE] = '\r';
         t->out[t->out_head++ % PTY_OUT_SIZE] = s[i];
@@ -313,7 +341,10 @@ static int64_t master_read(struct vnode *vn, void *buf, uint64_t len, uint64_t o
             irq_restore(fl);
             return -EAGAIN;
         }
-        wait_on(&t->out_readers);
+        if (wait_on(&t->out_readers)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     }
     uint64_t n = 0;
     char *o = buf;
@@ -420,6 +451,6 @@ void devices_init(void) {
     struct vnode *shm = shmfs_create_root();
     if (!IS_ERR(shm) && !vfs_mkdir("/dev/shm", 0)) {
         struct vnode *dir;
-        if (!vfs_lookup("/dev/shm", 0, &dir)) vfs_mount(dir, shm);
+        if (!vfs_lookup("/dev/shm", 0, &dir)) vfs_mount(dir, shm, "shm", "tmpfs");
     }
 }

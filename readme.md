@@ -42,7 +42,7 @@ freed blocks and hands big allocations their own pages, `string.h`,
 (on the x87 unit), `getopt`, `setjmp`, `dirent.h`, `termios.h`, and POSIX
 wrappers for every system call the kernel has. Programs are compiled
 normally against its headers and linked statically with `libc.a`. Signals
-can be set up but are not delivered yet.
+work as on Linux (`sigaction`, `signal`, masks, `sigsuspend`, `alarm`).
 
 The kernel gained what the library and `pkg` needed: pipes, `rename` (on
 FAT too), `truncate`, `fcntl`, a real-time clock (dates on files and from
@@ -319,7 +319,7 @@ can map, an input event device for keyboards, mice (PS/2 with wheel, USB
 boot mice and HID report parsing, so QEMU's USB tablet works) and their
 buttons, shared memory, Unix domain sockets, `poll`/`select`, non-blocking
 I/O, pseudo-terminals, shared `mmap`, per-process CPU and memory accounting,
-and `kill` for other processes (fatal signals only; there are no handlers yet).
+and `kill` for other processes.
 
 ### Threads
 
@@ -438,9 +438,53 @@ I/O are polled; no USB hubs or hot-plug; no USB storage, so on real hardware
 the boot stick (and its repository) is not readable yet; networking is
 IPv4 on e1000-family cards only, TCP connects out but cannot listen yet, and
 IP fragments are dropped;
-signals can end a process but not be handled (Ctrl+C only clears the line);
+signals can't stop and continue a process (no job stopping);
 no file permissions or users; programs are linked statically; Kotlin
 programs are about 0.5 to 1.5 MB each, since every one carries the runtime.
+
+**Step 5 started:** Linux programs run on exs unmodified. The long-term aim
+is to run real Linux applications (up to games such as War Thunder's Linux
+client) by speaking Linux's system call interface, rather than porting them.
+
+### Linux compatibility
+
+Statically linked x86-64 Linux programs, built against glibc or musl on a
+Linux machine, run on exs as they are: Ubuntu's static `busybox` runs its
+shell (scripts, traps, background jobs), `ps`, `top`, `free`, `awk`, `sed`,
+`tar`, `gzip`, `find`, `timeout` and the rest. What made that possible:
+
+- **Signals**, as Linux delivers them: handlers run in a signal frame laid
+  out like Linux's `rt_sigframe` (so glibc's and musl's `sa_restorer` and
+  `ucontext_t` work), on the alternate stack if asked, with the interrupted
+  registers and FPU state restored by `rt_sigreturn`. Masks and pending
+  signals per thread and process, `SA_RESTART`/`EINTR` for every blocking
+  call, `sigsuspend`, `sigtimedwait`, `pause`, `alarm`, `setitimer`,
+  `SIGCHLD`, `SIGPIPE`, CPU faults as `SIGSEGV`/`SIGILL`/`SIGFPE`/`SIGBUS` to
+  their handlers, and default actions. `kernel/proc/signal.c`.
+- **Process groups and sessions**, and a foreground group per terminal:
+  Ctrl+C sends `SIGINT` to it. exs's shell runs each pipeline in its own
+  group, so Ctrl+C now stops the running program instead of being ignored.
+- **More system calls**: the `*at()` family with real directory descriptors
+  (`AT_EMPTY_PATH` too), close-on-exec everywhere, `dup3`, `pread64`/`pwrite64`,
+  `clock_nanosleep`, `utimensat`, `readlinkat`, `fchdir`, `prlimit64`,
+  `getrusage`, `times`, `statfs`, uid/gid calls, `time`.
+- **`/proc`**: `meminfo`, `uptime`, `mounts`, `cpuinfo`, `stat`, `loadavg`,
+  and a directory per process with `stat`, `status`, `cmdline`, `comm` and
+  `statm`. `/proc/self/exe` works for `readlink`, `open` and `execve`.
+  `kernel/fs/procfs.c`.
+- **`strace program`** logs every system call a program (and what it
+  starts) makes, as `[tid] number(arguments) = result`, which is how the
+  missing calls were found.
+
+The boot test runs the host's `busybox` if it is statically linked
+(`BUSYBOX=/path` to pick one; `file $(which busybox)` says which it is) and the
+programs in `tests/linux/`, which it builds with the host's `cc -static`, from
+the boot disk. Checks for whatever the host can't provide are skipped.
+
+Not there yet: dynamically linked programs (no `ld.so` loading), `vfork`
+copies like `fork`, stopping and continuing processes, `epoll`, `eventfd`,
+`memfd`, file-backed `mmap` that stays in sync with the file, more than one
+CPU.
 
 ## Build and run
 
@@ -538,3 +582,5 @@ mapped at `0xFFFFFF0000000000`; user programs live below `0x0000800000000000`.
 3. ~~libc and the `pkg` package manager~~
 4. ~~Desktop: compositor and window manager, a C UI toolkit, Kotlin/Native
    bindings and a Gradle plugin that builds and packages Kotlin apps~~
+5. Linux compatibility: static Linux programs (started), then dynamic
+   linking and a real Linux userland, SMP, X11 on the desktop, audio, and 3D

@@ -106,6 +106,14 @@ entered and a file a program cannot open, and keep accepting commands."""
 kind = "robustness"
 tests = ["unknown commands are reported", "a missing file is reported", "cd to a missing directory is reported"]
 
+[[req]]
+id = "HLR-SH-010"
+title = "Interrupting a program"
+text = """The interactive shell shall run each pipeline in its own process group in the terminal's
+foreground, so that Ctrl+C ends the pipeline with SIGINT and the shell carries on."""
+kind = "functional"
+tests = ["Ctrl+C interrupts the running program, not the shell"]
+
 # --- processes and memory ------------------------------------------------------
 
 [[req]]
@@ -136,6 +144,56 @@ title = "Threads"
 text = "exs shall provide threads, mutexes, condition variables and thread-local storage to programs."
 kind = "functional"
 tests = ["threads, locks, condition variables and thread-local storage"]
+
+[[req]]
+id = "HLR-PROC-005"
+title = "Signals"
+text = """exs shall deliver signals as Linux x86-64 does: handlers installed with sigaction run
+with siginfo on the program's stack or its sigaltstack and return through sigreturn with
+the interrupted registers and floating-point state intact; blocked signals stay pending
+until unblocked; SA_RESTART restarts an interrupted call and without it the call fails
+with EINTR; sigsuspend, sigtimedwait, pause, alarm and setitimer work; a child's exit
+sends SIGCHLD; writing to a pipe with no reader sends SIGPIPE; a CPU fault goes to its
+handler; and a signal with no handler takes its default action."""
+kind = "functional"
+tests = ["Linux program: signal handlers, masks, SA_RESTART, sigaltstack, timers (18 checks)",
+         "Linux busybox timeout kills a slow program"]
+note = """Stop signals (SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU) are ignored: there is no job
+stopping yet. The signal check runs when the host can link C programs statically."""
+
+[[req]]
+id = "HLR-PROC-006"
+title = "/proc"
+text = """exs shall provide /proc with meminfo, uptime, mounts, cpuinfo, stat, loadavg and version,
+and for every process (and self) a directory with stat, status, cmdline, comm and statm
+in Linux's formats; readlink, open, stat and execve of /proc/<pid>/exe and cwd shall
+act on the program and directory they name."""
+kind = "functional"
+tests = ["Linux busybox ps reads /proc", "Linux busybox free reads /proc/meminfo",
+         "/proc/mounts lists the mounted filesystems", "/proc/self/exe names the running program"]
+
+[[req]]
+id = "HLR-PROC-007"
+title = "Unmodified Linux programs"
+text = """Statically linked x86-64 Linux programs (glibc or musl) shall run on exs unmodified:
+exs takes Linux's system call numbers, arguments, errors and structures, including the
+*at() calls with directory descriptors, close-on-exec, process groups and sessions,
+pread/pwrite and utimensat."""
+kind = "functional"
+tests = ["Linux busybox sh runs a script: functions, loops, traps, background jobs",
+         "Linux busybox id reads /etc/passwd and /etc/group", "Linux busybox date reads the clock",
+         "Linux busybox awk", "Linux busybox md5sum", "Linux busybox touch creates a file (utimensat)",
+         "Linux busybox tar and gzip"]
+note = """The busybox checks run when the host has a statically linked busybox (BUSYBOX=...).
+Dynamically linked programs need a dynamic loader, which exs does not have yet."""
+
+[[req]]
+id = "HLR-PROC-008"
+title = "Tracing system calls"
+text = """strace shall run a program with every system call it, and the programs it starts, make
+logged to the console with its arguments and result."""
+kind = "functional"
+tests = ["strace logs a program's system calls"]
 
 [[req]]
 id = "HLR-MEM-001"
