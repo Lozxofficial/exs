@@ -562,6 +562,7 @@ static int64_t sys_utimensat(int dirfd, const char *upath, const int64_t *utimes
     }
     int64_t ts[4] = {0, UTIME_NOW, 0, UTIME_NOW};
     if (utimes && copy_from_user(ts, utimes, sizeof(ts))) return -EFAULT;
+    if (vn->protected) return -EPERM; // the built-in apps keep their dates too
     // One time stamp is kept (in memory), the modification time.
     if (ts[3] == UTIME_NOW) vn->mtime = time_now();
     else if (ts[3] != UTIME_OMIT) vn->mtime = ts[2];
@@ -1623,7 +1624,13 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_fchownat: r = 0; break; // no owners to change yet
     case SYS_fchown: r = get_fd(a) ? 0 : -EBADF; break;
     case SYS_utimensat: r = sys_utimensat(a, (const char *)b, (const int64_t *)c, d); break;
-    case SYS_fchmod: r = get_fd(a) ? (get_fd(a)->vn->mode = b & 07777, 0) : -EBADF; break;
+    case SYS_fchmod: {
+        struct file *file = get_fd(a);
+        if (!file) r = -EBADF;
+        else if (file->vn->protected) r = -EPERM; // like chmod: the built-in apps keep their permissions
+        else file->vn->mode = b & 07777, r = 0;
+        break;
+    }
     case SYS_umask: r = 022; break;
     case SYS_readlink: r = sys_readlinkat(AT_FDCWD, (const char *)a, (char *)b, c); break;
     case SYS_readlinkat: r = sys_readlinkat(a, (const char *)b, (char *)c, d); break;
