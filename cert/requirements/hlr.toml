@@ -13,11 +13,13 @@
 
 [[req]]
 id = "HLR-BOOT-001"
-title = "Boot to a shell"
+title = "Boot to the desktop"
 text = """exs shall boot on an x86-64 UEFI machine from EFI/BOOT/BOOTX64.EFI on a FAT
-boot disk and present an interactive shell prompt on the console."""
+boot disk and start its desktop with a terminal, without anything being typed and
+without a shell on the text console first."""
 kind = "functional"
-tests = ["boots to the shell prompt"]
+tests = ["the desktop starts at boot with a terminal"]
+note = "Until the desktop started at boot, this requirement was to boot to a shell on the console: now HLR-BOOT-004."
 
 [[req]]
 id = "HLR-BOOT-002"
@@ -37,6 +39,29 @@ tests = []
 verification = ["make test-ps2"]
 note = "Verified by make test-ps2, which make verify does not run."
 
+[[req]]
+id = "HLR-BOOT-004"
+title = "Boot to the text console"
+text = """The loader's prompt shall offer the text console. When T is pressed before the
+kernel starts, in the same wait of up to one second as for safe mode and together with S
+when both are wanted, or when the first line of \\cmdline on the boot disk holds the word
+text, exs shall not start the desktop and shall present an interactive shell prompt on the
+console."""
+kind = "functional"
+tests = ["boots to the shell prompt", "text in the command line file starts on the text console"]
+verification = ["make test-safe"]
+note = "The boot test presses T on every boot but the two to the desktop. The command line file is verified by make test-safe, which make verify does not run."
+
+[[req]]
+id = "HLR-BOOT-005"
+title = "The shell after the desktop"
+text = """When the desktop started at boot ends, init shall say on the console whether it was
+closed, could not start or stopped unexpectedly, and start the shell on the text console."""
+kind = "robustness"
+tests = ["Ctrl+Alt+Backspace leaves the desktop for the shell on the text console",
+         "when the desktop stops unexpectedly, the shell starts on the text console"]
+note = "A desktop that cannot start (exsd ending with an error status) has no check: the boot test has no way to make exsd fail before init starts it. It differs from the two tested cases in the message only."
+
 # --- safe mode ---------------------------------------------------------------
 
 [[req]]
@@ -45,8 +70,9 @@ title = "Starting in safe mode"
 text = """The loader shall show a prompt for safe mode and start exs in safe mode when S is
 pressed before the kernel starts, waiting up to one second for it, or when the first line
 of \\cmdline on the boot disk holds the word safe. The kernel shall say on the console that
-it is in safe mode, init shall say what safe mode leaves out, and /dev/cmdline shall hold
-the kernel command line. Without the key and the word, exs shall start as usual."""
+it is in safe mode, init shall say what safe mode leaves out when it starts the shell, and
+/dev/cmdline shall hold the kernel command line. Without the key and the word, exs shall
+start as usual."""
 kind = "functional"
 tests = ["S at the loader's prompt starts safe mode", "the kernel command line is in /dev/cmdline",
          "safe in the command line file starts safe mode", "boots to the shell prompt"]
@@ -58,8 +84,8 @@ id = "HLR-SAFE-002"
 title = "Safe mode uses nothing from the data disk"
 text = """In safe mode exs shall not mount the EXSDATA disk as /usr and the shell shall find
 programs in /bin only, so that no installed program and no setting saved by the user is
-used; the desktop, when started, shall use its default settings and show that it is in
-safe mode."""
+used; the desktop shall start with its default settings and show that it is in safe
+mode."""
 kind = "functional"
 tests = ["installed programs are left out in safe mode",
          "the desktop starts with its default settings in safe mode"]

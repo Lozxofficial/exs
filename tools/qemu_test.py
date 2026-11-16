@@ -2,6 +2,11 @@
 """Automated boot test: boots exs in headless QEMU, types commands on the
 emulated PS/2 keyboard through QMP and checks the serial log.
 
+exs starts its desktop at boot, and what a terminal on the desktop prints
+does not reach the serial port, so the test presses T at the loader's prompt
+for the shell on the text console. Two boots go without it: the one to the
+desktop (autostart) and the one in safe mode.
+
 Usage: qemu_test.py --qemu "<qemu command and flags>" --out <dir>
 Writes <dir>/serial.log and <dir>/screen.ppm (plus screen.png if Pillow is
 installed). Exits non-zero on the first failed check.
@@ -117,7 +122,10 @@ def die_with_parent():
 class Machine:
     """One QEMU run: serial log in a file, keyboard through QMP."""
 
-    def __init__(self, qemu, out, name, coverage=False, boot_key=None):
+    def __init__(self, qemu, out, name, coverage=False, boot_keys="t", ready="exs:/$ "):
+        """boot_keys: the keys to press at the loader's prompt (t: the text
+        console, s: safe mode). ready: what the serial log shows once the boot
+        is over, the shell's prompt or a line of the desktop's."""
         self.coverage = coverage
         self.current = "boots to the shell prompt"
         self.log = os.path.join(out, f"{name}.log")
@@ -135,19 +143,21 @@ class Machine:
                 break
             time.sleep(0.1)
         self.qmp = QMP(sock)
-        if boot_key:
-            self.press_at_boot(boot_key)
-        self.pos = wait_for(self.log, "exs:/$ ", 0, timeout=60)
+        self.press_at_boot(boot_keys)
+        for key in boot_keys:
+            assert f"exs-boot: {key.upper()} pressed" in read_log(self.log), \
+                f"the loader did not see the {key.upper()} key"
+        self.pos = wait_for(self.log, ready, 0, timeout=60)
 
-    def press_at_boot(self, key):
-        """Presses a key at the loader's prompt, again and again until the
-        loader has seen it or starts the kernel."""
+    def press_at_boot(self, keys):
+        """Presses the keys at the loader's prompt, one after the other again
+        and again, until the loader has seen them all or starts the kernel."""
         wait_for(self.log, "exs-boot: press S", 0, timeout=60)
-        for _ in range(100):
+        for i in range(200 if keys else 0):
             log = read_log(self.log)
-            if "exs-boot: S pressed" in log or "exs-boot: starting kernel" in log:
+            if "exs-boot: starting kernel" in log or all(f"exs-boot: {k.upper()} pressed" in log for k in keys):
                 break
-            self.qmp.cmd("send-key", keys=[{"type": "qcode", "data": key}])
+            self.qmp.cmd("send-key", keys=[{"type": "qcode", "data": keys[i % len(keys)]}])
             time.sleep(0.1)
 
     def run(self, checks, passed):
@@ -828,14 +838,59 @@ SAFE_PREPARE = [
 ]
 
 
+def in_desktop_terminal(m, command, expect, timeout=90):
+    """Types a command into the terminal the desktop opens with, until what
+    it writes to /dev/console shows in the serial log (the terminal takes a
+    moment to open, and nothing says when it is ready for typing)."""
+    deadline = time.time() + timeout
+    while True:
+        m.qmp.type("\n" + command + "\n")
+        try:
+            m.pos = wait_for(m.log, expect, m.pos, timeout=5)
+            return
+        except AssertionError:
+            if time.time() > deadline:
+                raise
+
+
+def autostart(m, out, passed):
+    """A boot with no key pressed at the loader: the desktop is there with a
+    terminal, without anything typed at a shell. Then the desktop is killed,
+    as if it had crashed: the shell on the text console takes over."""
+    log = read_log(m.log)
+    assert "exs:/$ " not in log, "a shell started on the text console before the desktop"
+    in_desktop_terminal(m, "echo typed on the desktop > /dev/console", "\ntyped on the desktop\n")
+    passed.append("the desktop starts at boot with a terminal")
+    time.sleep(1)
+    m.screenshot(out, "autostart")
+    m.current = "when the desktop stops unexpectedly, the shell starts on the text console"
+    m.qmp.type("ps > /dev/console\n")
+    m.pos = wait_for(m.log, " ps\n", m.pos)
+    pid = re.search(r"^\s*(\d+)\s.*\sexsd$", read_log(m.log), re.M)
+    assert pid, "ps does not list exsd"
+    m.qmp.type(f"kill -9 {pid.group(1)}\n")
+    m.pos = wait_for(m.log, "[init: the desktop stopped unexpectedly", m.pos)
+    m.pos = wait_for(m.log, "exs:/$ ", m.pos)
+    m.run([("echo on the text console\n", "\non the text console\n",
+            "when the desktop stops unexpectedly, the shell starts on the text console")], passed)
+
+
 def safe_mode(m, out, passed):
     """A boot with S pressed at the loader's prompt, on a data disk that has
-    packages and settings (SAFE_PREPARE): none of them are used, the disk is
-    at /mnt/usr to be repaired, and the desktop starts with its defaults."""
-    log = read_log(m.log)
-    assert "exs-boot: S pressed, starting in safe mode" in log, "the loader did not see the S key"
-    assert "Safe mode. Installed packages" in log, "init did not announce safe mode"
+    packages and settings (SAFE_PREPARE): the desktop starts with its
+    defaults; after leaving it, none of them are used at the shell either,
+    and the disk is at /mnt/usr to be repaired."""
     passed.append("S at the loader's prompt starts safe mode")
+    in_desktop_terminal(m, "echo $PATH $EXS_SAFE > /dev/console", "\n/apps:/bin 1\n")
+    passed.append("the desktop starts with its default settings in safe mode")
+    time.sleep(1)
+    m.screenshot(out, "safe-mode")
+    m.current = "Ctrl+Alt+Backspace leaves the desktop for the shell on the text console"
+    m.keys("ctrl", "alt", "backspace")
+    m.pos = wait_for(m.log, "[init: the desktop was closed", m.pos)
+    m.pos = wait_for(m.log, "Safe mode. Installed packages", m.pos)
+    m.pos = wait_for(m.log, "exs:/$ ", m.pos)
+    passed.append("Ctrl+Alt+Backspace leaves the desktop for the shell on the text console")
     m.run([
         ("cat /dev/cmdline\n", "\nsafe\n", "the kernel command line is in /dev/cmdline"),
         ("echo $PATH $EXS_SAFE\n", "\n/bin 1\n", None),
@@ -848,20 +903,17 @@ def safe_mode(m, out, passed):
          "pkg removes a package from the data disk in safe mode"),
         ("unset PKG_ROOT\n", None, None),
     ], passed)
-    m.qmp.type("exsd gallery\n")
-    m.pos = wait_for(m.log, "exsd: safe mode, wallpaper aurora", m.pos)
-    m.pos = wait_for(m.log, "gallery: window shown", m.pos)
-    passed.append("the desktop starts with its default settings in safe mode")
-    time.sleep(1)
-    m.screenshot(out, "safe-mode")
-    m.keys("ctrl", "alt", "backspace")
-    m.pos = wait_for(m.log, "$ ", m.pos)
 
 
-# A build with SAFE=1 (make test-safe): the word is in \cmdline on the boot disk.
+# What the serial log shows when the desktop has started by itself, and in safe mode
+DESKTOP_READY = "exsd: starting terminal"
+SAFE_DESKTOP_READY = "exsd: safe mode, wallpaper aurora"
+
+# A build with SAFE=1 TEXT=1 booted without a key (make test-safe): both words
+# are in \cmdline on the boot disk.
 SAFE_CMDLINE = [
-    ("cat /dev/cmdline\n", "\nsafe\n", "safe in the command line file starts safe mode"),
-    ("echo $PATH $EXS_SAFE\n", "\n/bin 1\n", None),
+    ("cat /dev/cmdline\n", "\nsafe text\n", "safe in the command line file starts safe mode"),
+    ("echo $PATH $EXS_SAFE\n", "\n/bin 1\n", "text in the command line file starts on the text console"),
     ("test -d /mnt/usr && test ! -d /usr && cat /dev/net\n", "\noff in safe mode\n", None),
 ]
 
@@ -889,7 +941,8 @@ def main():
     ap.add_argument("--qemu", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", help="run just these check groups (comma separated), one boot "
-                    "(safe: a boot to prepare the data disk, then one in safe mode)")
+                    "(safe: a boot to prepare the data disk, then one in safe mode; "
+                    "autostart: a boot to the desktop)")
     ap.add_argument("--kotlin", action="store_true", help="also run the Kotlin samples (make kotlin)")
     ap.add_argument("--java", action="store_true",
                     help="the repository has the java package; run the Java checks (java-tests on the boot disk)")
@@ -897,6 +950,8 @@ def main():
     ap.add_argument("--linux", help="directory of unmodified Linux programs on the boot disk (tools/linuxbins.py)")
     ap.add_argument("--results", help="write each check's outcome to this JSON file")
     ap.add_argument("--coverage", action="store_true", help="collect coverage counters (COVERAGE=1 builds)")
+    ap.add_argument("--boot-keys", default="t", help="keys to press at the loader's prompt on the boots to the "
+                    "shell (default t, the text console; empty when the command line file says text)")
     args = ap.parse_args()
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
@@ -904,12 +959,13 @@ def main():
         PACKAGES[0] = ("pkg repos\n", "(7 packages)", PACKAGES[0][2])
     passed = RUN["passed"]
     if args.only == "safe":
-        m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage)
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, args.boot_keys)
         try:
             m.run(SAFE_INSTALL + SAFE_PREPARE, passed)
         finally:
             m.stop()
-        m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_key="s")
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_keys="s",
+                                         ready=SAFE_DESKTOP_READY)
         try:
             safe_mode(m, args.out, passed)
         finally:
@@ -918,8 +974,19 @@ def main():
             print(f"PASS  {p}")
         write_results()
         return passed
+    if args.only == "autostart":
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial-autostart", args.coverage, boot_keys="",
+                                     ready=DESKTOP_READY)
+        try:
+            autostart(m, args.out, passed)
+        finally:
+            m.stop()
+        for p in passed:
+            print(f"PASS  {p}")
+        write_results()
+        return passed
     if args.only:
-        m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage)
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, args.boot_keys)
         try:
             for g in args.only.split(","):
                 if g == "desktop":
@@ -944,7 +1011,7 @@ def main():
             print(f"PASS  {p}")
         write_results()
         return passed
-    m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage)
+    m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, args.boot_keys)
     try:
         passed.append("boots to the shell prompt")
         m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + CONFIG + IPC + THREADS + PACKAGES + ROBUSTNESS, passed)
@@ -964,12 +1031,19 @@ def main():
         m.screenshot(args.out)
     finally:
         m.stop()
-    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-reboot", args.coverage)
+    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-reboot", args.coverage, args.boot_keys)
     try:
         m.run(AFTER_REBOOT + SAFE_PREPARE, passed)
     finally:
         m.stop()
-    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_key="s")
+    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-autostart", args.coverage, boot_keys="",
+                                 ready=DESKTOP_READY)
+    try:
+        autostart(m, args.out, passed)
+    finally:
+        m.stop()
+    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_keys="s",
+                                 ready=SAFE_DESKTOP_READY)
     try:
         safe_mode(m, args.out, passed)
     finally:

@@ -76,8 +76,8 @@ and PS/2 keyboards.
 
 When an installed package or a setting keeps exs from working, start it in
 safe mode: press **S** while the loader shows `exs-boot: press S for safe
-mode` (it waits a second for it; keys pressed while the kernel is loading
-count). `make run SAFE=1` does the same for every boot by writing the word
+mode, T for the text console` (it waits a second for it; keys pressed while
+the kernel is loading count). `make run SAFE=1` does the same for every boot by writing the word
 `safe` into `\cmdline` on the boot disk, the kernel command line; on a USB
 stick, a text file named `cmdline` holding `safe` next to `kernel.elf` works
 too, for machines whose firmware keyboard does not.
@@ -91,6 +91,9 @@ In safe mode nothing that was installed or changed is used:
 - The network card is not started (`cat /dev/net` says so).
 - The desktop (`exsd`) starts with its default settings and shows
   **Safe mode** in the corners of the screen.
+
+Repairs are done at a shell, in the desktop's terminal or, with **T** pressed
+as well as S, on the text console:
 
 ```sh
 export PKG_ROOT=/mnt/usr
@@ -267,10 +270,19 @@ after 3 when nothing on the local network has the address.
 
 ### The desktop
 
-Type `exsd` at the shell to start it (`exsd files` starts it with another
-app). It opens with a terminal. The **exs** button (or the Meta key) opens
-the launcher, the taskbar switches between windows, and Ctrl+Alt+Backspace
-returns to the text console.
+exs starts its desktop when it boots. It opens with a terminal. The **exs**
+button (or the Meta key) opens the launcher and the taskbar switches between
+windows.
+
+Log out in the launcher or Ctrl+Alt+Backspace leaves the desktop for the
+shell on the text console, where `exsd` starts it again (`exsd files` starts
+it with another app). The same shell is what you get if the desktop can't
+start or stops by itself, with a line saying which. To boot straight to the
+text console, press **T** while the loader shows `exs-boot: press S for safe
+mode, T for the text console` (it waits a second; S and T together give safe
+mode on the text console). `make run TEXT=1` does it for every boot by
+writing the word `text` into `\cmdline` on the boot disk, as a text file
+named `cmdline` holding `text` next to `kernel.elf` does on a USB stick.
 
 - **The launcher** lists the apps by category, with a line on what each
   does and the three you started last at the top. Just start typing to

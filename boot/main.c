@@ -3,7 +3,8 @@
 // Loads \kernel.elf from the boot volume, sets up a framebuffer, builds the
 // kernel's initial page tables, exits boot services and jumps to the kernel.
 // The kernel command line is the first line of \cmdline, if that file is
-// there, with "safe" added when S is pressed at the prompt (safe mode).
+// there, with "safe" added when S is pressed at the prompt (safe mode) and
+// "text" when T is (the text console instead of the desktop).
 // See include/bootinfo.h for the memory layout handed to the kernel.
 #include "efi.h"
 #include "../include/bootinfo.h"
@@ -196,17 +197,25 @@ static void cmdline_add(char *cmdline, const char *word) {
     memcpy(cmdline + n, word, w + 1);
 }
 
-// Whether S is pressed within about a second. Keys typed while the kernel was
-// loading are still in the firmware's buffer, so they count too.
-#define SAFE_KEY_WAIT_MS 1000
-static int safe_key_pressed(void) {
+// Waits about a second for S (safe mode) and T (text console) at the prompt.
+// Keys typed while the kernel was loading are still in the firmware's buffer,
+// so they count too. After one of the two there is a little longer for the
+// other, so that both can be asked for without holding up a boot with one.
+#define BOOT_KEY_WAIT_MS 1000
+#define BOOT_KEY_MORE_MS 300
+static void boot_keys(int *safe, int *text) {
     EFI_SIMPLE_TEXT_INPUT_PROTOCOL *in = ST->ConIn;
-    if (!in) return 0;
-    for (int waited = 0;; waited += 10) {
+    *safe = *text = 0;
+    if (!in) return;
+    for (int left = BOOT_KEY_WAIT_MS;; left -= 10) {
         EFI_INPUT_KEY key;
-        while (!EFI_ERROR(in->ReadKeyStroke(in, &key)))
-            if (key.UnicodeChar == 's' || key.UnicodeChar == 'S') return 1;
-        if (waited >= SAFE_KEY_WAIT_MS) return 0;
+        while (!EFI_ERROR(in->ReadKeyStroke(in, &key))) {
+            if (key.UnicodeChar == 's' || key.UnicodeChar == 'S') *safe = 1;
+            else if (key.UnicodeChar == 't' || key.UnicodeChar == 'T') *text = 1;
+            else continue;
+            if (left > BOOT_KEY_MORE_MS) left = BOOT_KEY_MORE_MS;
+        }
+        if ((*safe && *text) || left <= 0) return;
         BS->Stall(10 * 1000);
     }
 }
@@ -428,7 +437,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     BS = systab->BootServices;
     BS->SetWatchdogTimer(0, 0, 0, 0);
     ST->ConOut->ClearScreen(ST->ConOut);
-    con_puts("exs-boot: press S for safe mode\n");
+    con_puts("exs-boot: press S for safe mode, T for the text console\n");
     con_puts("exs-boot: loading \\kernel.elf\n");
 
     uint64_t file_size;
@@ -446,9 +455,15 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     bi->initrd_size = initrd_size;
     bi->magic = BOOT_MAGIC;
     read_cmdline(image, bi->cmdline);
-    if (safe_key_pressed()) {
+    int safe_key, text_key;
+    boot_keys(&safe_key, &text_key);
+    if (safe_key) {
         cmdline_add(bi->cmdline, "safe");
         con_puts("exs-boot: S pressed, starting in safe mode\n");
+    }
+    if (text_key) {
+        cmdline_add(bi->cmdline, "text");
+        con_puts("exs-boot: T pressed, starting on the text console\n");
     }
     setup_framebuffer(&bi->fb);
     bi->rsdp_phys = find_rsdp();
