@@ -4,10 +4,10 @@
 #   make          build build/esp (EFI/BOOT/BOOTX64.EFI + kernel.elf)
 #   make run      boot in QEMU with a window, to the desktop; serial log in the terminal
 #   make run-nographic   boot headless to the text console, serial only
-#   make run SAFE=1      boot in safe mode (also: press S at the loader's prompt)
-#   make run TEXT=1      boot to the shell on the text console, not the desktop (also: press T)
-#   make test     automated boot test (tools/qemu_test.py), USB keyboard; it presses T at
-#                 the loader to work at the shell, and boots once more to the desktop
+#   make run SAFE=1      boot in safe mode (also: hold Shift while exs starts)
+#   make run TEXT=1      boot to the shell on the text console, not the desktop (also: hold Ctrl)
+#   make test     automated boot test (tools/qemu_test.py), USB keyboard; it holds Ctrl while
+#                 exs starts to work at the shell, and boots once more to the desktop
 #   make verify   unit tests, boot test with coverage, traceability report (cert/)
 #   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
@@ -423,10 +423,10 @@ test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FIL
 	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST)
 
 # One boot running only the named check groups: make test-only GROUPS=ipc
-# (TEST_KEYS: the keys it presses at the loader's prompt, T for the text console)
-TEST_KEYS ?= t
+# (TEST_KEYS: the keys it holds while exs starts, Ctrl for the text console)
+TEST_KEYS ?= ctrl
 test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS) --boot-keys "$(TEST_KEYS)" $(JAVA_TEST) $(LINUX_TEST)
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS) --boot-hold "$(TEST_KEYS)" $(JAVA_TEST) $(LINUX_TEST)
 
 # --- verification (cert/README.md) ---
 # make verify        everything below, then the traceability matrix and report
@@ -481,7 +481,7 @@ test-config:
 	$(MAKE) BUILD=build/config-test $(TEST_CONFIG) test-only GROUPS=config_static
 
 # Safe mode and the text console asked for by the command line file instead
-# of the S and T keys (which `make test` presses): a build with SAFE=1 TEXT=1
+# of Shift and Ctrl (which `make test` holds): a build with SAFE=1 TEXT=1
 # booted without a key through the safe_cmdline checks of the boot test.
 .PHONY: test-safe
 test-safe:

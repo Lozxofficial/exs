@@ -75,12 +75,16 @@ and PS/2 keyboards.
 ### Safe mode
 
 When an installed package or a setting keeps exs from working, start it in
-safe mode: press **S** while the loader shows `exs-boot: press S for safe
-mode, T for the text console` (it waits a second for it; keys pressed while
-the kernel is loading count). `make run SAFE=1` does the same for every boot by writing the word
-`safe` into `\cmdline` on the boot disk, the kernel command line; on a USB
-stick, a text file named `cmdline` holding `safe` next to `kernel.elf` works
-too, for machines whose firmware keyboard does not.
+safe mode: hold **Shift** while it starts, from the moment the machine is
+switched on until the kernel's messages appear. The loader (`exs-boot: hold
+Shift for safe mode, Ctrl for the text console`) looks at the keyboard while
+it loads the kernel, so a normal boot waits for nothing. On firmware that
+does not tell the loader which keys are held, it shows `exs-boot: press S for
+safe mode, T for the text console` instead and waits a second for **S**.
+`make run SAFE=1` asks for safe mode on every boot
+by writing the word `safe` into `\cmdline` on the boot disk, the kernel
+command line; on a USB stick, a text file named `cmdline` holding `safe` next
+to `kernel.elf` works too, for machines whose firmware keyboard does not.
 
 In safe mode nothing that was installed or changed is used:
 
@@ -92,8 +96,8 @@ In safe mode nothing that was installed or changed is used:
 - The desktop (`exsd`) starts with its default settings and shows
   **Safe mode** in the corners of the screen.
 
-Repairs are done at a shell, in the desktop's terminal or, with **T** pressed
-as well as S, on the text console:
+Repairs are done at a shell, in the desktop's terminal or, with **Ctrl** held
+as well as Shift, on the text console:
 
 ```sh
 export PKG_ROOT=/mnt/usr
@@ -102,7 +106,7 @@ pkg remove badpackage                 # take a package off it
 rm /mnt/usr/etc/desktop/settings      # back to the default desktop settings
 ```
 
-Then restart without the key. `cat /dev/cmdline` shows the kernel command
+Then restart without Shift. `cat /dev/cmdline` shows the kernel command
 line, and programs started in safe mode have `EXS_SAFE=1` in their
 environment.
 
@@ -278,9 +282,10 @@ Log out in the launcher or Ctrl+Alt+Backspace leaves the desktop for the
 shell on the text console, where `exsd` starts it again (`exsd files` starts
 it with another app). The same shell is what you get if the desktop can't
 start or stops by itself, with a line saying which. To boot straight to the
-text console, press **T** while the loader shows `exs-boot: press S for safe
-mode, T for the text console` (it waits a second; S and T together give safe
-mode on the text console). `make run TEXT=1` does it for every boot by
+text console, hold **Ctrl** while exs starts, the way Shift is held for safe
+mode (both together give safe mode on the text console; where the loader
+shows `press S for safe mode, T for the text console` instead, press **T**).
+`make run TEXT=1` does it for every boot by
 writing the word `text` into `\cmdline` on the boot disk, as a text file
 named `cmdline` holding `text` next to `kernel.elf` does on a USB stick.
 
@@ -554,7 +559,7 @@ sudo pacman -S --needed clang lld llvm make qemu-desktop edk2-ovmf mtools python
 make run        # QEMU window, serial log in the terminal
 make run SAFE=1 # the same, in safe mode (see "Safe mode")
 make test       # headless boot test: types commands over a USB keyboard, checks the output, installs packages from the package server over the network, starts the desktop and clicks in it, reboots once, then boots in safe mode
-make test-safe  # safe mode from the command line file instead of the S key
+make test-safe  # safe mode from the command line file instead of holding Shift
 make test-ps2   # the same checks typing on the PS/2 keyboard, with the e1000e network card
 make serve      # the package server for `make run` (see "The package server")
 make config     # the settings from exs.conf (see "Configuration")
@@ -606,7 +611,7 @@ way as `exs.img`.
 
 | Path | What |
 | --- | --- |
-| `boot/` | UEFI loader: reads `\kernel.elf`, `\initrd.tar` and the command line (`\cmdline`, the S key for safe mode), sets up the framebuffer and page tables |
+| `boot/` | UEFI loader: reads `\kernel.elf`, `\initrd.tar` and the command line (`\cmdline`, Shift held for safe mode), sets up the framebuffer and page tables |
 | `include/` | headers shared by loader and kernel (`bootinfo.h`, `elf.h`) |
 | `kernel/arch/` | GDT/IDT, interrupt and syscall entry, ACPI, APIC, PIC/PIT, timer |
 | `kernel/mm/` | physical pages, page tables, heap |
