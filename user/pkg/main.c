@@ -772,7 +772,12 @@ static int cmd_remove(int argc, char **argv) {
         }
         struct pkg p;
         if (!load_installed(argv[i], &p)) {
-            fprintf(stderr, RED "error:" RESET " %s is not installed\n", argv[i]);
+            char app[512];
+            snprintf(app, sizeof(app), "/apps/%s", argv[i]);
+            if (!strchr(argv[i], '/') && argv[i][0] != '.' && access(app, F_OK) == 0)
+                fprintf(stderr, RED "error:" RESET " %s is a built-in app (%s): it is part of exs and can't be removed\n",
+                        argv[i], app);
+            else fprintf(stderr, RED "error:" RESET " %s is not installed\n", argv[i]);
             return 1;
         }
         free_pkg(&p);

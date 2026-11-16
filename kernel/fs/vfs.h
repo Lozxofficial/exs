@@ -70,6 +70,7 @@ struct vnode {
     void *data;            // filesystem private
     struct vnode *parent;  // for "..", directories only
     struct vnode *mounted; // root of a filesystem mounted on this directory
+    bool protected;        // part of the system (vfs_protect): can be read and run, never changed
 };
 
 struct file {
@@ -86,6 +87,12 @@ struct file {
 void vfs_init(void);
 struct vnode *vfs_root(void);
 uint64_t vfs_next_ino(void);
+// Protects the file or directory at `path`, and everything in it, for good:
+// from then on nothing there can be written, cut short, removed, renamed,
+// replaced or added (-EPERM), nor can its permission bits change, and those
+// lose their write bits. Returns how many files it protected (directories not
+// counted), or a negative errno.
+int vfs_protect(const char *path);
 
 // Resolve a path relative to `cwd` (or the root for absolute paths).
 // With want_parent, stop at the parent directory and copy the last component

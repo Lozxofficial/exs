@@ -24,7 +24,7 @@ import java.io.File
  *
  * Sources go in src/exsMain/kotlin. `gradle installExs` builds the program and
  * copies it to build/kotlin-apps in the exs tree, where `make` picks it up
- * into /bin. `gradle packageExs` writes build/exs/<name>-<version>.pkg for
+ * into /bin (/apps for a built-in app). `gradle packageExs` writes build/exs/<name>-<version>.pkg for
  * `pkg install`.
  */
 abstract class ExsExtension {

@@ -1,18 +1,7 @@
-# The launcher's list, one app per line:
+# More apps for the launcher, after the built-in ones (/apps/.list), one app
+# per line:
 #     Name|command|category|description
 # Category and description may be left out; the command can't contain '|'. Packages can add their own apps
 # with files in the same format in /usr/share/desktop/apps.d/. Apps whose
-# program is not installed are left out of the menu.
-Text Editor|edit|Accessories|Write and edit text files
-Clock|clock|Accessories|Time, stopwatch and timer
-Calendar|calendar|Accessories|Months, weeks and today's date
-Calculator|calculator|Accessories|Add, subtract, multiply, divide (Kotlin)
-Paint|paint|Graphics|Draw pictures and save them
-Mines|mines|Games|Clear the field without hitting a mine
-Terminal|terminal|System|The command line
-Files|files|System|Browse and manage files
-System Monitor|monitor|System|CPU, memory and running programs
-Software|software|System|Install, update and remove packages
-Settings|settings|System|Wallpaper, windows, keyboard, mouse and time zone
-Package Maker|pkgmaker|Development|Build packages and publish them
-Widget Gallery|gallery|Development|Every exsui widget in one window
+# program is not installed are left out of the menu, and so are apps named
+# like an earlier one: nothing here replaces a built-in app.

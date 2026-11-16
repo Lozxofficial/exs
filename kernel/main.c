@@ -56,6 +56,9 @@ void kmain(struct boot_info *bi) {
     int files = tar_unpack(vfs_root(), P2V(bi->initrd_phys), bi->initrd_size);
     if (files < 0) panic("initrd is not a valid tar archive");
     kprintf("initrd: %d files, %lu KiB\n", files, bi->initrd_size / 1024);
+    // the built-in apps: there to use, not to change or remove
+    int kept = vfs_protect("/apps");
+    if (kept >= 0) kprintf("protected /apps: %d files\n", kept);
     devices_init();
     pmm_reclaim_bootloader(); // boot_info, the initrd image and loader page tables
     bi = 0;

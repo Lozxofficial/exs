@@ -593,6 +593,42 @@ tests = ["Settings changes the wallpaper and the desktop redraws with it",
          "the launcher finds an app by typing and starts it with Enter"]
 note = "The settings' model is verified through LLR-DESK-SET-*; the boot test covers the defaults and the wallpaper."
 
+# --- built-in apps (/apps) -----------------------------------------------------
+
+[[req]]
+id = "HLR-APPS-001"
+title = "A folder for the built-in apps"
+text = """The desktop apps that come with exs shall be in the folder /apps, with the launcher's
+list of them in /apps/.list. The desktop shall find them there by name, before programs of
+the same name anywhere else, and the launcher shall list them before other apps and leave
+out any other app with the name of a built-in one."""
+kind = "functional"
+tests = ["the built-in apps are in /apps", "the desktop starts and an app opens a window",
+         "the launcher finds an app by typing and starts it with Enter",
+         "a package can't stand in for a built-in app"]
+
+[[req]]
+id = "HLR-APPS-002"
+title = "Built-in apps can't be changed or removed"
+text = """The kernel shall refuse, with "Operation not permitted", to write to, cut short,
+remove, rename, replace or change the permissions of /apps and anything in it, and to add
+anything to it, by absolute and by relative paths; what is there shall stay as it was,
+readable and runnable, and its permissions shall show no write access. The same operations
+shall go on working elsewhere."""
+kind = "robustness"
+tests = ["a built-in app can't be removed", "the built-in apps folder can't be removed or renamed",
+         "a built-in app can't be moved or overwritten", "nothing can be added to the built-in apps folder",
+         "every call that would change a built-in app is refused"]
+
+[[req]]
+id = "HLR-APPS-003"
+title = "Being told that an app is built in"
+text = """pkg remove, given the name of a built-in app, shall say that it is a built-in app
+that can't be removed, and remove nothing. Files, asked to delete or rename something in
+/apps, shall say that it is part of exs and can't be changed or removed."""
+kind = "robustness"
+tests = ["pkg says that a built-in app can't be removed", "Files says that a built-in app can't be deleted"]
+
 # --- Kotlin ------------------------------------------------------------------
 
 [[req]]

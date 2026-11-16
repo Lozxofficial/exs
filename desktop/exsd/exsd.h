@@ -8,6 +8,13 @@
 #include "layout.h"
 #include "settings.h"
 
+// The built-in apps: programs the kernel protects (they can't be changed or
+// removed), and the launcher's list of them. exsd puts the folder first on
+// PATH, so its apps are found by name and nothing installed later can stand
+// in for one.
+#define APPS_DIR "/apps"
+#define APPS_LIST APPS_DIR "/.list"
+
 #define SHADOW 14 // extra pixels a window's shadow may touch on each side
 #define MAX_DAMAGE 32
 #define SWITCHER_MAX 16 // windows the Alt+Tab switcher shows

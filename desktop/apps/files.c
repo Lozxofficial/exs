@@ -156,7 +156,10 @@ static void report(int r, const char *what) {
         return;
     }
     char msg[400];
-    snprintf(msg, sizeof(msg), "%s: %s", what, strerror(errno));
+    // EPERM: the kernel protects the built-in apps in /apps
+    if (errno == EPERM) snprintf(msg, sizeof(msg), "%s: this is part of exs and can't be changed or removed.", what);
+    else snprintf(msg, sizeof(msg), "%s: %s", what, strerror(errno));
+    fprintf(stderr, "files: %s\n", msg);
     ui_message(win, "Files", msg);
 }
 
@@ -262,6 +265,7 @@ int main(int argc, char **argv) {
     if (!load(argc > 1 ? argv[1] : "/")) load("/");
     ui_window_show(win);
     ui_widget_focus(list);
+    fprintf(stderr, "files: ready\n");
     ui_run();
     return 0;
 }
