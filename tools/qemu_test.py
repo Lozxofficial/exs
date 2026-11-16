@@ -117,7 +117,7 @@ def die_with_parent():
 class Machine:
     """One QEMU run: serial log in a file, keyboard through QMP."""
 
-    def __init__(self, qemu, out, name, coverage=False):
+    def __init__(self, qemu, out, name, coverage=False, boot_key=None):
         self.coverage = coverage
         self.current = "boots to the shell prompt"
         self.log = os.path.join(out, f"{name}.log")
@@ -135,7 +135,20 @@ class Machine:
                 break
             time.sleep(0.1)
         self.qmp = QMP(sock)
+        if boot_key:
+            self.press_at_boot(boot_key)
         self.pos = wait_for(self.log, "exs:/$ ", 0, timeout=60)
+
+    def press_at_boot(self, key):
+        """Presses a key at the loader's prompt, again and again until the
+        loader has seen it or starts the kernel."""
+        wait_for(self.log, "exs-boot: press S", 0, timeout=60)
+        for _ in range(100):
+            log = read_log(self.log)
+            if "exs-boot: S pressed" in log or "exs-boot: starting kernel" in log:
+                break
+            self.qmp.cmd("send-key", keys=[{"type": "qcode", "data": key}])
+            time.sleep(0.1)
 
     def run(self, checks, passed):
         for check in checks:
@@ -766,6 +779,53 @@ AFTER_REBOOT = [
     ("calc 6*7\n", "\n42\n", "installed programs still run after a reboot"),
 ]
 
+# What safe mode has to leave out: installed programs, and settings of the
+# user's own that differ from the defaults. SAFE_INSTALL is for a blank data
+# disk (--only safe); after the whole test the packages are already there.
+SAFE_INSTALL = [("pkg -y install calc hexdump\n", "installing hexdump 1.0... done", None)]
+SAFE_PREPARE = [
+    ("mkdir -p /usr/etc/desktop; echo wallpaper = sunset > /usr/etc/desktop/settings\n", None, None),
+    ("calc 6*7\n", "\n42\n", None),
+]
+
+
+def safe_mode(m, out, passed):
+    """A boot with S pressed at the loader's prompt, on a data disk that has
+    packages and settings (SAFE_PREPARE): none of them are used, the disk is
+    at /mnt/usr to be repaired, and the desktop starts with its defaults."""
+    log = read_log(m.log)
+    assert "exs-boot: S pressed, starting in safe mode" in log, "the loader did not see the S key"
+    assert "Safe mode. Installed packages" in log, "init did not announce safe mode"
+    passed.append("S at the loader's prompt starts safe mode")
+    m.run([
+        ("cat /dev/cmdline\n", "\nsafe\n", "the kernel command line is in /dev/cmdline"),
+        ("echo $PATH $EXS_SAFE\n", "\n/bin 1\n", None),
+        ("calc 6*7\n", "command not found", "installed programs are left out in safe mode"),
+        ("test ! -d /usr && ls /mnt/usr/bin\n", "calc", "safe mode puts the data disk at /mnt/usr instead of /usr"),
+        ("cat /dev/net\n", "\noff in safe mode\n", "the network is off in safe mode"),
+        ("export PKG_ROOT=/mnt/usr; pkg list\n", "hexdump", None),
+        ("pkg -y remove hexdump\n", "removing hexdump 1.0... done", None),
+        ("test -f /mnt/usr/bin/hexdump || echo removed from the disk\n", "\nremoved from the disk\n",
+         "pkg removes a package from the data disk in safe mode"),
+        ("unset PKG_ROOT\n", None, None),
+    ], passed)
+    m.qmp.type("exsd gallery\n")
+    m.pos = wait_for(m.log, "exsd: safe mode, wallpaper aurora", m.pos)
+    m.pos = wait_for(m.log, "gallery: window shown", m.pos)
+    passed.append("the desktop starts with its default settings in safe mode")
+    time.sleep(1)
+    m.screenshot(out, "safe-mode")
+    m.keys("ctrl", "alt", "backspace")
+    m.pos = wait_for(m.log, "$ ", m.pos)
+
+
+# A build with SAFE=1 (make test-safe): the word is in \cmdline on the boot disk.
+SAFE_CMDLINE = [
+    ("cat /dev/cmdline\n", "\nsafe\n", "safe in the command line file starts safe mode"),
+    ("echo $PATH $EXS_SAFE\n", "\n/bin 1\n", None),
+    ("test -d /mnt/usr && test ! -d /usr && cat /dev/net\n", "\noff in safe mode\n", None),
+]
+
 
 # what main() is doing, for the results file when a check fails
 RUN = {"args": None, "machine": None, "passed": []}
@@ -789,7 +849,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--qemu", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--only", help="run just these check groups (comma separated), one boot")
+    ap.add_argument("--only", help="run just these check groups (comma separated), one boot "
+                    "(safe: a boot to prepare the data disk, then one in safe mode)")
     ap.add_argument("--kotlin", action="store_true", help="also run the Kotlin samples (make kotlin)")
     ap.add_argument("--java", action="store_true",
                     help="the repository has the java package; run the Java checks (java-tests on the boot disk)")
@@ -803,6 +864,21 @@ def main():
     if args.java:
         PACKAGES[0] = ("pkg repos\n", "(7 packages)", PACKAGES[0][2])
     passed = RUN["passed"]
+    if args.only == "safe":
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage)
+        try:
+            m.run(SAFE_INSTALL + SAFE_PREPARE, passed)
+        finally:
+            m.stop()
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_key="s")
+        try:
+            safe_mode(m, args.out, passed)
+        finally:
+            m.stop()
+        for p in passed:
+            print(f"PASS  {p}")
+        write_results()
+        return passed
     if args.only:
         m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage)
         try:
@@ -851,7 +927,12 @@ def main():
         m.stop()
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial-reboot", args.coverage)
     try:
-        m.run(AFTER_REBOOT, passed)
+        m.run(AFTER_REBOOT + SAFE_PREPARE, passed)
+    finally:
+        m.stop()
+    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_key="s")
+    try:
+        safe_mode(m, args.out, passed)
     finally:
         m.stop()
 

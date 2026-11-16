@@ -14,6 +14,7 @@ typedef uint64_t EFI_PHYSICAL_ADDRESS;
 #define EFI_SUCCESS 0
 #define EFI_ERR(n) (0x8000000000000000ULL | (n))
 #define EFI_BUFFER_TOO_SMALL EFI_ERR(5)
+#define EFI_NOT_FOUND EFI_ERR(14)
 #define EFI_ERROR(s) ((int64_t)(s) < 0)
 
 typedef struct {
@@ -36,6 +37,17 @@ typedef struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
     EFI_STATUS (*ClearScreen)(struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *);
     void *SetCursorPosition, *EnableCursor, *Mode;
 } EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL;
+
+typedef struct {
+    uint16_t ScanCode;
+    CHAR16 UnicodeChar;
+} EFI_INPUT_KEY;
+
+typedef struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
+    void *Reset;
+    EFI_STATUS (*ReadKeyStroke)(struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL *, EFI_INPUT_KEY *);
+    void *WaitForKey;
+} EFI_SIMPLE_TEXT_INPUT_PROTOCOL;
 
 // --- memory ----------------------------------------------------------------
 
@@ -112,7 +124,7 @@ typedef struct {
     CHAR16 *FirmwareVendor;
     uint32_t FirmwareRevision;
     EFI_HANDLE ConsoleInHandle;
-    void *ConIn;
+    EFI_SIMPLE_TEXT_INPUT_PROTOCOL *ConIn;
     EFI_HANDLE ConsoleOutHandle;
     EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *ConOut;
     EFI_HANDLE StandardErrorHandle;

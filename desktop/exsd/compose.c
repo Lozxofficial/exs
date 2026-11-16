@@ -91,6 +91,16 @@ static void make_wallpaper(void) {
         gfx_round_outline(&g, cx - r, cy - r, 2 * r, 2 * r, r, RGBA(255, 255, 255, 18 - i * 3));
         gfx_round_outline(&g, cx - r + 1, cy - r + 1, 2 * r - 2, 2 * r - 2, r - 1, RGBA(255, 255, 255, 10 - i * 2));
     }
+    if (getenv("EXS_SAFE")) { // safe mode (init sets it): say so in every corner
+        const char *safe = "Safe mode";
+        int sw = gfx_text_width(&ui_font_bold, safe), top = 28, bottom = S.height - TASKBAR_H - 16;
+        uint32_t c = RGBA(255, 255, 255, 220);
+        gfx_text(&g, 16, top, &ui_font_bold, safe, c);
+        gfx_text(&g, S.width - sw - 16, top, &ui_font_bold, safe, c);
+        gfx_text(&g, 16, bottom, &ui_font_bold, safe, c);
+        gfx_text(&g, S.width - sw - 16, bottom, &ui_font_bold, safe, c);
+        return; // the exs mark would be under the last one
+    }
     if (!S.set.wallpaper_mark) return;
     const char *mark = "exs";
     int tw = gfx_text_width(&ui_font_large, mark);

@@ -293,7 +293,10 @@ void vfs_automount(void) {
         struct vnode *fsroot = fat_mount(bd, label);
         if (IS_ERR(fsroot)) continue;
         // The volume labelled EXSDATA holds installed packages: it becomes /usr.
-        if (!have_usr && !strcmp(label, "EXSDATA")) {
+        // In safe mode it goes to /mnt/usr instead, so that nothing on it is
+        // used and what is wrong with it can be put right.
+        bool data = !have_usr && !strcmp(label, "EXSDATA");
+        if (data && !safe_mode()) {
             struct vnode *usr;
             vfs_mkdir("/usr", 0);
             if (!vfs_lookup("/usr", 0, &usr) && !vfs_mount(usr, fsroot, bd->name, "vfat")) {
@@ -303,7 +306,8 @@ void vfs_automount(void) {
             }
         }
         char path[64];
-        snprintf(path, sizeof(path), "/mnt/%s", bd->name);
+        snprintf(path, sizeof(path), "/mnt/%s", data ? "usr" : bd->name);
+        if (data) have_usr = true;
         vfs_mkdir("/mnt", 0);
         struct vnode *dir;
         if (vfs_mkdir(path, 0) && vfs_mkdir(path, 0) != -EEXIST) continue;

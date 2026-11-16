@@ -185,3 +185,23 @@ TEST(kernel_memory_and_strings, "LLR-KLIB-001") {
     CHECK(kexs_strchr(s, 'z') == 0);
     CHECK(kexs_strchr(s, 0) == s + 7);
 }
+
+TEST(kernel_command_line_words, "LLR-KLIB-002") {
+    CHECK(kexs_str_has_word("safe", "safe"));
+    CHECK(kexs_str_has_word("quiet safe", "safe"));
+    CHECK(kexs_str_has_word("safe quiet", "safe"));
+    CHECK(kexs_str_has_word("  quiet   safe  ", "safe"));
+    CHECK(kexs_str_has_word("a safe b", "safe"));
+    /* part of a word, or a longer word, is not the word */
+    CHECK(!kexs_str_has_word("unsafe", "safe"));
+    CHECK(!kexs_str_has_word("safely", "safe"));
+    CHECK(!kexs_str_has_word("saf", "safe"));
+    CHECK(!kexs_str_has_word("safe=1", "safe"));
+    CHECK(!kexs_str_has_word("sa fe", "safe"));
+    CHECK(!kexs_str_has_word("SAFE", "safe"));
+    /* nothing to find, or nothing to find it in */
+    CHECK(!kexs_str_has_word("", "safe"));
+    CHECK(!kexs_str_has_word("   ", "safe"));
+    CHECK(!kexs_str_has_word("safe", ""));
+    CHECK(!kexs_str_has_word("", ""));
+}

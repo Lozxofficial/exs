@@ -5,6 +5,7 @@
 #define EXS_H
 
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -145,6 +146,7 @@ size_t kexs_strlen(const char *s);
 int kexs_strcmp(const char *a, const char *b);
 int kexs_strncmp(const char *a, const char *b, size_t n);
 char *kexs_strchr(const char *s, int c);
+bool kexs_str_has_word(const char *s, const char *word);
 
 /* desktop/exsd/layout.c: its own header, with the functions' renamed names */
 #define layout_work_area exs_layout_work_area

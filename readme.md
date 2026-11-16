@@ -72,6 +72,39 @@ The terminal supports this with a raw mode (`termios`: `ICANON`/`ECHO` off)
 and sends the usual VT100 sequences for arrow and editing keys, on both USB
 and PS/2 keyboards.
 
+### Safe mode
+
+When an installed package or a setting keeps exs from working, start it in
+safe mode: press **S** while the loader shows `exs-boot: press S for safe
+mode` (it waits a second for it; keys pressed while the kernel is loading
+count). `make run SAFE=1` does the same for every boot by writing the word
+`safe` into `\cmdline` on the boot disk, the kernel command line; on a USB
+stick, a text file named `cmdline` holding `safe` next to `kernel.elf` works
+too, for machines whose firmware keyboard does not.
+
+In safe mode nothing that was installed or changed is used:
+
+- The `EXSDATA` disk is mounted as `/mnt/usr` instead of `/usr`, so installed
+  packages and saved settings are out of the way but can be reached and
+  repaired.
+- The shell looks for programs in `/bin` only, the ones on the boot image.
+- The network card is not started (`cat /dev/net` says so).
+- The desktop (`exsd`) starts with its default settings and shows
+  **Safe mode** in the corners of the screen.
+
+```sh
+export PKG_ROOT=/mnt/usr
+pkg list                              # what is installed on the data disk
+pkg remove badpackage                 # take a package off it
+rm /mnt/usr/etc/desktop/settings      # back to the default desktop settings
+```
+
+Then restart without the key. `cat /dev/cmdline` shows the kernel command
+line, and programs started in safe mode have `EXS_SAFE=1` in their
+environment.
+
+![The desktop in safe mode](screenshot-safe-mode.png)
+
 ### pkg
 
 ```sh
@@ -493,7 +526,9 @@ On CachyOS / Arch:
 ```sh
 sudo pacman -S --needed clang lld llvm make qemu-desktop edk2-ovmf mtools python
 make run        # QEMU window, serial log in the terminal
-make test       # headless boot test: types commands over a USB keyboard, checks the output, installs packages from the package server over the network, starts the desktop and clicks in it, reboots once
+make run SAFE=1 # the same, in safe mode (see "Safe mode")
+make test       # headless boot test: types commands over a USB keyboard, checks the output, installs packages from the package server over the network, starts the desktop and clicks in it, reboots once, then boots in safe mode
+make test-safe  # safe mode from the command line file instead of the S key
 make test-ps2   # the same checks typing on the PS/2 keyboard, with the e1000e network card
 make serve      # the package server for `make run` (see "The package server")
 make config     # the settings from exs.conf (see "Configuration")
@@ -545,7 +580,7 @@ way as `exs.img`.
 
 | Path | What |
 | --- | --- |
-| `boot/` | UEFI loader: reads `\kernel.elf` and `\initrd.tar`, sets up the framebuffer and page tables |
+| `boot/` | UEFI loader: reads `\kernel.elf`, `\initrd.tar` and the command line (`\cmdline`, the S key for safe mode), sets up the framebuffer and page tables |
 | `include/` | headers shared by loader and kernel (`bootinfo.h`, `elf.h`) |
 | `kernel/arch/` | GDT/IDT, interrupt and syscall entry, ACPI, APIC, PIC/PIT, timer |
 | `kernel/mm/` | physical pages, page tables, heap |

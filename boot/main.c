@@ -2,6 +2,8 @@
 //
 // Loads \kernel.elf from the boot volume, sets up a framebuffer, builds the
 // kernel's initial page tables, exits boot services and jumps to the kernel.
+// The kernel command line is the first line of \cmdline, if that file is
+// there, with "safe" added when S is pressed at the prompt (safe mode).
 // See include/bootinfo.h for the memory layout handed to the kernel.
 #include "efi.h"
 #include "../include/bootinfo.h"
@@ -96,7 +98,9 @@ static void *alloc_pages(uint64_t pages, uint32_t type) {
 
 // --- kernel loading ---------------------------------------------------------
 
-static void *read_file(EFI_HANDLE image, const CHAR16 *path, uint64_t *size_out) {
+// Reads a file from the boot volume into pool memory. A file that is not
+// there stops the boot, unless it is optional: then the result is 0.
+static void *read_file(EFI_HANDLE image, const CHAR16 *path, uint64_t *size_out, int optional) {
     EFI_GUID li_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
     EFI_GUID fs_guid = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
     EFI_GUID info_guid = EFI_FILE_INFO_GUID;
@@ -107,12 +111,22 @@ static void *read_file(EFI_HANDLE image, const CHAR16 *path, uint64_t *size_out)
     CHECK(BS->HandleProtocol(image, &li_guid, (void **)&li), "loaded image protocol");
     CHECK(BS->HandleProtocol(li->DeviceHandle, &fs_guid, (void **)&fs), "boot volume filesystem");
     CHECK(fs->OpenVolume(fs, &root), "open boot volume");
-    CHECK(root->Open(root, &file, path, EFI_FILE_MODE_READ, 0), "open file on boot volume");
+    EFI_STATUS st = root->Open(root, &file, path, EFI_FILE_MODE_READ, 0);
+    if (EFI_ERROR(st) && optional) {
+        root->Close(root);
+        return 0;
+    }
+    CHECK(st, "open file on boot volume");
 
     uint8_t info_buf[256];
     UINTN info_size = sizeof(info_buf);
     CHECK(file->GetInfo(file, &info_guid, &info_size, info_buf), "kernel file info");
     UINTN size = ((EFI_FILE_INFO *)info_buf)->FileSize;
+    if (!size && optional) { // nothing to read (and firmware may refuse an empty allocation)
+        file->Close(file);
+        root->Close(root);
+        return 0;
+    }
 
     void *data;
     CHECK(BS->AllocatePool(EfiLoaderData, size, &data), "allocate kernel file buffer");
@@ -154,6 +168,47 @@ static uint64_t load_kernel(const uint8_t *elf, uint64_t size, uint64_t *entry,
     *vbase = lo;
     *span = pages * PAGE_SIZE;
     return (uint64_t)phys;
+}
+
+// --- command line and safe mode ------------------------------------------------
+
+// The kernel command line (include/bootinfo.h): the first line of \cmdline on
+// the boot volume, if there is one.
+static void read_cmdline(EFI_HANDLE image, char *out) {
+    uint64_t size, n = 0;
+    uint8_t *text = read_file(image, u"\\cmdline", &size, 1);
+    if (text) {
+        while (n < size && n < BOOT_CMDLINE_MAX - 1 && text[n] >= ' ' && text[n] < 127) {
+            out[n] = (char)text[n];
+            n++;
+        }
+        BS->FreePool(text);
+    }
+    out[n] = 0;
+}
+
+static void cmdline_add(char *cmdline, const char *word) {
+    uint64_t n = 0, w = 0;
+    while (cmdline[n]) n++;
+    while (word[w]) w++;
+    if (n + 1 + w >= BOOT_CMDLINE_MAX) return;
+    if (n) cmdline[n++] = ' ';
+    memcpy(cmdline + n, word, w + 1);
+}
+
+// Whether S is pressed within about a second. Keys typed while the kernel was
+// loading are still in the firmware's buffer, so they count too.
+#define SAFE_KEY_WAIT_MS 1000
+static int safe_key_pressed(void) {
+    EFI_SIMPLE_TEXT_INPUT_PROTOCOL *in = ST->ConIn;
+    if (!in) return 0;
+    for (int waited = 0;; waited += 10) {
+        EFI_INPUT_KEY key;
+        while (!EFI_ERROR(in->ReadKeyStroke(in, &key)))
+            if (key.UnicodeChar == 's' || key.UnicodeChar == 'S') return 1;
+        if (waited >= SAFE_KEY_WAIT_MS) return 0;
+        BS->Stall(10 * 1000);
+    }
 }
 
 // --- framebuffer -------------------------------------------------------------
@@ -373,22 +428,28 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     BS = systab->BootServices;
     BS->SetWatchdogTimer(0, 0, 0, 0);
     ST->ConOut->ClearScreen(ST->ConOut);
+    con_puts("exs-boot: press S for safe mode\n");
     con_puts("exs-boot: loading \\kernel.elf\n");
 
     uint64_t file_size;
-    uint8_t *file = read_file(image, u"\\kernel.elf", &file_size);
+    uint8_t *file = read_file(image, u"\\kernel.elf", &file_size, 0);
     uint64_t entry, kvbase, kspan;
     uint64_t kphys = load_kernel(file, file_size, &entry, &kvbase, &kspan);
     BS->FreePool(file);
 
     con_puts("exs-boot: loading \\initrd.tar\n");
     uint64_t initrd_size;
-    uint8_t *initrd = read_file(image, u"\\initrd.tar", &initrd_size);
+    uint8_t *initrd = read_file(image, u"\\initrd.tar", &initrd_size, 0);
 
     struct boot_info *bi = alloc_pages(1, EfiLoaderData);
     bi->initrd_phys = (uint64_t)initrd; // pool memory: reported as bootloader-reclaimable
     bi->initrd_size = initrd_size;
     bi->magic = BOOT_MAGIC;
+    read_cmdline(image, bi->cmdline);
+    if (safe_key_pressed()) {
+        cmdline_add(bi->cmdline, "safe");
+        con_puts("exs-boot: S pressed, starting in safe mode\n");
+    }
     setup_framebuffer(&bi->fb);
     bi->rsdp_phys = find_rsdp();
     bi->kernel_phys = kphys;

@@ -282,7 +282,7 @@ static int64_t netdev_read(struct vnode *vn, void *buf, uint64_t len, uint64_t o
     char text[512], ip[16], gw[16], dns[16];
     int n;
     if (!netif.up) {
-        n = snprintf(text, sizeof(text), "no network card\n");
+        n = snprintf(text, sizeof(text), safe_mode() ? "off in safe mode\n" : "no network card\n");
     } else {
         const uint8_t *m = netif.mac;
         int prefix = __builtin_popcount(netif.mask);
@@ -347,6 +347,10 @@ void net_init(void) {
     if (!vfs_lookup("/dev", 0, &dev)) {
         netdev_vn.ino = vfs_next_ino();
         ramfs_link(dev, "net", &netdev_vn);
+    }
+    if (safe_mode()) {
+        kprintf("net: off in safe mode\n");
+        return;
     }
     if (!e1000_init()) {
         kprintf("net: no supported network card\n");
