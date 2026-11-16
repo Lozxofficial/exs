@@ -1,17 +1,17 @@
-# exs verification summary (2026-11-16 10:02 UTC)
+# exs verification summary (2026-11-16 11:07 UTC)
 
-Source: `3d72657`. Target: DO-178C DAL C-aligned process (see cert/README.md).
+Source: `d26ba13`. Target: DO-178C DAL C-aligned process (see cert/README.md).
 
-- HLR: 71 requirements; 1 not run, 2 partly run, 65 verified, 3 verified elsewhere
-- LLR: 85 requirements; 85 verified
-- system tests: 143, 134 passed, 0 failed, 9 not run
-- unit tests: 108, 108 passed, 0 failed, 0 not run
+- HLR: 80 requirements; 4 not run, 4 partly run, 69 verified, 3 verified elsewhere
+- LLR: 86 requirements; 86 verified
+- system tests: 166, 143 passed, 0 failed, 23 not run
+- unit tests: 109, 109 passed, 0 failed, 0 not run
 
 | Coverage | statements (lines) | decisions (branches) | MC/DC conditions | functions |
 |---|---|---|---|---|
-| unit | 2506/2751 (91.1%) | 2094/2394 (87.5%) | 368/493 (74.6%) | 226/275 (82.2%) |
-| system | 20387/27607 (73.8%) | 11341/20250 (56.0%) | 866/3559 (24.3%) | 1774/2341 (75.8%) |
-| combined | 20927/27607 (75.8%) | 12160/20250 (60.0%) | 1127/3559 (31.7%) | 1822/2341 (77.8%) |
+| unit | 2517/2762 (91.1%) | 2108/2408 (87.5%) | 372/497 (74.8%) | 227/276 (82.2%) |
+| system | 21164/28833 (73.4%) | 11887/21372 (55.6%) | 912/3753 (24.3%) | 1830/2430 (75.3%) |
+| combined | 21694/28833 (75.2%) | 12704/21372 (59.4%) | 1174/3753 (31.3%) | 1877/2430 (77.2%) |
 
 Trace complete: no trace or test problems.
 
