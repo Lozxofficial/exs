@@ -14,6 +14,14 @@
 
 #define BOOT_MAGIC 0x5358454F4F42ULL // "BOOEXS"
 
+// The kernel command line: words separated by spaces, NUL-terminated. It is
+// the first line of \cmdline on the boot volume when there is one, and the
+// loader adds "safe" when S is pressed at its prompt. Words the kernel knows:
+//   safe   safe mode: the EXSDATA disk is mounted as /mnt/usr, not /usr, and
+//          the network stays off, so nothing installed or changed by the
+//          user is used
+#define BOOT_CMDLINE_MAX 256
+
 enum mem_type {
     MEM_USABLE = 1,
     MEM_RESERVED,
@@ -54,4 +62,5 @@ struct boot_info {
     uint64_t phys_top; // end of the identity / HHDM mapping
     uint64_t initrd_phys; // \initrd.tar from the boot volume (bootloader-reclaimable memory)
     uint64_t initrd_size;
+    char cmdline[BOOT_CMDLINE_MAX];
 };

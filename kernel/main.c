@@ -28,6 +28,12 @@ static void entry_mark(const struct framebuffer *fb) {
     }
 }
 
+static char cmdline[BOOT_CMDLINE_MAX];
+static bool safe;
+
+const char *boot_cmdline(void) { return cmdline; }
+bool safe_mode(void) { return safe; }
+
 void kmain(struct boot_info *bi) {
     entry_mark(&bi->fb);
     serial_init();
@@ -38,6 +44,10 @@ void kmain(struct boot_info *bi) {
     fbcon_init(&bi->fb);
     kprintf("\033[94mexs %s\033[0m\n", EXS_VERSION);
     kprintf("framebuffer: %ux%u at %p\n", bi->fb.width, bi->fb.height, (void *)bi->fb.phys);
+    memcpy(cmdline, bi->cmdline, sizeof(cmdline) - 1);
+    safe = str_has_word(cmdline, "safe");
+    if (cmdline[0]) kprintf("command line: %s\n", cmdline);
+    if (safe) kprintf("\033[93msafe mode\033[0m: the EXSDATA disk goes to /mnt/usr, not /usr, and the network is off\n");
 
     gdt_init();
     idt_init();

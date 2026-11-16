@@ -478,6 +478,14 @@ code = ["kernel/lib/lib.c:memset", "kernel/lib/lib.c:memcpy", "kernel/lib/lib.c:
         "kernel/lib/lib.c:strncmp", "kernel/lib/lib.c:strchr"]
 rationale = "Support code every kernel function relies on; no user-visible behaviour of its own."
 
+[[req]]
+id = "LLR-KLIB-002"
+parents = ["HLR-SAFE-001"]
+text = """str_has_word shall tell whether a word is one of the words of a text, where words are
+separated by one or more spaces: the whole word and nothing more, in the same letter
+case. No word is found in an empty text, and an empty word is never found."""
+code = ["kernel/lib/lib.c:str_has_word"]
+
 # --- kernel: configuration from /etc (kernel/net/netconf.c) ------------------
 
 [[req]]

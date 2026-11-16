@@ -17,6 +17,12 @@ size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t n);
 char *strchr(const char *s, int c);
+bool str_has_word(const char *s, const char *word);
+
+// main.c: the command line the loader passed (include/bootinfo.h), and
+// whether it asks for safe mode.
+const char *boot_cmdline(void);
+bool safe_mode(void);
 
 // printk.c: writes to the serial port and the framebuffer console.
 int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);

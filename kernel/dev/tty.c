@@ -393,6 +393,17 @@ static int64_t zero_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off
     return len;
 }
 
+// /dev/cmdline: the kernel command line and a newline
+static int64_t cmdline_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off) {
+    char text[BOOT_CMDLINE_MAX + 1];
+    uint64_t n = snprintf(text, sizeof(text), "%s\n", boot_cmdline());
+    if (off >= n) return 0;
+    if (len > n - off) len = n - off;
+    memcpy(buf, text + off, len);
+    return len;
+}
+
+static const struct vnode_ops cmdline_ops = {.read = cmdline_read};
 static const struct vnode_ops null_ops = {.read = null_read, .write = null_write};
 static const struct vnode_ops zero_ops = {.read = zero_read, .write = null_write};
 
@@ -400,6 +411,8 @@ static struct vnode console_vn = {.type = VCHR, .mode = 0620, .ops = &tty_ops, .
 static struct vnode null_vn = {.type = VCHR, .mode = 0666, .ops = &null_ops};
 static struct vnode zero_vn = {.type = VCHR, .mode = 0666, .ops = &zero_ops};
 static struct vnode ptmx_vn = {.type = VCHR, .mode = 0666, .ops = &ptmx_ops};
+// a regular file as far as readers are concerned, so its offset advances
+static struct vnode cmdline_vn = {.type = VREG, .mode = 0444, .ops = &cmdline_ops};
 
 void devices_init(void) {
     struct vnode *dev;
@@ -407,13 +420,14 @@ void devices_init(void) {
         vfs_mkdir("/dev", 0);
         vfs_lookup("/dev", 0, &dev);
     }
-    struct vnode *nodes[] = {&console_vn, &null_vn, &zero_vn, &ptmx_vn};
-    for (int i = 0; i < 4; i++) nodes[i]->ino = vfs_next_ino();
+    struct vnode *nodes[] = {&console_vn, &null_vn, &zero_vn, &ptmx_vn, &cmdline_vn};
+    for (int i = 0; i < 5; i++) nodes[i]->ino = vfs_next_ino();
     ramfs_link(dev, "console", &console_vn);
     ramfs_link(dev, "tty", &console_vn);
     ramfs_link(dev, "null", &null_vn);
     ramfs_link(dev, "zero", &zero_vn);
     ramfs_link(dev, "ptmx", &ptmx_vn);
+    ramfs_link(dev, "cmdline", &cmdline_vn);
     fbdev_init(dev);
     input_init(dev);
     cov_init(dev);

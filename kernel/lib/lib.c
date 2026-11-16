@@ -56,3 +56,16 @@ char *strchr(const char *s, int c) {
         if (!*s) return 0;
     }
 }
+
+// Whether word is one of the words of s, which are separated by spaces.
+bool str_has_word(const char *s, const char *word) {
+    size_t n = strlen(word);
+    if (!n) return false;
+    while (*s) {
+        while (*s == ' ') s++;
+        const char *start = s;
+        while (*s && *s != ' ') s++;
+        if ((size_t)(s - start) == n && !memcmp(start, word, n)) return true;
+    }
+    return false;
+}

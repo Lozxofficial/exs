@@ -4,6 +4,7 @@
 #   make          build build/esp (EFI/BOOT/BOOTX64.EFI + kernel.elf)
 #   make run      boot in QEMU with a window, serial log in the terminal
 #   make run-nographic   boot headless, serial only
+#   make run SAFE=1      boot in safe mode (also: press S at the loader's prompt)
 #   make test     automated boot test (tools/qemu_test.py), USB keyboard
 #   make verify   unit tests, boot test with coverage, traceability report (cert/)
 #   make test-ps2 the same test typing on the PS/2 keyboard
@@ -14,6 +15,7 @@
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
 #   make config   show the /etc files the settings in exs.conf produce
 #   make test-config  tests of the build configuration, and a boot with non-default settings
+#   make test-safe    a boot in safe mode from the command line file
 #
 # Settings (host name, package repositories, network) are in exs.conf; put your
 # own in local.conf or on the command line: make run PKG_REPOS=http://192.168.1.20:8080
@@ -105,7 +107,13 @@ TEST_DISK_FLAGS := \
     -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1
 TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
 
-.PHONY: all run run-nographic test test-ps2 test-only img iso clean check-ovmf kotlin java-test
+# The kernel command line (include/bootinfo.h), which the loader reads from
+# \cmdline on the boot disk: SAFE=1 puts "safe" there, for safe mode on every
+# boot; CMDLINE="..." gives other words. Without either there is no file.
+CMDLINE ?=
+BOOT_CMDLINE := $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe))
+
+.PHONY: all run run-nographic test test-ps2 test-only img iso clean check-ovmf kotlin java-test cmdline
 .SECONDARY:
 
 LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
@@ -145,7 +153,11 @@ GRADLE_FLAGS  ?=
 # the boot test runs the Kotlin checks once the samples are built
 KOTLIN_TEST    = $(if $(wildcard $(BUILD)/kotlin-apps/ktest),--kotlin)
 
-all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(ESP)/kernel.elf $(ESP)/initrd.tar $(REPO_INDEX)
+all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(ESP)/kernel.elf $(ESP)/initrd.tar $(REPO_INDEX) cmdline
+
+cmdline:
+	@mkdir -p $(ESP)
+	@$(if $(BOOT_CMDLINE),printf '%s\n' '$(subst ','\'',$(BOOT_CMDLINE))' > $(ESP)/cmdline,rm -f $(ESP)/cmdline)
 
 $(BUILD)/boot/%.o: boot/%.c boot/efi.h include/bootinfo.h include/elf.h
 	@mkdir -p $(dir $@)
@@ -437,6 +449,13 @@ test-config:
 	python3 tools/test_genconfig.py
 	$(MAKE) BUILD=build/config-test $(TEST_CONFIG) test-only GROUPS=config_static
 
+# Safe mode asked for by the command line file instead of the S key (which
+# `make test` presses): a build with SAFE=1 booted through the safe_cmdline
+# checks of the boot test.
+.PHONY: test-safe
+test-safe:
+	$(MAKE) BUILD=build/safe-test SAFE=1 test-only GROUPS=safe_cmdline
+
 # Tests for the repository server (no QEMU needed).
 .PHONY: test-server
 test-server: $(PKG_BINS)
@@ -449,7 +468,7 @@ img: all
 	mformat -i $(BUILD)/exs.img@@1M -T 258048 -F -v EXS ::
 	mmd -i $(BUILD)/exs.img@@1M ::/EFI ::/EFI/BOOT
 	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
-	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/kernel.elf $(ESP)/initrd.tar ::/
+	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/kernel.elf $(ESP)/initrd.tar $(wildcard $(ESP)/cmdline) ::/
 	mcopy -s -i $(BUILD)/exs.img@@1M $(ESP)/repo ::/
 	@echo "wrote $(BUILD)/exs.img"
 
@@ -462,7 +481,7 @@ iso: all
 	mformat -C -i $(BUILD)/iso/efiboot.img -T $$((mb * 2048)) -h 64 -s 32 -v EXS ::
 	mmd -i $(BUILD)/iso/efiboot.img ::/EFI ::/EFI/BOOT
 	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
-	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/kernel.elf $(ESP)/initrd.tar ::/
+	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/kernel.elf $(ESP)/initrd.tar $(wildcard $(ESP)/cmdline) ::/
 	mcopy -s -i $(BUILD)/iso/efiboot.img $(ESP)/repo ::/
 	rm -f $(BUILD)/exs.iso
 	xorriso -as mkisofs -quiet -o $(BUILD)/exs.iso -V EXS -R -J \

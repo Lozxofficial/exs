@@ -325,6 +325,9 @@ int main(int argc, char **argv) {
     compose_init();
     compose();
     fprintf(stderr, "exsd: ready, %dx%d\n", S.width, S.height);
+    if (getenv("EXS_SAFE"))
+        fprintf(stderr, "exsd: safe mode, wallpaper %s, accent %s\n", settings_wallpaper_name(S.set.wallpaper),
+                settings_accent_name(S.set.accent));
     launch(argc > 1 ? argv[1] : "terminal");
 
     struct pollfd fds[2 + 64];

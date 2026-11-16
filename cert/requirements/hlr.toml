@@ -37,6 +37,50 @@ tests = []
 verification = ["make test-ps2"]
 note = "Verified by make test-ps2, which make verify does not run."
 
+# --- safe mode ---------------------------------------------------------------
+
+[[req]]
+id = "HLR-SAFE-001"
+title = "Starting in safe mode"
+text = """The loader shall show a prompt for safe mode and start exs in safe mode when S is
+pressed before the kernel starts, waiting up to one second for it, or when the first line
+of \\cmdline on the boot disk holds the word safe. The kernel shall say on the console that
+it is in safe mode, init shall say what safe mode leaves out, and /dev/cmdline shall hold
+the kernel command line. Without the key and the word, exs shall start as usual."""
+kind = "functional"
+tests = ["S at the loader's prompt starts safe mode", "the kernel command line is in /dev/cmdline",
+         "safe in the command line file starts safe mode", "boots to the shell prompt"]
+verification = ["make test-safe"]
+note = "The command line file is verified by make test-safe, which make verify does not run."
+
+[[req]]
+id = "HLR-SAFE-002"
+title = "Safe mode uses nothing from the data disk"
+text = """In safe mode exs shall not mount the EXSDATA disk as /usr and the shell shall find
+programs in /bin only, so that no installed program and no setting saved by the user is
+used; the desktop, when started, shall use its default settings and show that it is in
+safe mode."""
+kind = "functional"
+tests = ["installed programs are left out in safe mode",
+         "the desktop starts with its default settings in safe mode"]
+
+[[req]]
+id = "HLR-SAFE-003"
+title = "Repairing the data disk in safe mode"
+text = """In safe mode exs shall mount the EXSDATA disk as /mnt/usr, readable and writable, and
+pkg with PKG_ROOT=/mnt/usr shall list and remove the packages installed on it."""
+kind = "functional"
+tests = ["safe mode puts the data disk at /mnt/usr instead of /usr",
+         "pkg removes a package from the data disk in safe mode"]
+
+[[req]]
+id = "HLR-SAFE-004"
+title = "No network in safe mode"
+text = """In safe mode exs shall not start the network card, and /dev/net shall say that the
+network is off in safe mode."""
+kind = "functional"
+tests = ["the network is off in safe mode"]
+
 # --- shell -------------------------------------------------------------------
 
 [[req]]
