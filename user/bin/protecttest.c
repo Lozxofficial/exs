@@ -14,6 +14,21 @@
 
 static int failures;
 
+// System calls libc has no function for (Linux numbers).
+#define SYS_fchmod 91
+#define SYS_utimensat 280
+#define AT_FDCWD (-100)
+static int raw(long n, long a, long b, long c, long d) {
+    long r;
+    register long r10 __asm__("r10") = d;
+    __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10) : "rcx", "r11", "memory");
+    if (r < 0) {
+        errno = (int)-r;
+        return -1;
+    }
+    return (int)r;
+}
+
 // A call that must be refused: -1 with errno EPERM.
 static void refused(const char *what, int r) {
     int e = errno;
@@ -67,6 +82,12 @@ int main(void) {
     refused("truncate", truncate(APP, 0));
     refused("chmod of an app", chmod(APP, 0));
     refused("chmod of /apps", chmod("/apps", 0777));
+    int app_fd = open(APP, O_RDONLY);
+    works("open " APP " for reading", app_fd >= 0);
+    refused("fchmod of an open app", raw(SYS_fchmod, app_fd, 0777, 0, 0));
+    refused("futimens of an open app", raw(SYS_utimensat, app_fd, 0, 0, 0));
+    refused("utimensat of an app", raw(SYS_utimensat, AT_FDCWD, (long)APP, 0, 0));
+    if (app_fd >= 0) close(app_fd);
 
     // removing
     refused("unlink", unlink(APP));
@@ -98,6 +119,9 @@ int main(void) {
     // nothing changed, and the app can still be read and run
     works("read " APP " again", fingerprint(APP, &size_after, &sum_after));
     works(APP " is unchanged", size_after == size && sum_after == sum && size == app.st_size);
+    struct stat after;
+    works(APP " keeps its permissions and date",
+          stat(APP, &after) == 0 && after.st_mode == app.st_mode && after.st_mtime == app.st_mtime);
     works(APP " can be run", access(APP, X_OK) == 0);
     works("nothing was added", access("/apps/added", F_OK) < 0 && access("/files-moved", F_OK) < 0);
 

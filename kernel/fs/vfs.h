@@ -89,7 +89,7 @@ struct vnode *vfs_root(void);
 uint64_t vfs_next_ino(void);
 // Protects the file or directory at `path`, and everything in it, for good:
 // from then on nothing there can be written, cut short, removed, renamed,
-// replaced or added (-EPERM), nor can its permission bits change, and those
+// replaced or added (-EPERM), nor can its permission bits or date change, and those
 // lose their write bits. Returns how many files it protected (directories not
 // counted), or a negative errno.
 int vfs_protect(const char *path);
