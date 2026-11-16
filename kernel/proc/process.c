@@ -42,6 +42,31 @@ struct process *proc_find(int pid) {
     return p;
 }
 
+int proc_list(int *pids, int max) {
+    uint64_t fl = irq_save();
+    int n = 0;
+    for (struct process *p = all_procs; p && n < max; p = p->next) pids[n++] = p->pid;
+    irq_restore(fl);
+    for (int i = 1; i < n; i++) // the list is newest first; sort by pid
+        for (int j = i; j > 0 && pids[j - 1] > pids[j]; j--) {
+            int t = pids[j];
+            pids[j] = pids[j - 1];
+            pids[j - 1] = t;
+        }
+    return n;
+}
+
+static void set_cmdline(struct process *p, char *const argv[]) {
+    uint32_t n = 0;
+    for (int i = 0; argv && argv[i]; i++) {
+        uint32_t len = strlen(argv[i]) + 1;
+        if (n + len > sizeof(p->cmdline)) break;
+        memcpy(p->cmdline + n, argv[i], len);
+        n += len;
+    }
+    p->cmdline_len = n;
+}
+
 void proc_init(void) {}
 
 static void add_thread(struct process *p, struct thread *t) {
@@ -114,6 +139,7 @@ int proc_clone_thread(struct int_frame *frame, uint64_t flags, uint64_t sp, int 
     t->tid = __atomic_fetch_add(&next_pid, 1, __ATOMIC_RELAXED); // tids and pids share one space
     t->fs_base = flags & CLONE_SETTLS ? tls : thread_current()->fs_base;
     if (flags & CLONE_CHILD_CLEARTID) t->clear_tid = (uint64_t)ctid;
+    t->sig_mask = thread_current()->sig_mask;
     __asm__ volatile("fxsave %0" : "=m"(t->fpu));
     int tid = t->tid;
     if ((flags & CLONE_PARENT_SETTID) && copy_to_user(ptid, &tid, 4)) {
@@ -135,6 +161,7 @@ static struct process *proc_alloc(const char *name) {
     p->pid = __atomic_fetch_add(&next_pid, 1, __ATOMIC_RELAXED);
     snprintf(p->name, sizeof(p->name), "%s", name);
     p->mmap_next = MMAP_BASE;
+    p->start_tick = timer_ticks();
     return p;
 }
 
@@ -160,9 +187,12 @@ struct process *proc_spawn_init(const char *path) {
     if (!p) panic("out of memory creating init");
     p->cwd = vfs_root();
     snprintf(p->cwd_path, sizeof(p->cwd_path), "/");
+    p->pgid = p->sid = p->pid;
+    snprintf(p->exe, sizeof(p->exe), "%s", path);
 
     char *argv[] = {(char *)path, 0};
     char *envp[] = {"PATH=/bin", "HOME=/", "TERM=exs", 0};
+    set_cmdline(p, argv);
     uint64_t entry, sp;
     int err = elf_load(path, argv, envp, &p->pml4, &entry, &sp, &p->brk);
     if (err) panic("cannot start %s (error %d)", path, -err);
@@ -207,7 +237,15 @@ int proc_fork(struct int_frame *frame) {
     child->brk_start = parent->brk_start;
     child->brk = parent->brk;
     child->mmap_next = parent->mmap_next;
+    child->trace = parent->trace;
+    child->pgid = parent->pgid;
+    child->sid = parent->sid;
+    signal_fork(child, parent);
     proc_copy_maps(child, parent);
+    child->cloexec = parent->cloexec;
+    memcpy(child->exe, parent->exe, sizeof(child->exe));
+    memcpy(child->cmdline, parent->cmdline, sizeof(child->cmdline));
+    child->cmdline_len = parent->cmdline_len;
     for (int i = 0; i < MAX_FDS; i++) {
         child->fds[i] = parent->fds[i];
         if (child->fds[i]) file_get(child->fds[i]);
@@ -239,11 +277,19 @@ int proc_execve(struct int_frame *frame, const char *path, char *const argv[], c
     p->mmap_next = MMAP_BASE;
     snprintf(p->name, sizeof(p->name), "%s", basename(path));
     snprintf(thread_current()->name, sizeof(thread_current()->name), "%s", p->name);
+    signal_exec(p);
     thread_current()->fs_base = 0;
     wrmsr(MSR_FS_BASE, 0);
     fpu_init_state(thread_current()->fpu);
     __asm__ volatile("fxrstor %0" ::"m"(thread_current()->fpu));
-    // Every descriptor is inherited; close-on-exec is not implemented yet.
+    for (int i = 0; i < MAX_FDS; i++)
+        if ((p->cloexec >> i & 1) && p->fds[i]) {
+            file_put(p->fds[i]);
+            p->fds[i] = 0;
+        }
+    p->cloexec = 0;
+    set_cmdline(p, argv);
+    if (vfs_normalize(p->cwd_path, path, p->exe, sizeof(p->exe))) snprintf(p->exe, sizeof(p->exe), "%s", path);
     *frame = user_frame(entry, sp);
     return 0;
 }
@@ -272,6 +318,7 @@ noreturn void proc_exit(int status) {
             file_put(p->fds[i]);
             p->fds[i] = 0;
         }
+    signal_exit(p);
     vmm_switch(vmm_kernel_pml4());
     vmm_free_space(p->pml4);
     proc_release_maps(p);
@@ -287,7 +334,10 @@ noreturn void proc_exit(int status) {
         }
     p->exit_status = status;
     p->state = P_ZOMBIE;
-    if (p->parent) wake_all(&p->parent->child_wait);
+    if (p->parent) {
+        wake_all(&p->parent->child_wait);
+        signal_send(p->parent, SIGCHLD, p->pid);
+    }
     if (orphan_zombies) wake_all(&init_proc->child_wait);
     self->state = T_DEAD;
     schedule();
@@ -354,6 +404,9 @@ int proc_wait(int pid, int *status, int options) {
             irq_restore(fl);
             return 0;
         }
-        wait_on(&self->child_wait);
+        if (wait_on(&self->child_wait)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     }
 }

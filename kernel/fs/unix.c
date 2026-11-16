@@ -71,7 +71,10 @@ static int64_t sock_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off
             irq_restore(fl);
             return -EAGAIN;
         }
-        wait_on(&s->wq);
+        if (wait_on(&s->wq)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     }
     uint64_t n = 0;
     uint8_t *o = buf;
@@ -96,7 +99,10 @@ static int64_t sock_write(struct vnode *vn, const void *buf, uint64_t len, uint6
         if (rx_used(p) == RX_SIZE) {
             if (thread_current()->nonblock) break;
             wake_all(&p->wq);
-            wait_on(&s->wq);
+            if (wait_on(&s->wq)) {
+                irq_restore(fl);
+                return n ? (int64_t)n : -EINTR;
+            }
             continue;
         }
         while (n < len && rx_used(p) < RX_SIZE) p->rx[p->rx_head++ % RX_SIZE] = in[n++];
@@ -230,7 +236,10 @@ int unix_accept(struct file *f, struct file **out) {
             irq_restore(fl);
             return -EAGAIN;
         }
-        wait_on(&l->wq);
+        if (wait_on(&l->wq)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     }
     struct usock *s = l->backlog[0];
     memmove(l->backlog, l->backlog + 1, --l->nbacklog * sizeof(l->backlog[0]));

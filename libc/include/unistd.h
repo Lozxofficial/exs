@@ -52,6 +52,13 @@ uid_t getuid(void);
 uid_t geteuid(void);
 gid_t getgid(void);
 gid_t getegid(void);
+pid_t getpgrp(void);
+int setpgid(pid_t pid, pid_t pgid);
+pid_t setsid(void);
+pid_t tcgetpgrp(int fd);
+int tcsetpgrp(int fd, pid_t pgrp);
+int pause(void);
+unsigned alarm(unsigned seconds);
 
 unsigned sleep(unsigned seconds);
 int usleep(useconds_t usec);

@@ -209,11 +209,53 @@ int vfs_rename(const char *from, const char *to, struct vnode *cwd) {
     return odir->ops->rename(odir, oname, ndir, nname);
 }
 
-int vfs_mount(struct vnode *dir, struct vnode *fsroot) {
+static struct vfs_mountinfo mounts[MAX_MOUNTS] = {{"/", "rootfs", "ramfs"}};
+static int nmounts = 1;
+
+const struct vfs_mountinfo *vfs_mount_at(int i) { return i >= 0 && i < nmounts ? &mounts[i] : 0; }
+
+int vfs_mount(struct vnode *dir, struct vnode *fsroot, const char *source, const char *type) {
     if (dir->type != VDIR) return -ENOTDIR;
     if (dir->mounted) return -EBUSY;
+    if (nmounts < MAX_MOUNTS) {
+        struct vfs_mountinfo *m = &mounts[nmounts++];
+        if (vfs_path_of(dir, m->path, sizeof(m->path))) snprintf(m->path, sizeof(m->path), "?");
+        snprintf(m->source, sizeof(m->source), "%s", source);
+        snprintf(m->type, sizeof(m->type), "%s", type);
+    }
     fsroot->parent = dir->parent;
     dir->mounted = fsroot;
+    return 0;
+}
+
+// Finds a directory's absolute path by walking up through ".." and looking
+// for each directory's name in its parent.
+int vfs_path_of(struct vnode *dir, char *out, uint64_t size) {
+    char buf[PATH_MAX], name[NAME_MAX + 1];
+    uint64_t start = sizeof(buf) - 1;
+    buf[start] = 0;
+    struct vnode *vn = follow_mounts(dir);
+    for (int depth = 0; vn != follow_mounts(root); depth++) {
+        struct vnode *parent = vn->parent ? follow_mounts(vn->parent) : 0;
+        if (!parent || depth > 64) return -ENOENT;
+        bool found = false;
+        struct vnode *child;
+        for (uint64_t i = 0; parent->ops->readdir && !parent->ops->readdir(parent, i, name, &child); i++)
+            if (follow_mounts(child) == vn) {
+                found = true;
+                break;
+            }
+        if (!found) return -ENOENT;
+        uint64_t n = strlen(name);
+        if (n + 1 > start) return -ENAMETOOLONG;
+        start -= n;
+        memcpy(buf + start, name, n);
+        buf[--start] = '/';
+        vn = parent;
+    }
+    if (!buf[start]) buf[--start] = '/';
+    if (sizeof(buf) - start > size) return -ENAMETOOLONG;
+    memcpy(out, buf + start, sizeof(buf) - start);
     return 0;
 }
 
@@ -254,7 +296,7 @@ void vfs_automount(void) {
         if (!have_usr && !strcmp(label, "EXSDATA")) {
             struct vnode *usr;
             vfs_mkdir("/usr", 0);
-            if (!vfs_lookup("/usr", 0, &usr) && !vfs_mount(usr, fsroot)) {
+            if (!vfs_lookup("/usr", 0, &usr) && !vfs_mount(usr, fsroot, bd->name, "vfat")) {
                 kprintf("mounted %s on /usr\n", bd->name);
                 have_usr = true;
                 continue;
@@ -265,7 +307,7 @@ void vfs_automount(void) {
         vfs_mkdir("/mnt", 0);
         struct vnode *dir;
         if (vfs_mkdir(path, 0) && vfs_mkdir(path, 0) != -EEXIST) continue;
-        if (vfs_lookup(path, 0, &dir) || vfs_mount(dir, fsroot)) continue;
+        if (vfs_lookup(path, 0, &dir) || vfs_mount(dir, fsroot, bd->name, "vfat")) continue;
         kprintf("mounted %s on %s\n", bd->name, path);
     }
 }

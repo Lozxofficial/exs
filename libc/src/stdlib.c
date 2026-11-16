@@ -318,7 +318,7 @@ int clearenv(void) {
 _Noreturn void abort(void) {
     fflush(stderr);
     raise(6); // SIGABRT
-    _exit(134);
+    _exit(134); // its handler returned
 }
 
 _Noreturn void __assert_fail(const char *expr, const char *file, int line, const char *func) {

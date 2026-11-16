@@ -212,6 +212,7 @@ void sched_tick(void) {
             fp = &t->next;
         }
     }
+    signal_tick(now);
     this_cpu()->need_resched = 1; // 10 ms time slice
 }
 
@@ -219,9 +220,14 @@ void sched_maybe_preempt(void) {
     if (this_cpu()->need_resched) schedule();
 }
 
-void thread_sleep_ticks(uint64_t ticks) {
+int thread_sleep_ticks(uint64_t ticks) {
     uint64_t fl = irq_save();
     struct thread *t = thread_current();
+    if (signal_interrupts()) {
+        irq_restore(fl);
+        proc_check_killed();
+        return -EINTR;
+    }
     t->wake_tick = timer_ticks() + ticks;
     t->state = T_BLOCKED;
     t->next = sleepers;
@@ -229,6 +235,7 @@ void thread_sleep_ticks(uint64_t ticks) {
     schedule();
     irq_restore(fl);
     proc_check_killed();
+    return timer_ticks() < t->wake_tick && signal_interrupts() ? -EINTR : 0;
 }
 
 void wait_on_uninterruptible(struct wait_queue *wq) {
@@ -241,9 +248,10 @@ void wait_on_uninterruptible(struct wait_queue *wq) {
     t->wq = 0;
 }
 
-void wait_on(struct wait_queue *wq) {
-    wait_on_uninterruptible(wq);
+int wait_on(struct wait_queue *wq) {
+    if (!signal_interrupts()) wait_on_uninterruptible(wq);
     proc_check_killed();
+    return signal_interrupts() ? -EINTR : 0;
 }
 
 void kmutex_lock(struct kmutex *m) {
@@ -275,6 +283,11 @@ int futex_wait(struct process *p, uint32_t *uaddr, uint32_t val, uint64_t deadli
     t->futex_proc = p;
     t->futex_addr = (uint64_t)uaddr;
     t->futex_woken = false;
+    if (signal_interrupts()) {
+        irq_restore(fl);
+        proc_check_killed();
+        return -EINTR;
+    }
     t->wake_tick = deadline;
     wait_on_uninterruptible(&futex_q);
     bool woken = t->futex_woken;
@@ -321,9 +334,9 @@ void thread_interrupt(struct thread *t) {
     irq_restore(fl);
 }
 
-void wait_any(uint64_t deadline) {
+int wait_any(uint64_t deadline) {
     thread_current()->wake_tick = deadline;
-    wait_on(&poll_waiters);
+    return wait_on(&poll_waiters);
 }
 
 void wake_all(struct wait_queue *wq) {

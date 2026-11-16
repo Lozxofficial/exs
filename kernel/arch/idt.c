@@ -84,9 +84,37 @@ static noreturn void exception(struct int_frame *f) {
     panic("unhandled %s", exc_names[f->vector]);
 }
 
+// A CPU exception in user mode becomes the signal Linux would send for it.
+static void user_fault(struct int_frame *f) {
+    int sig = SIGSEGV, code = 0x80; // SI_KERNEL
+    uint64_t addr = f->rip;
+    switch (f->vector) {
+    case 0: sig = SIGFPE, code = 1; break; // FPE_INTDIV
+    case 16:
+    case 19: sig = SIGFPE, code = 0; break;
+    case 1:
+    case 3: sig = SIGTRAP, code = 0x80; break;
+    case 6: sig = SIGILL, code = 2; break; // ILL_ILLOPN
+    case 7: sig = SIGILL, code = 0; break;
+    case 11:
+    case 12:
+    case 17: sig = SIGBUS, code = 1; break; // BUS_ADRALN
+    case 14: {
+        __asm__ volatile("mov %%cr2, %0" : "=r"(addr));
+        code = f->error & 1 ? 2 : 1; // SEGV_ACCERR when the page is there, else SEGV_MAPERR
+        break;
+    }
+    case 13: addr = 0; break;
+    }
+    signal_fault(f, sig, code, addr, exc_names[f->vector]);
+}
+
 void interrupt_dispatch(struct int_frame *f) {
     if (f->vector < 32) {
-        if ((f->cs & 3) && f->vector != 8 && f->vector != 18) proc_fault(f, exc_names[f->vector]);
+        if ((f->cs & 3) && f->vector != 8 && f->vector != 18) {
+            user_fault(f);
+            return;
+        }
         exception(f);
     }
 
@@ -106,14 +134,20 @@ void interrupt_dispatch(struct int_frame *f) {
         if (handlers[f->vector]) handlers[f->vector](f);
         pic_eoi(irq);
         sched_maybe_preempt();
-        if (f->cs & 3) proc_check_killed();
+        if (f->cs & 3) {
+            proc_check_killed();
+            signal_deliver(f, -1);
+        }
         return;
     }
     if (f->vector < 256 && handlers[f->vector]) {
         handlers[f->vector](f);
         lapic_eoi();
         sched_maybe_preempt();
-        if (f->cs & 3) proc_check_killed();
+        if (f->cs & 3) {
+            proc_check_killed();
+            signal_deliver(f, -1);
+        }
         return;
     }
     if (apic_active()) lapic_eoi();

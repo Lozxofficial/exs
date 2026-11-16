@@ -104,7 +104,10 @@ static int64_t udp_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off)
             irq_restore(fl);
             return -EAGAIN;
         }
-        wait_on(&s->wq);
+        if (wait_on(&s->wq)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     }
     struct datagram *d = s->head;
     if (!(s->head = d->next)) s->tail = 0;

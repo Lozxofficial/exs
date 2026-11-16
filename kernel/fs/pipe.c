@@ -21,7 +21,11 @@ struct pipe {
 static int64_t pipe_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off) {
     struct pipe *p = vn->data;
     uint64_t fl = irq_save();
-    while (p->head == p->tail && p->writer_open) wait_on(&p->readers);
+    while (p->head == p->tail && p->writer_open)
+        if (wait_on(&p->readers)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     uint64_t n = 0;
     uint8_t *out = buf;
     while (n < len && p->tail != p->head) out[n++] = p->buf[p->tail++ % PIPE_SIZE];
@@ -38,12 +42,16 @@ static int64_t pipe_write(struct vnode *vn, const void *buf, uint64_t len, uint6
     while (n < len) {
         if (!p->reader_open) {
             irq_restore(fl);
+            if (!n) signal_send_thread(thread_current(), SIGPIPE);
             return n ? (int64_t)n : -EPIPE;
         }
         if (p->head - p->tail == PIPE_SIZE) {
             if (thread_current()->nonblock) break; // partial write
             wake_all(&p->readers);
-            wait_on(&p->writers);
+            if (wait_on(&p->writers)) {
+                irq_restore(fl);
+                return n ? (int64_t)n : -EINTR;
+            }
             continue;
         }
         while (n < len && p->head - p->tail < PIPE_SIZE) p->buf[p->head++ % PIPE_SIZE] = in[n++];

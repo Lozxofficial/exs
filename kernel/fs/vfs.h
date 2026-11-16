@@ -108,7 +108,16 @@ int vfs_unlink(const char *path, struct vnode *cwd);
 int vfs_rename(const char *from, const char *to, struct vnode *cwd);
 // A pipe: a read end and a write end sharing one buffer.
 int pipe_create(struct file **read_end, struct file **write_end);
-int vfs_mount(struct vnode *dir, struct vnode *root);
+// Mounts a filesystem on a directory; source and type are what /proc/mounts shows.
+int vfs_mount(struct vnode *dir, struct vnode *root, const char *source, const char *type);
+#define MAX_MOUNTS 16
+struct vfs_mountinfo {
+    char path[64], source[32], type[16];
+};
+// The i-th mount (0 is the root), or 0 past the end.
+const struct vfs_mountinfo *vfs_mount_at(int i);
+// /proc
+struct vnode *procfs_create_root(void);
 // Shared memory objects (/dev/shm).
 struct vnode *shmfs_create_root(void);
 // Local (AF_UNIX) stream sockets.
@@ -121,6 +130,8 @@ int unix_connect(struct file *f, const char *path);
 int unix_shutdown(struct file *f, int how);
 // Canonical absolute path for `path` relative to `cwd_path`, no ".", "..", "//".
 int vfs_normalize(const char *cwd_path, const char *path, char *out, uint64_t size);
+// A directory's absolute path (for fchdir).
+int vfs_path_of(struct vnode *dir, char *out, uint64_t size);
 
 // Filesystems
 struct vnode *ramfs_create_root(void);

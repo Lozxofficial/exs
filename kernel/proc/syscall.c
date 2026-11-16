@@ -1,5 +1,6 @@
-// System calls. Numbers, arguments and errors follow Linux x86_64, so a
-// standard libc (musl) can be ported in step 3 and later Kotlin/Native on top.
+// System calls. Numbers, arguments and errors follow Linux x86_64, so
+// unmodified Linux programs (statically linked with glibc or musl) run, as do
+// exs's own libc and Kotlin/Native on top of it.
 // Arguments arrive in rdi, rsi, rdx, r10, r8, r9; the result goes back in rax.
 #include "proc/sched.h"
 #include "arch/cpu.h"
@@ -94,6 +95,64 @@
 #define SYS_ppoll 271
 #define SYS_accept4 288
 #define SYS_pipe2 293
+#define SYS_pread64 17
+#define SYS_pwrite64 18
+#define SYS_rt_sigreturn 15
+#define SYS_pause 34
+#define SYS_getitimer 36
+#define SYS_alarm 37
+#define SYS_setitimer 38
+#define SYS_flock 73
+#define SYS_fchdir 81
+#define SYS_chown 92
+#define SYS_fchown 93
+#define SYS_lchown 94
+#define SYS_getrlimit 97
+#define SYS_getrusage 98
+#define SYS_times 100
+#define SYS_setuid 105
+#define SYS_setgid 106
+#define SYS_setpgid 109
+#define SYS_getpgrp 111
+#define SYS_setsid 112
+#define SYS_setreuid 113
+#define SYS_setregid 114
+#define SYS_getgroups 115
+#define SYS_setgroups 116
+#define SYS_setresuid 117
+#define SYS_getresuid 118
+#define SYS_setresgid 119
+#define SYS_getresgid 120
+#define SYS_getpgid 121
+#define SYS_setfsuid 122
+#define SYS_setfsgid 123
+#define SYS_getsid 124
+#define SYS_rt_sigpending 127
+#define SYS_rt_sigtimedwait 128
+#define SYS_rt_sigsuspend 130
+#define SYS_sigaltstack 131
+#define SYS_statfs 137
+#define SYS_fstatfs 138
+#define SYS_getpriority 140
+#define SYS_setpriority 141
+#define SYS_setrlimit 160
+#define SYS_sync 162
+#define SYS_time 201
+#define SYS_clock_getres 229
+#define SYS_clock_nanosleep 230
+#define SYS_mkdirat 258
+#define SYS_fchownat 260
+#define SYS_unlinkat 263
+#define SYS_readlinkat 267
+#define SYS_fchmodat 268
+#define SYS_faccessat 269
+#define SYS_utimensat 280
+#define SYS_dup3 292
+#define SYS_prlimit64 302
+#define SYS_syncfs 306
+#define SYS_getcpu 309
+#define SYS_renameat2 316
+#define SYS_faccessat2 439
 // exs extensions, far from Linux's range
 #define SYS_clone 56
 #define SYS_madvise 28
@@ -106,8 +165,11 @@
 #define SYS_getrandom 318
 #define SYS_exs_proclist 1000
 #define SYS_exs_cpustat 1001
+#define SYS_exs_trace 1002
 
 #define AT_FDCWD -100
+#define AT_REMOVEDIR 0x200
+#define AT_EMPTY_PATH 0x1000
 #define SEEK_SET 0
 #define SEEK_CUR 1
 #define SEEK_END 2
@@ -130,6 +192,9 @@
 #define F_SETFD 2
 #define F_GETFL 3
 #define F_SETFL 4
+#define F_DUPFD 0
+#define F_DUPFD_CLOEXEC 1030
+#define FD_CLOEXEC 1
 #define CLOCK_REALTIME 0
 
 static struct process *cur(void) { return thread_current()->proc; }
@@ -145,6 +210,7 @@ static int alloc_fd(struct file *f, int min) {
     for (int i = min; i < MAX_FDS; i++)
         if (!p->fds[i]) {
             p->fds[i] = f;
+            p->cloexec &= ~(1ULL << i);
             irq_restore(fl);
             return i;
         }
@@ -153,6 +219,25 @@ static int alloc_fd(struct file *f, int min) {
 }
 
 int fd_install(struct file *f) { return alloc_fd(f, 0); }
+
+static void set_cloexec(int fd, bool on) {
+    if (fd < 0 || fd >= MAX_FDS) return;
+    if (on) cur()->cloexec |= 1ULL << fd;
+    else cur()->cloexec &= ~(1ULL << fd);
+}
+
+// The directory a *at() call's relative path starts from.
+static int at_dir(int dirfd, const char *path, struct vnode **out) {
+    if (*path == '/' || dirfd == AT_FDCWD) {
+        *out = cur()->cwd;
+        return 0;
+    }
+    struct file *f = get_fd(dirfd);
+    if (!f) return -EBADF;
+    if (f->vn->type != VDIR) return -ENOTDIR;
+    *out = f->vn;
+    return 0;
+}
 
 // Path arguments are copied into this kernel buffer first.
 #define GET_PATH(var, uptr)                                  \
@@ -198,20 +283,45 @@ static int64_t sys_rwv(int fd, const struct iovec *uiov, int cnt, bool write) {
     return total;
 }
 
-static int64_t sys_open(const char *upath, int flags) {
+static void follow_proc_link(char *path);
+
+static int64_t sys_openat(int dirfd, const char *upath, int flags) {
     GET_PATH(path, upath);
+    follow_proc_link(path);
+    struct vnode *base;
+    int err = at_dir(dirfd, path, &base);
+    if (err) return err;
     struct file *f;
-    int err = vfs_open(path, flags, cur()->cwd, &f);
+    err = vfs_open(path, flags & ~O_CLOEXEC, base, &f);
     if (err) return err;
     int fd = alloc_fd(f, 0);
     if (fd < 0) file_put(f);
+    else set_cloexec(fd, flags & O_CLOEXEC);
     return fd;
+}
+
+static int64_t sys_pread(int fd, void *buf, uint64_t len, int64_t off, bool write) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    if (f->vn->type == VCHR || f->vn->type == VFIFO || f->vn->type == VSOCK) return -ESPIPE;
+    if (off < 0) return -EINVAL;
+    if (!user_range_ok(buf, len, !write)) return -EFAULT;
+    // The file offset is left as it was (threads sharing the file may race on it).
+    uint64_t saved = f->off;
+    int saved_flags = f->flags;
+    f->off = off;
+    f->flags &= ~O_APPEND;
+    int64_t r = write ? file_write(f, buf, len) : file_read(f, buf, len);
+    f->off = saved;
+    f->flags = saved_flags;
+    return r;
 }
 
 static int64_t sys_close(int fd) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
     cur()->fds[fd] = 0;
+    set_cloexec(fd, false);
     file_put(f);
     return 0;
 }
@@ -255,10 +365,17 @@ static int fill_stat(struct vnode *vn, void *ubuf) {
     return copy_to_user(ubuf, &st, sizeof(st));
 }
 
-static int64_t sys_stat(const char *upath, void *ubuf) {
+static int64_t sys_fstatat(int dirfd, const char *upath, void *ubuf, int flags) {
     GET_PATH(path, upath);
-    struct vnode *vn;
-    int err = vfs_lookup(path, cur()->cwd, &vn);
+    if (!*path && (flags & AT_EMPTY_PATH)) {
+        if (dirfd == AT_FDCWD) return fill_stat(cur()->cwd, ubuf);
+        struct file *f = get_fd(dirfd);
+        return f ? fill_stat(f->vn, ubuf) : -EBADF;
+    }
+    if (!(flags & 0x100)) follow_proc_link(path); // AT_SYMLINK_NOFOLLOW (lstat) leaves the link
+    struct vnode *base, *vn;
+    int err = at_dir(dirfd, path, &base);
+    if (!err) err = vfs_lookup(path, base, &vn);
     return err ? err : fill_stat(vn, ubuf);
 }
 
@@ -281,7 +398,15 @@ static int64_t sys_dup2(int oldfd, int newfd) {
     if (p->fds[newfd]) file_put(p->fds[newfd]);
     file_get(f);
     p->fds[newfd] = f;
+    set_cloexec(newfd, false);
     return newfd;
+}
+
+static int64_t sys_dup3(int oldfd, int newfd, int flags) {
+    if (oldfd == newfd || (flags & ~O_CLOEXEC)) return -EINVAL;
+    int64_t r = sys_dup2(oldfd, newfd);
+    if (r >= 0) set_cloexec(newfd, flags & O_CLOEXEC);
+    return r;
 }
 
 static int64_t sys_dup(int fd) {
@@ -362,26 +487,129 @@ static int64_t sys_chdir(const char *upath) {
     return 0;
 }
 
-static int64_t sys_mkdir(const char *upath) {
+static int64_t sys_fchdir(int fd) {
+    struct file *f = get_fd(fd);
+    if (!f) return -EBADF;
+    if (f->vn->type != VDIR) return -ENOTDIR;
+    struct process *p = cur();
+    char path[sizeof(p->cwd_path)];
+    int err = vfs_path_of(f->vn, path, sizeof(path));
+    if (err) return err;
+    p->cwd = f->vn;
+    memcpy(p->cwd_path, path, sizeof(path));
+    return 0;
+}
+
+static int64_t sys_mkdirat(int dirfd, const char *upath) {
     GET_PATH(path, upath);
-    return vfs_mkdir(path, cur()->cwd);
+    struct vnode *base;
+    int err = at_dir(dirfd, path, &base);
+    return err ? err : vfs_mkdir(path, base);
 }
 
 // unlink removes files, rmdir directories; the filesystems do either.
-static int64_t sys_unlink(const char *upath, bool dir) {
+static int64_t sys_unlinkat(int dirfd, const char *upath, bool dir) {
     GET_PATH(path, upath);
-    struct vnode *vn;
-    int err = vfs_lookup(path, cur()->cwd, &vn);
+    struct vnode *base, *vn;
+    int err = at_dir(dirfd, path, &base);
+    if (!err) err = vfs_lookup(path, base, &vn);
     if (err) return err;
     if (dir && vn->type != VDIR) return -ENOTDIR;
     if (!dir && vn->type == VDIR) return -EISDIR;
-    return vfs_unlink(path, cur()->cwd);
+    return vfs_unlink(path, base);
 }
 
-static int64_t sys_rename(const char *ufrom, const char *uto) {
+#define RENAME_NOREPLACE 1
+
+static int64_t sys_renameat(int olddirfd, const char *ufrom, int newdirfd, const char *uto, int flags) {
     GET_PATH(from, ufrom);
     GET_PATH(to, uto);
-    return vfs_rename(from, to, cur()->cwd);
+    struct vnode *obase, *nbase, *vn;
+    int err = at_dir(olddirfd, from, &obase);
+    if (!err) err = at_dir(newdirfd, to, &nbase);
+    if (err) return err;
+    if (flags & ~RENAME_NOREPLACE) return -EINVAL;
+    if ((flags & RENAME_NOREPLACE) && !vfs_lookup(to, nbase, &vn)) return -EEXIST;
+    // vfs_rename takes one starting directory: fine unless both paths are
+    // relative to different ones.
+    if (*from != '/' && *to != '/' && obase != nbase) return -EXDEV;
+    return vfs_rename(from, to, *from != '/' ? obase : nbase);
+}
+
+// No users or permissions yet: existence is all access() can check.
+static int64_t sys_faccessat(int dirfd, const char *upath) {
+    GET_PATH(path, upath);
+    struct vnode *base, *vn;
+    int err = at_dir(dirfd, path, &base);
+    return err ? err : vfs_lookup(path, base, &vn);
+}
+
+#define UTIME_NOW ((1L << 30) - 1)
+#define UTIME_OMIT ((1L << 30) - 2)
+
+static int64_t sys_utimensat(int dirfd, const char *upath, const int64_t *utimes, int flags) {
+    struct vnode *vn;
+    if (!upath) { // futimens(fd)
+        struct file *f = get_fd(dirfd);
+        if (!f) return -EBADF;
+        vn = f->vn;
+    } else {
+        GET_PATH(path, upath);
+        struct vnode *base;
+        int err = at_dir(dirfd, path, &base);
+        if (!err) err = vfs_lookup(path, base, &vn);
+        if (err) return err;
+    }
+    int64_t ts[4] = {0, UTIME_NOW, 0, UTIME_NOW};
+    if (utimes && copy_from_user(ts, utimes, sizeof(ts))) return -EFAULT;
+    // One time stamp is kept (in memory), the modification time.
+    if (ts[3] == UTIME_NOW) vn->mtime = time_now();
+    else if (ts[3] != UTIME_OMIT) vn->mtime = ts[2];
+    return 0;
+}
+
+// There are no symbolic links in the VFS, but /proc/<pid>/exe and cwd (and
+// /proc/self/...) act like Linux's: readlink gives their target, and open,
+// stat and execve follow them. Returns the target, or 0 for other paths.
+static const char *proc_link(const char *path) {
+    char norm[PATH_MAX];
+    if (strncmp(path, "/proc/", 6) && *path == '/') return 0;
+    if (vfs_normalize(cur()->cwd_path, path, norm, sizeof(norm)) || strncmp(norm, "/proc/", 6)) return 0;
+    const char *s = norm + 6;
+    struct process *p = 0;
+    if (!strncmp(s, "self/", 5)) {
+        p = cur();
+        s += 5;
+    } else if (*s >= '0' && *s <= '9') {
+        int pid = 0;
+        while (*s >= '0' && *s <= '9') pid = pid * 10 + (*s++ - '0');
+        p = *s == '/' ? proc_find(pid) : 0;
+        s++;
+    }
+    if (p && !strcmp(s, "exe")) return p->exe;
+    if (p && !strcmp(s, "cwd")) return p->cwd_path;
+    return 0;
+}
+
+// Replaces a /proc link in a path buffer with what it points to.
+static void follow_proc_link(char *path) {
+    const char *target = proc_link(path);
+    if (target) snprintf(path, PATH_MAX, "%s", target);
+}
+
+static int64_t sys_readlinkat(int dirfd, const char *upath, char *ubuf, int64_t size) {
+    GET_PATH(path, upath);
+    if (size <= 0) return -EINVAL;
+    const char *target = proc_link(path);
+    if (!target) {
+        struct vnode *base, *vn;
+        int err = at_dir(dirfd, path, &base);
+        if (!err) err = vfs_lookup(path, base, &vn);
+        return err ? err : -EINVAL; // it exists, but is not a link
+    }
+    int64_t n = strlen(target);
+    if (n > size) n = size;
+    return copy_to_user(ubuf, target, n) ? -EFAULT : n;
 }
 
 static int64_t sys_pipe(int *ufds, int flags) {
@@ -398,6 +626,8 @@ static int64_t sys_pipe(int *ufds, int flags) {
         file_put(w);
         return -EMFILE;
     }
+    set_cloexec(fds[0], flags & O_CLOEXEC);
+    set_cloexec(fds[1], flags & O_CLOEXEC);
     err = copy_to_user(ufds, fds, sizeof(fds));
     if (err) {
         sys_close(fds[0]);
@@ -427,10 +657,11 @@ static int64_t sys_ftruncate(int fd, int64_t len) {
     return sys_truncate_vn(f->vn, len);
 }
 
-static int64_t sys_chmod(const char *upath, uint32_t mode) {
+static int64_t sys_fchmodat(int dirfd, const char *upath, uint32_t mode) {
     GET_PATH(path, upath);
-    struct vnode *vn;
-    int err = vfs_lookup(path, cur()->cwd, &vn);
+    struct vnode *base, *vn;
+    int err = at_dir(dirfd, path, &base);
+    if (!err) err = vfs_lookup(path, base, &vn);
     if (err) return err;
     vn->mode = mode & 07777; // kept in memory only; FAT has no permission bits
     return 0;
@@ -440,15 +671,28 @@ static int64_t sys_fcntl(int fd, int cmd, uint64_t arg) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
     switch (cmd) {
-    case F_GETFD:
-    case F_SETFD: return 0; // close-on-exec is not tracked yet
+    case F_GETFD: return cur()->cloexec >> fd & 1 ? FD_CLOEXEC : 0;
+    case F_SETFD: set_cloexec(fd, arg & FD_CLOEXEC); return 0;
     case F_GETFL: return f->flags;
     case F_SETFL: f->flags = (f->flags & ~(O_APPEND | O_NONBLOCK)) | (arg & (O_APPEND | O_NONBLOCK)); return 0;
-    case 0: { // F_DUPFD
+    case F_DUPFD:
+    case F_DUPFD_CLOEXEC: {
+        if (arg >= MAX_FDS) return -EINVAL;
         int nfd = alloc_fd(f, arg);
-        if (nfd >= 0) file_get(f);
+        if (nfd >= 0) {
+            file_get(f);
+            set_cloexec(nfd, cmd == F_DUPFD_CLOEXEC);
+        }
         return nfd;
     }
+    case 5: // F_GETLK: nothing is ever locked
+    case 6: // F_SETLK
+    case 7: // F_SETLKW
+        if (cmd == 5) {
+            int16_t unlck = 2; // l_type = F_UNLCK
+            return copy_to_user((void *)arg, &unlck, 2);
+        }
+        return 0;
     }
     return -EINVAL;
 }
@@ -485,7 +729,10 @@ static int64_t do_poll(struct pollfd *ufds, uint64_t n, uint64_t deadline) {
             if (fds[i].revents) ready++;
         }
         if (ready || timer_ticks() >= deadline) break;
-        wait_any(deadline);
+        if (wait_any(deadline)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     }
     irq_restore(fl);
     for (uint64_t i = 0; i < n; i++)
@@ -530,7 +777,10 @@ static int64_t do_select(int nfds, uint64_t *urd, uint64_t *uwr, uint64_t *uex, 
             if ((wr >> i & 1) && (r & (POLLOUT | POLLERR))) owr |= 1ULL << i, ready++;
         }
         if (ready || timer_ticks() >= deadline) break;
-        wait_any(deadline);
+        if (wait_any(deadline)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     }
     irq_restore(fl);
     uint64_t zero = 0;
@@ -578,10 +828,13 @@ static int sockaddr_name(const void *uaddr, uint64_t len, char *name) {
     return 0;
 }
 
+#define SOCK_CLOEXEC 02000000
+
 static int install_flags(struct file *f, int flags) {
     if (flags & SOCK_NONBLOCK) f->flags |= O_NONBLOCK;
     int fd = alloc_fd(f, 0);
     if (fd < 0) file_put(f);
+    else set_cloexec(fd, flags & SOCK_CLOEXEC);
     return fd;
 }
 
@@ -919,6 +1172,7 @@ static int copy_strv(char *const *uv, char **kv, char *pool, uint64_t *pool_used
 
 static int64_t sys_execve(struct int_frame *f, const char *upath, char *const *uargv, char *const *uenvp) {
     GET_PATH(path, upath);
+    follow_proc_link(path);
     char **argv = kmalloc(sizeof(char *) * (MAX_EXEC_ARGS + 1) * 2);
     char *pool = kmalloc(EXEC_STRINGS);
     int err = -ENOMEM;
@@ -941,13 +1195,26 @@ static int64_t sys_wait4(int pid, int *ustatus, int options) {
     return ret;
 }
 
-static int64_t sys_nanosleep(const int64_t *ureq) {
+// nanosleep and clock_nanosleep; on EINTR *urem gets the time left.
+static int64_t sys_clock_nanosleep(int clk, int flags, const int64_t *ureq, int64_t *urem) {
     int64_t ts[2];
     if (copy_from_user(ts, ureq, sizeof(ts))) return -EFAULT;
-    uint64_t hz = timer_hz();
+    if (ts[0] < 0 || ts[1] < 0 || ts[1] >= 1000000000) return -EINVAL;
+    uint64_t hz = timer_hz(), now = timer_ticks();
     uint64_t ticks = ts[0] * hz + (ts[1] * hz + 999999999) / 1000000000;
-    thread_sleep_ticks(ticks ? ticks : 1);
-    return 0;
+    if (flags & 1) { // TIMER_ABSTIME
+        uint64_t at = clk == CLOCK_REALTIME ? ticks - time_now() * hz + now - now % hz : ticks;
+        if ((int64_t)at <= (int64_t)now) return 0;
+        ticks = at - now;
+    }
+    uint64_t until = now + (ticks ? ticks : 1);
+    if (!thread_sleep_ticks(until - now)) return 0;
+    if (urem && !(flags & 1)) {
+        uint64_t left = timer_ticks() < until ? until - timer_ticks() : 0;
+        int64_t rem[2] = {(int64_t)(left / hz), (int64_t)((left % hz) * (1000000000 / hz))};
+        if (copy_to_user(urem, rem, sizeof(rem))) return -EFAULT;
+    }
+    return -EINTR;
 }
 
 static int64_t sys_clock_gettime(int clk, int64_t *uts) {
@@ -998,20 +1265,6 @@ struct exs_procinfo {
     uint64_t cpu_ticks; // timer ticks (100 Hz) spent running
     uint64_t mem_kib;   // private memory
 };
-
-// No signal handlers yet: termination signals end the process, the rest
-// (SIGCHLD, SIGWINCH, SIGCONT...) are ignored.
-static int64_t sys_kill_other(int pid, int sig) {
-    struct process *p = proc_find(pid);
-    if (!p || p->state != P_ALIVE) return -ESRCH;
-    if (sig < 0 || sig > 64) return -EINVAL;
-    if (pid == 1) return -EPERM;
-    bool fatal = sig == 1 || sig == 2 || sig == 3 || sig == 6 || sig == 9 || sig == 13 || sig == 14 || sig == 15;
-    if (!fatal) return 0;
-    if (!p->killed) p->killed = sig;
-    proc_interrupt(p);
-    return 0;
-}
 
 // exs_cpustat(&idle, &total): timer ticks idle and since boot.
 static int64_t sys_cpustat(uint64_t *idle, uint64_t *total) {
@@ -1107,16 +1360,104 @@ static int64_t sys_arch_prctl(int code, uint64_t addr) {
     return -EINVAL;
 }
 
+// --- process groups, limits and accounting -----------------------------------------
+
+static int64_t sys_setpgid(int pid, int pgid) {
+    struct process *self = cur(), *p = pid ? proc_find(pid) : self;
+    if (!p || p->state != P_ALIVE || (p != self && p->parent != self)) return -ESRCH;
+    if (pgid < 0) return -EINVAL;
+    if (p->pid == p->sid) return -EPERM; // a session leader stays in its group
+    p->pgid = pgid ? pgid : p->pid;
+    return 0;
+}
+
+static int64_t sys_getpgid(int pid, bool sid) {
+    struct process *p = pid ? proc_find(pid) : cur();
+    if (!p) return -ESRCH;
+    return sid ? p->sid : p->pgid;
+}
+
+static int64_t sys_setsid(void) {
+    struct process *p = cur();
+    if (p->pgid == p->pid) return -EPERM; // a group leader can't start a session
+    p->sid = p->pgid = p->pid;
+    return p->sid;
+}
+
+#define RLIMIT_STACK 3
+#define RLIMIT_NOFILE 7
+#define RLIM_INFINITY (~0ULL)
+
+static int64_t sys_prlimit(int pid, int res, const uint64_t *unew, uint64_t *uold) {
+    if (pid && pid != cur()->pid) return -ESRCH;
+    if (res < 0 || res >= 16) return -EINVAL;
+    uint64_t lim[2] = {RLIM_INFINITY, RLIM_INFINITY};
+    if (res == RLIMIT_NOFILE) lim[0] = lim[1] = MAX_FDS;
+    if (res == RLIMIT_STACK) lim[0] = 8 << 20; // what Linux gives by default
+    if (uold && copy_to_user(uold, lim, sizeof(lim))) return -EFAULT;
+    (void)unew; // limits can't be changed; accepted and ignored
+    return 0;
+}
+
+// struct rusage: user and system time as timevals, then 14 counters.
+static int64_t sys_getrusage(int who, int64_t *uru) {
+    int64_t ru[18] = {0};
+    uint64_t t = cur()->cpu_ticks, hz = timer_hz();
+    if (who == 0 || who == 1) { // RUSAGE_SELF, RUSAGE_THREAD
+        ru[0] = t / hz;
+        ru[1] = (t % hz) * (1000000 / hz);
+    }
+    return copy_to_user(uru, ru, sizeof(ru)) ? -EFAULT : 0;
+}
+
+// times(): clock ticks at 100 Hz, Linux's USER_HZ, which is also exs's timer rate.
+static int64_t sys_times(int64_t *utms) {
+    uint64_t hz = timer_hz(), scale = 100;
+    int64_t tms[4] = {(int64_t)(cur()->cpu_ticks * scale / hz), 0, 0, 0};
+    if (utms && copy_to_user(utms, tms, sizeof(tms))) return -EFAULT;
+    return timer_ticks() * scale / hz;
+}
+
+// struct statfs: what df and friends need. Sizes are not tracked per
+// filesystem yet, so only the type and block size are real.
+static int64_t fill_statfs(struct vnode *vn, void *ubuf) {
+    int64_t st[15] = {0};
+    st[0] = 0x858458f6; // RAMFS_MAGIC; every filesystem says this for now
+    st[1] = 4096;       // f_bsize
+    st[8] = NAME_MAX;   // f_namelen
+    st[9] = 4096;       // f_frsize
+    (void)vn;
+    return copy_to_user(ubuf, st, sizeof(st)) ? -EFAULT : 0;
+}
+
+static int64_t sys_statfs(const char *upath, void *ubuf) {
+    GET_PATH(path, upath);
+    struct vnode *vn;
+    int err = vfs_lookup(path, cur()->cwd, &vn);
+    return err ? err : fill_statfs(vn, ubuf);
+}
+
+static int64_t put_ids(uint32_t *a, uint32_t *b, uint32_t *c) {
+    uint32_t zero = 0; // root, until there are users
+    if ((a && copy_to_user(a, &zero, 4)) || (b && copy_to_user(b, &zero, 4)) || (c && copy_to_user(c, &zero, 4)))
+        return -EFAULT;
+    return 0;
+}
+
 void syscall_dispatch(struct int_frame *f) {
     uint64_t a = f->rdi, b = f->rsi, c = f->rdx, d = f->r10, e = f->r8, g = f->r9;
     int64_t r;
+    const uint64_t num = f->rax;
+    int64_t nr = num; // for restarting after a signal handler; -1: not a call to restart
+    if (cur()->trace && (num == SYS_execve || num == SYS_exit || num == SYS_exit_group))
+        kprintf("[%d] %lu(%lx, %lx, %lx, %lx)\n", thread_current()->tid, num, a, b, c, d);
     switch (f->rax) {
     case SYS_read: r = sys_read(a, (void *)b, c); break;
     case SYS_write: r = sys_write(a, (const void *)b, c); break;
-    case SYS_open: r = sys_open((const char *)a, b); break;
-    case SYS_openat:
-        r = (int)a == AT_FDCWD ? sys_open((const char *)b, c) : -ENOSYS;
-        break;
+    case SYS_open: r = sys_openat(AT_FDCWD, (const char *)a, b); break;
+    case SYS_openat: r = sys_openat(a, (const char *)b, c); break;
+    case SYS_pread64: r = sys_pread(a, (void *)b, c, d, false); break;
+    case SYS_pwrite64: r = sys_pread(a, (void *)b, c, d, true); break;
     case SYS_close: r = sys_close(a); break;
     case SYS_poll: r = do_poll((struct pollfd *)a, b, deadline_ms((int)c)); break;
     case SYS_ppoll: r = sys_ppoll((struct pollfd *)a, b, (const int64_t *)c); break;
@@ -1138,11 +1479,11 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_getpeername: r = sys_sockname(a, (void *)b, (uint32_t *)c, true); break;
     case SYS_setsockopt: r = get_fd(a) ? 0 : -EBADF; break;
     case SYS_getsockopt: r = sys_getsockopt(a, b, c, (void *)d, (uint32_t *)e); break;
-    case SYS_stat:
-    case SYS_lstat: r = sys_stat((const char *)a, (void *)b); break;
-    case SYS_newfstatat:
-        r = (int)a == AT_FDCWD ? sys_stat((const char *)b, (void *)c) : -ENOSYS;
-        break;
+    case SYS_stat: r = sys_fstatat(AT_FDCWD, (const char *)a, (void *)b, 0); break;
+    case SYS_lstat: r = sys_fstatat(AT_FDCWD, (const char *)a, (void *)b, 0x100); break;
+    case SYS_newfstatat: r = sys_fstatat(a, (const char *)b, (void *)c, d); break;
+    case SYS_statfs: r = sys_statfs((const char *)a, (void *)b); break;
+    case SYS_fstatfs: r = get_fd(a) ? fill_statfs(get_fd(a)->vn, (void *)b) : -EBADF; break;
     case SYS_fstat: r = sys_fstat(a, (void *)b); break;
     case SYS_lseek: r = sys_lseek(a, b, c); break;
     case SYS_mmap:
@@ -1161,22 +1502,32 @@ void syscall_dispatch(struct int_frame *f) {
         r = sys_brk(a);
         kmutex_unlock(&cur()->mm_lock);
         break;
-    case SYS_rt_sigaction:
-    case SYS_rt_sigprocmask: r = 0; break; // signals come later; accept and ignore
+    case SYS_rt_sigaction: r = sys_rt_sigaction(a, (const void *)b, (void *)c, d); break;
+    case SYS_rt_sigprocmask: r = sys_rt_sigprocmask(a, (const uint64_t *)b, (uint64_t *)c, d); break;
+    case SYS_rt_sigreturn:
+        r = sys_rt_sigreturn(f);
+        nr = -1; // what returns now is the interrupted code, not a system call
+        break;
+    case SYS_rt_sigsuspend: r = sys_rt_sigsuspend((const uint64_t *)a, b); break;
+    case SYS_rt_sigpending: r = sys_rt_sigpending((uint64_t *)a, b); break;
+    case SYS_rt_sigtimedwait: r = sys_rt_sigtimedwait((const uint64_t *)a, (void *)b, (const int64_t *)c, d); break;
+    case SYS_sigaltstack: r = sys_sigaltstack((const void *)a, (void *)b); break;
+    case SYS_pause: r = sys_pause(); break;
+    case SYS_alarm: r = sys_alarm(a); break;
+    case SYS_getitimer: r = sys_getitimer(a, (int64_t *)b); break;
+    case SYS_setitimer: r = sys_setitimer(a, (const int64_t *)b, (int64_t *)c); break;
     case SYS_ioctl: r = sys_ioctl(a, b, c); break;
     case SYS_readv: r = sys_rwv(a, (const struct iovec *)b, c, false); break;
     case SYS_writev: r = sys_rwv(a, (const struct iovec *)b, c, true); break;
-    case SYS_access: { // existence only; there are no permissions to check yet
-        char path[PATH_MAX];
-        struct vnode *vn;
-        r = copy_str_from_user(path, (const char *)a, sizeof(path));
-        if (!r) r = vfs_lookup(path, cur()->cwd, &vn);
-        break;
-    }
+    case SYS_access: r = sys_faccessat(AT_FDCWD, (const char *)a); break;
+    case SYS_faccessat:
+    case SYS_faccessat2: r = sys_faccessat(a, (const char *)b); break;
     case SYS_sched_yield: schedule(); r = 0; break;
     case SYS_dup: r = sys_dup(a); break;
     case SYS_dup2: r = sys_dup2(a, b); break;
-    case SYS_nanosleep: r = sys_nanosleep((const int64_t *)a); break;
+    case SYS_dup3: r = sys_dup3(a, b, c); break;
+    case SYS_nanosleep: r = sys_clock_nanosleep(CLOCK_REALTIME, 0, (const int64_t *)a, (int64_t *)b); break;
+    case SYS_clock_nanosleep: r = sys_clock_nanosleep(a, b, (const int64_t *)c, (int64_t *)d); break;
     case SYS_getpid: r = cur()->pid; break;
     case SYS_gettid: r = thread_current()->tid; break;
     case SYS_getppid: r = cur()->parent ? cur()->parent->pid : 0; break;
@@ -1184,6 +1535,43 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_getgid:
     case SYS_geteuid:
     case SYS_getegid: r = 0; break; // everyone is root until there are users
+    case SYS_getresuid:
+    case SYS_getresgid: r = put_ids((uint32_t *)a, (uint32_t *)b, (uint32_t *)c); break;
+    case SYS_setuid:
+    case SYS_setgid:
+    case SYS_setfsuid:
+    case SYS_setfsgid: r = (uint32_t)a == 0 ? 0 : -EPERM; break;
+    case SYS_setreuid:
+    case SYS_setregid: r = ((uint32_t)a == 0 || (int)a == -1) && ((uint32_t)b == 0 || (int)b == -1) ? 0 : -EPERM; break;
+    case SYS_setresuid:
+    case SYS_setresgid:
+        r = ((uint32_t)a == 0 || (int)a == -1) && ((uint32_t)b == 0 || (int)b == -1) && ((uint32_t)c == 0 || (int)c == -1) ? 0 : -EPERM;
+        break;
+    case SYS_getgroups: r = 0; break; // no supplementary groups
+    case SYS_setgroups: r = 0; break;
+    case SYS_setpgid: r = sys_setpgid(a, b); break;
+    case SYS_getpgid: r = sys_getpgid(a, false); break;
+    case SYS_getpgrp: r = cur()->pgid; break;
+    case SYS_getsid: r = sys_getpgid(a, true); break;
+    case SYS_setsid: r = sys_setsid(); break;
+    case SYS_getrlimit: r = sys_prlimit(0, a, 0, (uint64_t *)b); break;
+    case SYS_setrlimit: r = 0; break;
+    case SYS_prlimit64: r = sys_prlimit(a, b, (const uint64_t *)c, (uint64_t *)d); break;
+    case SYS_getrusage: r = sys_getrusage(a, (int64_t *)b); break;
+    case SYS_times: r = sys_times((int64_t *)a); break;
+    case SYS_getpriority: r = 20; break; // nice 0 (the system call returns 20 - nice)
+    case SYS_setpriority: r = 0; break;
+    case SYS_getcpu: r = put_ids((uint32_t *)a, (uint32_t *)b, 0); break;
+    case SYS_time: {
+        int64_t t = time_now();
+        r = a && copy_to_user((void *)a, &t, 8) ? -EFAULT : t;
+        break;
+    }
+    case SYS_clock_getres: {
+        int64_t res[2] = {0, 1000000000 / (int64_t)timer_hz()};
+        r = b && copy_to_user((void *)b, res, sizeof(res)) ? -EFAULT : 0;
+        break;
+    }
     case SYS_fork:
     case SYS_vfork: r = proc_fork(f); break;
     case SYS_execve: r = sys_execve(f, (const char *)a, (char *const *)b, (char *const *)c); break;
@@ -1207,17 +1595,8 @@ void syscall_dispatch(struct int_frame *f) {
         r = b < 8 ? -EINVAL : copy_to_user((void *)c, mask, 8) ? -EFAULT : 8;
         break;
     }
-    case SYS_tkill:
-    case SYS_tgkill: { // signals go to the whole process; the thread id names it
-        bool tk = f->rax == SYS_tkill;
-        int tid = tk ? (int)a : (int)b, sig = tk ? (int)b : (int)c;
-        bool mine = false;
-        for (struct thread *t = cur()->threads; t; t = t->sibling) mine |= t->tid == tid;
-        if (!mine) r = -ESRCH;
-        else if (sig == 0) r = 0;
-        else proc_exit(sig & 0x7F);
-        break;
-    }
+    case SYS_tkill: r = sys_tgkill(0, a, b); break;
+    case SYS_tgkill: r = sys_tgkill(a, b, c); break;
     case SYS_getrandom: r = sys_getrandom((uint8_t *)a, b); break;
     case SYS_wait4: r = sys_wait4(a, (int *)b, c); break;
     case SYS_uname: r = sys_uname((void *)a); break;
@@ -1225,31 +1604,36 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_fcntl: r = sys_fcntl(a, b, c); break;
     case SYS_pipe: r = sys_pipe((int *)a, 0); break;
     case SYS_pipe2: r = sys_pipe((int *)a, b); break;
-    case SYS_rename: r = sys_rename((const char *)a, (const char *)b); break;
-    case SYS_renameat:
-        r = (int)a == AT_FDCWD && (int)c == AT_FDCWD ? sys_rename((const char *)b, (const char *)d) : -ENOSYS;
-        break;
+    case SYS_rename: r = sys_renameat(AT_FDCWD, (const char *)a, AT_FDCWD, (const char *)b, 0); break;
+    case SYS_renameat: r = sys_renameat(a, (const char *)b, c, (const char *)d, 0); break;
+    case SYS_renameat2: r = sys_renameat(a, (const char *)b, c, (const char *)d, e); break;
     case SYS_truncate: r = sys_truncate((const char *)a, b); break;
     case SYS_ftruncate: r = sys_ftruncate(a, b); break;
     case SYS_fsync:
-    case SYS_fdatasync: r = get_fd(a) ? 0 : -EBADF; break; // the block cache writes through
-    case SYS_chmod: r = sys_chmod((const char *)a, b); break;
+    case SYS_fdatasync:
+    case SYS_syncfs:
+    case SYS_flock: r = get_fd(a) ? 0 : -EBADF; break; // the block cache writes through; nothing locks
+    case SYS_sync: r = 0; break;
+    case SYS_chmod: r = sys_fchmodat(AT_FDCWD, (const char *)a, b); break;
+    case SYS_fchmodat: r = sys_fchmodat(a, (const char *)b, c); break;
+    case SYS_chown:
+    case SYS_lchown:
+    case SYS_fchownat: r = 0; break; // no owners to change yet
+    case SYS_fchown: r = get_fd(a) ? 0 : -EBADF; break;
+    case SYS_utimensat: r = sys_utimensat(a, (const char *)b, (const int64_t *)c, d); break;
     case SYS_fchmod: r = get_fd(a) ? (get_fd(a)->vn->mode = b & 07777, 0) : -EBADF; break;
     case SYS_umask: r = 022; break;
-    case SYS_readlink: r = -EINVAL; break; // no symbolic links
-    case SYS_kill:
-        if ((int)a == cur()->pid || (int)a == 0) {
-            if (b == 0) r = 0;
-            else proc_exit(b & 0x7F); // no handlers yet: every signal is fatal
-        } else {
-            r = sys_kill_other(a, b);
-        }
-        break;
+    case SYS_readlink: r = sys_readlinkat(AT_FDCWD, (const char *)a, (char *)b, c); break;
+    case SYS_readlinkat: r = sys_readlinkat(a, (const char *)b, (char *)c, d); break;
+    case SYS_kill: r = sys_kill(a, b); break;
     case SYS_getcwd: r = sys_getcwd((char *)a, b); break;
     case SYS_chdir: r = sys_chdir((const char *)a); break;
-    case SYS_mkdir: r = sys_mkdir((const char *)a); break;
-    case SYS_rmdir: r = sys_unlink((const char *)a, true); break;
-    case SYS_unlink: r = sys_unlink((const char *)a, false); break;
+    case SYS_fchdir: r = sys_fchdir(a); break;
+    case SYS_mkdir: r = sys_mkdirat(AT_FDCWD, (const char *)a); break;
+    case SYS_mkdirat: r = sys_mkdirat(a, (const char *)b); break;
+    case SYS_rmdir: r = sys_unlinkat(AT_FDCWD, (const char *)a, true); break;
+    case SYS_unlink: r = sys_unlinkat(AT_FDCWD, (const char *)a, false); break;
+    case SYS_unlinkat: r = sys_unlinkat(a, (const char *)b, c & AT_REMOVEDIR); break;
     case SYS_gettimeofday: {
         uint64_t t = timer_ticks(), hz = timer_hz();
         int64_t tv[2] = {(int64_t)time_now(), (int64_t)((t % hz) * (1000000 / hz))};
@@ -1266,8 +1650,12 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_clock_gettime: r = sys_clock_gettime(a, (int64_t *)b); break;
     case SYS_exs_proclist: r = sys_proclist((struct exs_procinfo *)a, b); break;
     case SYS_exs_cpustat: r = sys_cpustat((uint64_t *)a, (uint64_t *)b); break;
+    case SYS_exs_trace: cur()->trace = a != 0; r = 0; break;
     default: r = -ENOSYS;
     }
+    if (cur()->trace && (num != SYS_execve || r < 0))
+        kprintf("[%d] %lu(%lx, %lx, %lx, %lx) = %ld\n", thread_current()->tid, num, a, b, c, d, r);
     f->rax = r; // after a successful execve this is the new program's initial rax (0)
     proc_check_killed();
+    signal_deliver(f, nr);
 }

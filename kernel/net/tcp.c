@@ -379,7 +379,10 @@ static int64_t tcp_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off)
             irq_restore(fl);
             return -EAGAIN;
         }
-        wait_on(&s->wq);
+        if (wait_on(&s->wq)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
     }
     uint64_t n = 0;
     uint8_t *o = buf;
@@ -403,7 +406,10 @@ static int64_t tcp_write(struct vnode *vn, const void *buf, uint64_t len, uint64
     while (n < len) {
         if (s->state == SYN_SENT) {
             if (thread_current()->nonblock) break;
-            wait_on(&s->wq);
+            if (wait_on(&s->wq)) {
+                irq_restore(fl);
+                return n ? (int64_t)n : -EINTR;
+            }
             continue;
         }
         if ((s->state != ESTABLISHED && s->state != CLOSE_WAIT) || s->fin_queued) {
@@ -413,7 +419,10 @@ static int64_t tcp_write(struct vnode *vn, const void *buf, uint64_t len, uint64
         }
         if (s->s_len == BUF_SIZE) {
             if (thread_current()->nonblock) break;
-            wait_on(&s->wq);
+            if (wait_on(&s->wq)) {
+                irq_restore(fl);
+                return n ? (int64_t)n : -EINTR;
+            }
             continue;
         }
         while (n < len && s->s_len < BUF_SIZE) {
@@ -484,7 +493,11 @@ static int tcp_connect(struct file *f, uint32_t ip, uint16_t port) {
         irq_restore(fl);
         return -EINPROGRESS;
     }
-    while (s->state == SYN_SENT) wait_on(&s->wq);
+    while (s->state == SYN_SENT)
+        if (wait_on(&s->wq)) {
+            irq_restore(fl);
+            return -EINTR; // the connection goes on being made, as Linux does
+        }
     int err = s->state == CLOSED ? -(s->err ? s->err : ECONNREFUSED) : 0;
     if (err) s->err = 0;
     irq_restore(fl);

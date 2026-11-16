@@ -1,5 +1,5 @@
-// Signals. The exs kernel does not deliver signals yet: handlers are recorded
-// but never run, and raise() of a fatal signal ends the process.
+// Signals, delivered by the kernel as on Linux: handlers run on the user
+// stack (or a sigaltstack) and return through sa_restorer.
 #pragma once
 #include <_exs_defs.h>
 
@@ -26,6 +26,9 @@ typedef uint64_t sigset_t;
 #define SIGCONT 18
 #define SIGSTOP 19
 #define SIGTSTP 20
+#define SIGTTIN 21
+#define SIGTTOU 22
+#define SIGURG 23
 #define SIGWINCH 28
 #define NSIG 65
 
@@ -33,7 +36,61 @@ typedef uint64_t sigset_t;
 #define SIG_IGN ((sighandler_t)1)
 #define SIG_ERR ((sighandler_t)-1)
 
+typedef struct {
+    int si_signo, si_errno, si_code, _pad;
+    union {
+        struct {
+            pid_t si_pid;
+            uid_t si_uid;
+        };
+        void *si_addr;
+        char _size[112];
+    };
+} siginfo_t;
+
+struct sigaction {
+    union {
+        sighandler_t sa_handler;
+        void (*sa_sigaction)(int, siginfo_t *, void *);
+    };
+    unsigned long sa_flags;
+    void (*sa_restorer)(void);
+    sigset_t sa_mask;
+};
+
+#define SA_NOCLDSTOP 0x00000001
+#define SA_SIGINFO 0x00000004
+#define SA_ONSTACK 0x08000000
+#define SA_RESTART 0x10000000
+#define SA_NODEFER 0x40000000
+#define SA_RESETHAND 0x80000000
+#define SA_RESTORER 0x04000000
+
+#define SIG_BLOCK 0
+#define SIG_UNBLOCK 1
+#define SIG_SETMASK 2
+
+#define SI_USER 0
+#define SI_KERNEL 0x80
+#define SI_TKILL (-6)
+
+typedef struct {
+    void *ss_sp;
+    int ss_flags;
+    size_t ss_size;
+} stack_t;
+#define SS_ONSTACK 1
+#define SS_DISABLE 2
+#define MINSIGSTKSZ 2048
+#define SIGSTKSZ 8192
+
+// signal() handlers restart interrupted system calls (SA_RESTART), as glibc's do.
 sighandler_t signal(int sig, sighandler_t handler);
+int sigaction(int sig, const struct sigaction *act, struct sigaction *old);
+int sigprocmask(int how, const sigset_t *set, sigset_t *old);
+int sigsuspend(const sigset_t *mask);
+int sigpending(sigset_t *set);
+int sigaltstack(const stack_t *ss, stack_t *old);
 int raise(int sig);
 int kill(pid_t pid, int sig);
 int sigemptyset(sigset_t *set);
