@@ -15,6 +15,7 @@ with its status. Closed reports stay here as the record.
 | PR-008 | open | unit test `math_functions_match_host` | sin and cos lose accuracy for large arguments |
 | PR-009 | open | review of gunzip during PR-001 | pkg sets no limit on the decompressed size of a package |
 | PR-010 | open | analysis during unit testing | sscanf does not give back the characters of a failed numeric conversion |
+| PR-011 | closed | boot test, while checking the permissions of `/apps/files` | `ls -l` of one file by an absolute path showed no permissions, size or date unless run from `/` |
 
 ## PR-001: gunzip runs away on truncated input (closed)
 
@@ -97,3 +98,12 @@ After a failed numeric conversion, the characters already read are not
 returned to the input (C requires at most one character of pushback, so
 this matters only for `fscanf` on a stream). **Assessment:** minor; noted
 in LLR-LIBC-SCAN-003's scope.
+
+## PR-011: `ls -l` of a file by an absolute path (closed)
+
+**Found:** the boot test's `ls -l /apps/files`, typed in `/work`, printed
+`----------        0` instead of the file's permissions and size.
+**Cause:** for a path that is a file, `ls` looked the file up again as
+`./<path>`, which for an absolute path is only right in `/`; the failed
+`stat` was not noticed. **Fix:** an absolute path is used as it is
+(`user/bin/ls.c`). The boot test now checks the line.

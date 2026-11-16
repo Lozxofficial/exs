@@ -9,7 +9,7 @@
 #   make verify   unit tests, boot test with coverage, traceability report (cert/)
 #   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
-#   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /bin
+#   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /apps or /bin
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
 #                 JVM and on the JDK, and compare what they print
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
@@ -141,14 +141,19 @@ UI_OBJS       := $(patsubst %.c,$(BUILD)/%.o,$(UI_SRCS))
 UI_LIB        := $(BUILD)/sysroot/lib/libexsui.a
 UI_CFLAGS      = $(USER_CFLAGS) -I ui/include -I ui/fonts
 EXSD_OBJS     := $(patsubst %.c,$(BUILD)/%.o,$(wildcard desktop/exsd/*.c))
-DESKTOP_APPS  := $(patsubst desktop/apps/%.c,$(BUILD)/rootfs/bin/%,$(wildcard desktop/apps/*.c))
+# The built-in apps go to /apps, which the kernel protects: nothing there can
+# be changed or removed. rootfs/apps/.list is the launcher's list of them.
+DESKTOP_APPS  := $(patsubst desktop/apps/%.c,$(BUILD)/rootfs/apps/%,$(wildcard desktop/apps/*.c))
+APP_COMMANDS  := $(shell sed -n 's/^[^\#|]*|[ 	]*\([^| 	]*\).*/\1/p' rootfs/apps/.list)
 DESKTOP_PROGS := $(BUILD)/rootfs/bin/exsd $(DESKTOP_APPS)
 ROOTFS_FILES  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f))
 # /etc files written from the settings; the stamp changes only when they do
 CONFIG_STAMP  := $(BUILD)/config.stamp
 # Kotlin programs: `make kotlin` builds them with Gradle (kotlin/) into
-# build/kotlin-apps, and from then on every build puts them in /bin.
-KOTLIN_APPS   := $(patsubst $(BUILD)/kotlin-apps/%,$(BUILD)/rootfs/bin/%,$(wildcard $(BUILD)/kotlin-apps/*))
+# build/kotlin-apps, and from then on every build puts them in /apps if the
+# list of built-in apps names them, and in /bin otherwise.
+KOTLIN_BUILT  := $(notdir $(wildcard $(BUILD)/kotlin-apps/*))
+KOTLIN_APPS   := $(foreach k,$(KOTLIN_BUILT),$(BUILD)/rootfs/$(if $(filter $(k),$(APP_COMMANDS)),apps,bin)/$(k))
 GRADLE_FLAGS  ?=
 # the boot test runs the Kotlin checks once the samples are built
 KOTLIN_TEST    = $(if $(wildcard $(BUILD)/kotlin-apps/ktest),--kotlin)
@@ -233,16 +238,16 @@ $(BUILD)/rootfs/bin/exsd: $(EXSD_OBJS) $(CRT0) $(UI_LIB) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(EXSD_OBJS) $(UI_LIB) $(LIBC)
 
-$(DESKTOP_APPS): $(BUILD)/rootfs/bin/%: $(BUILD)/desktop/apps/%.o $(CRT0) $(UI_LIB) $(LIBC)
+$(DESKTOP_APPS): $(BUILD)/rootfs/apps/%: $(BUILD)/desktop/apps/%.o $(CRT0) $(UI_LIB) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(filter $(PKG_LIB_OBJS) $(SETTINGS_OBJS),$^) $(UI_LIB) $(LIBC)
 
 # Package Maker builds and uploads packages with pkg's own code
-$(BUILD)/rootfs/bin/pkgmaker: $(PKG_LIB_OBJS)
+$(BUILD)/rootfs/apps/pkgmaker: $(PKG_LIB_OBJS)
 $(BUILD)/desktop/apps/pkgmaker.o: user/pkg/pkg.h
 # Settings reads and writes the settings files with exsd's own code
 SETTINGS_OBJS := $(BUILD)/desktop/exsd/settings.o $(BUILD)/desktop/exsd/settings_file.o
-$(BUILD)/rootfs/bin/settings: $(SETTINGS_OBJS)
+$(BUILD)/rootfs/apps/settings: $(SETTINGS_OBJS)
 
 # --- packages and the repository ---
 
@@ -322,20 +327,26 @@ $(CONFIG_STAMP): FORCE
 config:
 	@python3 tools/genconfig.py --show $(CONFIG_ARGS)
 
-$(KOTLIN_APPS): $(BUILD)/rootfs/bin/%: $(BUILD)/kotlin-apps/%
+$(filter $(BUILD)/rootfs/bin/%,$(KOTLIN_APPS)): $(BUILD)/rootfs/bin/%: $(BUILD)/kotlin-apps/%
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+$(filter $(BUILD)/rootfs/apps/%,$(KOTLIN_APPS)): $(BUILD)/rootfs/apps/%: $(BUILD)/kotlin-apps/%
 	@mkdir -p $(dir $@)
 	cp $< $@
 
 # Builds the Kotlin samples (and any project under kotlin/ using the exs Gradle
-# plugin), then the system with them in /bin.
+# plugin), then the system with them in /apps or /bin.
 kotlin: $(CRT0) $(LIBC) $(UI_LIB)
 	cd kotlin && sh ./gradlew installExs $(GRADLE_FLAGS)
 	$(MAKE) all
 
 $(ESP)/initrd.tar: $(USER_PROGS) $(DESKTOP_PROGS) $(ROOTFS_FILES) $(CONFIG_STAMP) $(KOTLIN_APPS)
 	@mkdir -p $(dir $@)
-	tar --format=ustar --owner=0 --group=0 -cf $@ -C $(BUILD)/rootfs --exclude=./bin .
+	@rm -f $(addprefix $(BUILD)/rootfs/bin/,$(notdir $(filter $(BUILD)/rootfs/apps/%,$(DESKTOP_APPS) $(KOTLIN_APPS)))) # from builds before /apps
+	tar --format=ustar --owner=0 --group=0 -cf $@ -C $(BUILD)/rootfs --exclude=./bin --exclude='./apps/[!.]*' .
 	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs ./bin
+	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs --exclude='./apps/.*' ./apps
 
 check-ovmf:
 	@test -n "$(OVMF_CODE)" || { echo "OVMF not found: install edk2-ovmf (Arch/CachyOS) or ovmf (Debian/Ubuntu), or pass OVMF_CODE=... OVMF_VARS=..."; exit 1; }
@@ -503,7 +514,7 @@ iso: all
 	    $(BUILD)/iso/root
 	@echo "wrote $(BUILD)/exs.iso"
 
--include $(JVM_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(UI_OBJS:.o=.d) $(EXSD_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/desktop/apps/%.d,$(DESKTOP_APPS)) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS)) \
+-include $(JVM_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(UI_OBJS:.o=.d) $(EXSD_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/apps/%,$(BUILD)/desktop/apps/%.d,$(DESKTOP_APPS)) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS)) \
     $(patsubst $(BUILD)/pkgbin/%,$(BUILD)/pkgobj/%.d,$(PKG_BINS))
 
 clean:

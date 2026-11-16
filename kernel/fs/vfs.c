@@ -105,6 +105,7 @@ int vfs_open(const char *path, int flags, struct vnode *cwd, struct file **out) 
         char name[NAME_MAX + 1];
         err = vfs_lookup_parent(path, cwd, &dir, name);
         if (err) return err;
+        if (dir->protected) return -EPERM;
         if (!dir->ops->create) return -EROFS;
         vn = dir->ops->create(dir, name, VREG);
         if (IS_ERR(vn)) return PTR_ERR(vn);
@@ -117,6 +118,7 @@ int vfs_open(const char *path, int flags, struct vnode *cwd, struct file **out) 
     int acc = flags & O_ACCMODE;
     if (vn->type == VDIR && acc != O_RDONLY) return -EISDIR;
     if ((flags & O_DIRECTORY) && vn->type != VDIR) return -ENOTDIR;
+    if (vn->protected && (acc != O_RDONLY || (flags & O_TRUNC))) return -EPERM;
     if ((flags & O_TRUNC) && vn->type == VREG && acc != O_RDONLY) {
         if (!vn->ops->truncate) return -EROFS;
         err = vn->ops->truncate(vn, 0);
@@ -173,12 +175,35 @@ void file_put(struct file *f) {
     kfree(f);
 }
 
+// --- protected files (the built-in apps in /apps) --------------------------------
+// A protected vnode is never unprotected, and protected directories only ever
+// hold protected vnodes, as nothing can be added to them.
+
+static int protect_tree(struct vnode *vn) {
+    vn->protected = true;
+    vn->mode &= ~0222u;
+    if (vn->type != VDIR) return 1;
+    int files = 0;
+    char name[NAME_MAX + 1];
+    struct vnode *child;
+    for (uint64_t i = 0; vn->ops->readdir && !vn->ops->readdir(vn, i, name, &child); i++)
+        if (!child->protected) files += protect_tree(child);
+    return files;
+}
+
+int vfs_protect(const char *path) {
+    struct vnode *vn;
+    int err = vfs_lookup(path, 0, &vn);
+    return err ? err : protect_tree(vn);
+}
+
 int vfs_mkdir(const char *path, struct vnode *cwd) {
     struct vnode *dir, *vn;
     char name[NAME_MAX + 1];
     int err = vfs_lookup_parent(path, cwd, &dir, name);
     if (err) return err;
     if (!step(dir, name, &vn)) return -EEXIST;
+    if (dir->protected) return -EPERM;
     if (!dir->ops->create) return -EROFS;
     vn = dir->ops->create(dir, name, VDIR);
     return IS_ERR(vn) ? PTR_ERR(vn) : 0;
@@ -189,6 +214,8 @@ int vfs_unlink(const char *path, struct vnode *cwd) {
     char name[NAME_MAX + 1];
     int err = vfs_lookup_parent(path, cwd, &dir, name);
     if (err) return err;
+    struct vnode *vn;
+    if (dir->protected || (!step(dir, name, &vn) && vn->protected)) return -EPERM;
     if (!dir->ops->unlink) return -EROFS;
     return dir->ops->unlink(dir, name);
 }
@@ -202,6 +229,9 @@ int vfs_rename(const char *from, const char *to, struct vnode *cwd) {
     if (!strcmp(oname, ".") || !strcmp(oname, "..") || !strcmp(nname, ".") || !strcmp(nname, ".."))
         return -EINVAL;
     if ((err = step(odir, oname, &vn))) return err;
+    struct vnode *old;
+    if (odir->protected || ndir->protected || vn->protected) return -EPERM;
+    if (!step(ndir, nname, &old) && old->protected) return -EPERM;
     // a directory cannot move inside itself
     for (struct vnode *d = ndir; d; d = d->parent)
         if (d == vn) return -EINVAL;

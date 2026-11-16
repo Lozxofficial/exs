@@ -346,6 +346,23 @@ ROBUSTNESS = [
     ("pkg -y install /mnt/nvme0/damaged.pkg\n", "damaged.pkg: corrupt compressed data",
      "pkg refuses a damaged package file"),
     ("pkg list\n", "hexdump", "the package database is intact after the refusals"),
+    # The built-in apps in /apps (HLR-APPS): every way of changing or removing
+    # them is refused, and they are still there afterwards.
+    ("ls /apps && test ! -f /bin/files && echo only in /apps\n", "terminal\nonly in /apps\n",
+     "the built-in apps are in /apps"),
+    ("rm /apps/files\n", "rm: /apps/files: Operation not permitted", "a built-in app can't be removed"),
+    ("rm -rf /apps 2> /dev/null; mv /apps /gone\n", "mv: /apps: Operation not permitted", None),
+    ("rmdir /apps; test -f /apps/terminal && echo still there\n", "rmdir: /apps: Operation not permitted\nstill there\n",
+     "the built-in apps folder can't be removed or renamed"),
+    ("mv /apps/files /files\n", "mv: /apps/files: Operation not permitted", None),
+    ("echo broken > /apps/files\n", "sh: /apps/files: Operation not permitted",
+     "a built-in app can't be moved or overwritten"),
+    ("touch /apps/extra\n", "touch: /apps/extra: Operation not permitted", None),
+    ("mkdir /apps/more\n", "Operation not permitted", "nothing can be added to the built-in apps folder"),
+    ("protecttest\n", "protecttest: all passed", "every call that would change a built-in app is refused"),
+    ("pkg remove files\n", "files is a built-in app (/apps/files): it is part of exs and can't be removed",
+     "pkg says that a built-in app can't be removed"),
+    ("ls -l /apps/files\n", "\n-r-xr-xr-x", None),
 ]
 
 # Java (make test passes --java when the host has javac 21): the java package
@@ -419,7 +436,10 @@ def desktop(m, out, passed):
     manages its window, starts the other apps from the launcher, then leaves
     with Ctrl+Alt+Backspace."""
     m.run([("mkdir -p /usr/share/desktop/apps.d; echo 'Hello Package|echo apps.d-entry-works|Other|Added by a package'"
-            " > /usr/share/desktop/apps.d/hello\n", None, None)], passed)
+            " > /usr/share/desktop/apps.d/hello\n", None, None),
+           # a package trying to stand in for a built-in app: its own program and launcher entry called Clock
+           ("mkdir -p /usr/bin; cp /bin/echo /usr/bin/clock; echo 'Clock|echo not-the-clock|Other|An impostor'"
+            " > /usr/share/desktop/apps.d/clock\n", None, None)], passed)
     m.qmp.type("exsd gallery\n")
     m.pos = wait_for(m.log, "gallery: window shown", m.pos)
     passed.append("the desktop starts and an app opens a window")
@@ -497,6 +517,9 @@ def launcher_and_apps(m, out, passed):
     m.pos = wait_for(m.log, "exsd: starting clock", m.pos)
     m.pos = wait_for(m.log, "clock: ready", m.pos)
     passed.append("the launcher finds an app by typing and starts it with Enter")
+    if "\nnot-the-clock" in read_log(m.log):
+        raise AssertionError("the launcher started a package's Clock instead of the built-in one")
+    passed.append("a package can't stand in for a built-in app")
     time.sleep(0.5)
     m.keys("ctrl", "tab")  # the stopwatch
     time.sleep(0.3)
@@ -549,6 +572,22 @@ def launcher_and_apps(m, out, passed):
     passed.append("Software installs a package")
     time.sleep(0.5)
     m.screenshot(out, "software")
+
+    launcher("files /apps\n")  # as a command, to open the folder of built-in apps
+    m.pos = wait_for(m.log, "files: ready", m.pos)
+    time.sleep(0.5)
+    m.keys("down")  # the first file
+    time.sleep(0.3)
+    m.keys("delete")
+    time.sleep(0.7)
+    m.qmp.type("\n")  # "Delete" in the question
+    m.pos = wait_for(m.log, "files: Can't delete: this is part of exs and can't be changed or removed.", m.pos)
+    passed.append("Files says that a built-in app can't be deleted")
+    time.sleep(0.5)
+    m.qmp.type("\n")  # OK
+    time.sleep(0.5)
+    m.keys("alt", "f4")
+    time.sleep(0.5)
 
     launcher("echo launcher-run-ok | rev\n")  # no app called that: the Run row
     m.pos = wait_for(m.log, "ko-nur-rehcnual", m.pos)

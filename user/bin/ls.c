@@ -39,7 +39,7 @@ static int list(const char *path) {
         return 1;
     }
     if (!S_ISDIR(st.st_mode)) {
-        show(".", path, S_ISCHR(st.st_mode) ? DT_CHR : DT_REG);
+        show(path[0] == '/' ? "" : ".", path, S_ISCHR(st.st_mode) ? DT_CHR : DT_REG);
         return 0;
     }
     DIR *d = opendir(path);

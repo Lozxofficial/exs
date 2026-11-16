@@ -1,6 +1,8 @@
-// The launcher menu: its entries come from /etc/desktop/apps and from the
-// files packages install in /usr/share/desktop/apps.d (same format), leaving
-// out apps whose program is not installed. A search box filters them as you
+// The launcher menu: its entries come from the built-in apps' list
+// (/apps/.list), then /etc/desktop/apps and the files packages install in
+// /usr/share/desktop/apps.d (same format), leaving out apps whose program is
+// not installed and apps named like an earlier one, so that nothing replaces
+// a built-in app. A search box filters them as you
 // type; the arrow keys, Page Up/Down, Home and End move the highlight, Enter
 // or a click starts the app, and the Run row runs what was typed. The model
 // (matching, rows, scrolling) is in launcher.c.
@@ -25,7 +27,7 @@ static int sel = -1, top, list_h;
 static char host[64];
 static char launch_cmd[LAUNCHER_QUERY_MAX > 160 ? LAUNCHER_QUERY_MAX : 160];
 
-// Whether the program a command starts is installed: a path, or a name in /bin or /usr/bin.
+// Whether the program a command starts is installed: a path, or a name in /apps, /bin or /usr/bin.
 static bool installed(const char *cmd) {
     char prog[160], path[200];
     int n = (int)strcspn(cmd, " \t");
@@ -33,6 +35,8 @@ static bool installed(const char *cmd) {
     memcpy(prog, cmd, n);
     prog[n] = 0;
     if (strchr(prog, '/')) return access(prog, X_OK) == 0;
+    snprintf(path, sizeof(path), APPS_DIR "/%s", prog);
+    if (access(path, X_OK) == 0) return true;
     snprintf(path, sizeof(path), "/bin/%s", prog);
     if (access(path, X_OK) == 0) return true;
     snprintf(path, sizeof(path), "/usr/bin/%s", prog);
@@ -61,6 +65,7 @@ static void rebuild(void) {
 
 void menu_load(void) {
     napps = 0;
+    load_file(APPS_LIST);
     load_file("/etc/desktop/apps");
     DIR *d = opendir("/usr/share/desktop/apps.d");
     struct dirent *e;

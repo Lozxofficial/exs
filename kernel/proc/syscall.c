@@ -640,6 +640,7 @@ static int64_t sys_truncate_vn(struct vnode *vn, int64_t len) {
     if (len < 0) return -EINVAL;
     if (vn->type == VDIR) return -EISDIR;
     if (vn->type != VREG) return -EINVAL;
+    if (vn->protected) return -EPERM;
     return vn->ops->truncate ? vn->ops->truncate(vn, len) : -EROFS;
 }
 
@@ -663,6 +664,7 @@ static int64_t sys_fchmodat(int dirfd, const char *upath, uint32_t mode) {
     int err = at_dir(dirfd, path, &base);
     if (!err) err = vfs_lookup(path, base, &vn);
     if (err) return err;
+    if (vn->protected) return -EPERM;
     vn->mode = mode & 07777; // kept in memory only; FAT has no permission bits
     return 0;
 }

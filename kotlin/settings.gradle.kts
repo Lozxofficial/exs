@@ -1,5 +1,5 @@
 // Kotlin programs for exs. `./gradlew installExs` builds every sample and
-// copies it to ../build/kotlin-apps, where make puts it into /bin.
+// copies it to ../build/kotlin-apps, where make puts it into /bin (or /apps, see rootfs/apps/.list).
 pluginManagement {
     includeBuild("gradle-plugin")
     repositories {

@@ -1,0 +1,20 @@
+# The built-in apps: the programs in /apps, which are part of exs and can't be
+# changed or removed (the kernel protects /apps), and their entries in the
+# launcher, one app per line:
+#     Name|command|category|description
+# Category and description may be left out; the command can't contain '|'.
+# Apps whose program is not there are left out of the menu. Other apps are
+# listed in /etc/desktop/apps and, for packages, /usr/share/desktop/apps.d/.
+Text Editor|edit|Accessories|Write and edit text files
+Clock|clock|Accessories|Time, stopwatch and timer
+Calendar|calendar|Accessories|Months, weeks and today's date
+Calculator|calculator|Accessories|Add, subtract, multiply, divide (Kotlin)
+Paint|paint|Graphics|Draw pictures and save them
+Mines|mines|Games|Clear the field without hitting a mine
+Terminal|terminal|System|The command line
+Files|files|System|Browse and manage files
+System Monitor|monitor|System|CPU, memory and running programs
+Software|software|System|Install, update and remove packages
+Settings|settings|System|Wallpaper, windows, keyboard, mouse and time zone
+Package Maker|pkgmaker|Development|Build packages and publish them
+Widget Gallery|gallery|Development|Every exsui widget in one window

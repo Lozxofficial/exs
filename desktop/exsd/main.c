@@ -305,7 +305,17 @@ static int open_screen(void) {
     return fd;
 }
 
+// Puts the built-in apps first on PATH, for everything the desktop starts.
+static void path_with_apps(void) {
+    const char *path = getenv("PATH");
+    char with[1024];
+    if (path && (!strcmp(path, APPS_DIR) || !strncmp(path, APPS_DIR ":", sizeof(APPS_DIR)))) return;
+    snprintf(with, sizeof(with), APPS_DIR ":%s", path && *path ? path : "/bin:/usr/bin");
+    setenv("PATH", with, 1);
+}
+
 int main(int argc, char **argv) {
+    path_with_apps();
     int fb = open_screen();
     if (fb < 0) return 1;
     int ev = open("/dev/events", O_RDONLY | O_NONBLOCK);

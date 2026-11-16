@@ -278,11 +278,25 @@ returns to the text console.
   and descriptions. The arrow keys, Page Up/Down, Home and End move the
   highlight, Enter or a click starts it, and if nothing matches, Enter runs
   what you typed as a command (the **Run** row). Esc clears the search, then
-  closes it. The list comes from `/etc/desktop/apps` plus every file in
-  `/usr/share/desktop/apps.d/`, so a package can add its own app with a
-  file there (`Name|command|category|description`); apps whose program is
-  not installed are left out. The matching, rows and scrolling are in
+  closes it. The list is the built-in apps (`/apps/.list`), then
+  `/etc/desktop/apps` and every file in `/usr/share/desktop/apps.d/`, so a
+  package can add its own app with a file there
+  (`Name|command|category|description`); apps whose program is not installed
+  are left out. The matching, rows and scrolling are in
   `desktop/exsd/launcher.c`, unit-tested on the host.
+
+- **The built-in apps** are in their own folder, `/apps`, and can't be
+  removed. The kernel protects the folder and everything in it: files there
+  can be read and run, but writing to them, deleting, renaming, replacing
+  them or adding new ones fails with "Operation not permitted", whichever
+  program tries (`rm -rf /apps`, `mv`, `>`, Files, a package's install
+  script). `ls -l /apps` shows them without write permission. They are not
+  packages, so Software does not list them, and `pkg remove files` says that
+  Files is a built-in app. The desktop looks in `/apps` first, and the
+  launcher leaves out any other app with the name of a built-in one, so an
+  installed package can add apps but not stand in for these. To add an app
+  to the folder, put its source in `desktop/apps/` and a line in
+  `rootfs/apps/.list`; a Kotlin app named in that list goes to `/apps` too.
 
 - **Settings** changes the desktop while you watch: the wallpaper (Aurora,
   Sunset, Forest, Ocean, Graphite) and accent colour, window snapping, what
@@ -344,8 +358,8 @@ returns to the text console.
   eraser, undo, PPM files), Mines (three sizes, first click always safe,
   playable from the keyboard), Package Maker (build packages and upload
   them to a package server) and a Widget Gallery.
-  Each is one file in `desktop/apps/`; `rootfs/etc/desktop/apps` lists
-  what the launcher shows.
+  Each is one file in `desktop/apps/`, installed in `/apps`;
+  `rootfs/apps/.list` lists what the launcher shows.
 
 The kernel gained what the desktop needed: a framebuffer device that apps
 can map, an input event device for keyboards, mice (PS/2 with wheel, USB
@@ -413,7 +427,7 @@ exs {
 ```
 
 Sources go in `src/exsMain/kotlin`. `./gradlew installExs` builds the program
-and puts it where `make` adds it to `/bin`; `./gradlew packageExs` writes
+and puts it where `make` adds it to `/bin` (or `/apps`, for a built-in app); `./gradlew packageExs` writes
 `build/exs/calculator-1.0.pkg` for `pkg install`. It finds the exs tree by
 looking upwards from the project (or `exs.root` in `gradle.properties`, or
 `$EXS_ROOT`), and needs `make` to have been run there first. Open `kotlin/`
@@ -598,7 +612,7 @@ way as `exs.img`.
 | `kotlin/` | Kotlin: the `exs.ui` bindings, the Gradle plugin, sample apps |
 | `java/` | Java: the JVM (`vm/`), the class library (`lib/`) and test programs (`tests/`) |
 | `exs.conf` | build settings: host name, package repositories, network (see "Configuration") |
-| `rootfs/` | extra files copied into the initrd (the build adds the `/etc` files from `exs.conf`) |
+| `rootfs/` | extra files copied into the initrd (the build adds the `/etc` files from `exs.conf`); `apps/.list` is the list of built-in apps |
 | `cert/` | DO-178C life cycle data: plans, requirements, gap analysis, problem reports, verification records |
 | `tests/unit/` | host unit tests of libc, pkg and kernel code, by low-level requirement |
 | `cov/` | coverage support for `make COVERAGE=1` builds (`/dev/cov` record format, raw profile writer) |
