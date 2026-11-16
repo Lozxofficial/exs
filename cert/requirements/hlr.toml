@@ -713,8 +713,8 @@ tests = ["the built-in apps are in /apps", "the desktop starts and an app opens 
 id = "HLR-APPS-002"
 title = "Built-in apps can't be changed or removed"
 text = """The kernel shall refuse, with "Operation not permitted", to write to, cut short,
-remove, rename, replace or change the permissions of /apps and anything in it, and to add
-anything to it, by absolute and by relative paths; what is there shall stay as it was,
+remove, rename, replace or change the permissions or the date of /apps and anything in it,
+and to add anything to it, by absolute and by relative paths and through open files; what is there shall stay as it was,
 readable and runnable, and its permissions shall show no write access. The same operations
 shall go on working elsewhere."""
 kind = "robustness"
