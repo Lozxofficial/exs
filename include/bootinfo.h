@@ -16,7 +16,7 @@
 
 // The kernel command line: words separated by spaces, NUL-terminated. It is
 // the first line of \cmdline on the boot volume when there is one, and the
-// loader adds "safe" when S is pressed at its prompt. Words the kernel knows:
+// loader adds "safe" when Shift is held while it loads. Words the kernel knows:
 //   safe   safe mode: the EXSDATA disk is mounted as /mnt/usr, not /usr, and
 //          the network stays off, so nothing installed or changed by the
 //          user is used

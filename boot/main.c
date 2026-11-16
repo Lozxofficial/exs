@@ -3,7 +3,7 @@
 // Loads \kernel.elf from the boot volume, sets up a framebuffer, builds the
 // kernel's initial page tables, exits boot services and jumps to the kernel.
 // The kernel command line is the first line of \cmdline, if that file is
-// there, with "safe" added when S is pressed at the prompt (safe mode).
+// there, with "safe" added when Shift is held while it loads (safe mode).
 // See include/bootinfo.h for the memory layout handed to the kernel.
 #include "efi.h"
 #include "../include/bootinfo.h"
@@ -196,19 +196,60 @@ static void cmdline_add(char *cmdline, const char *word) {
     memcpy(cmdline + n, word, w + 1);
 }
 
-// Whether S is pressed within about a second. Keys typed while the kernel was
-// loading are still in the firmware's buffer, so they count too.
-#define SAFE_KEY_WAIT_MS 1000
-static int safe_key_pressed(void) {
-    EFI_SIMPLE_TEXT_INPUT_PROTOCOL *in = ST->ConIn;
-    if (!in) return 0;
-    for (int waited = 0;; waited += 10) {
-        EFI_INPUT_KEY key;
-        while (!EFI_ERROR(in->ReadKeyStroke(in, &key)))
-            if (key.UnicodeChar == 's' || key.UnicodeChar == 'S') return 1;
-        if (waited >= SAFE_KEY_WAIT_MS) return 0;
-        BS->Stall(10 * 1000);
+// Safe mode is asked for by holding Shift while exs starts. The firmware
+// tells us which modifier keys are down with every read of the keyboard, key
+// or no key, so the loader looks a few times while it loads the kernel and
+// never has to wait. Firmware that does not say (no extended keyboard
+// protocol, or one that never marks the Shift state valid) gets a prompt and
+// a second to press S instead.
+static EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *keys_ex;
+static int shift_known; // the firmware reports the state of Shift
+static int safe_asked;  // Shift was down, or S was typed
+
+static void keys_init(void) {
+    EFI_GUID ex_guid = EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL_GUID;
+    if (EFI_ERROR(BS->HandleProtocol(ST->ConsoleInHandle, &ex_guid, (void **)&keys_ex))) keys_ex = 0;
+    if (keys_ex) {
+        // some firmware only reports a held modifier once asked to
+        uint8_t state = EFI_TOGGLE_STATE_VALID | EFI_KEY_STATE_EXPOSED;
+        keys_ex->SetState(keys_ex, &state);
     }
+}
+
+// Reads what the keyboard has to say: every waiting key, and the Shift state.
+static void keys_poll(void) {
+    if (keys_ex) {
+        for (int n = 0; n < 64; n++) {
+            EFI_KEY_DATA k;
+            memset(&k, 0, sizeof(k));
+            EFI_STATUS st = keys_ex->ReadKeyStrokeEx(keys_ex, &k);
+            uint32_t shift = k.KeyState.KeyShiftState;
+            if (shift & EFI_SHIFT_STATE_VALID) {
+                shift_known = 1;
+                if (shift & (EFI_LEFT_SHIFT_PRESSED | EFI_RIGHT_SHIFT_PRESSED)) safe_asked = 1;
+            }
+            if (EFI_ERROR(st)) break;
+            if (k.Key.UnicodeChar == 's' || k.Key.UnicodeChar == 'S') safe_asked = 1;
+        }
+    } else if (ST->ConIn) {
+        EFI_INPUT_KEY key;
+        for (int n = 0; n < 64 && !EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, &key)); n++)
+            if (key.UnicodeChar == 's' || key.UnicodeChar == 'S') safe_asked = 1;
+    }
+}
+
+// The last look before the kernel starts. Returns what asked for safe mode
+// ("Shift held" or "S pressed"), or 0 for a normal boot.
+#define SAFE_KEY_WAIT_MS 1000
+static const char *safe_mode_asked(void) {
+    keys_poll();
+    if (shift_known) return safe_asked ? "Shift held" : 0;
+    con_puts("exs-boot: press S for safe mode\n");
+    for (int waited = 0; !safe_asked && waited < SAFE_KEY_WAIT_MS; waited += 10) {
+        BS->Stall(10 * 1000);
+        keys_poll();
+    }
+    return safe_asked ? "S pressed" : 0;
 }
 
 // --- framebuffer -------------------------------------------------------------
@@ -428,8 +469,10 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     BS = systab->BootServices;
     BS->SetWatchdogTimer(0, 0, 0, 0);
     ST->ConOut->ClearScreen(ST->ConOut);
-    con_puts("exs-boot: press S for safe mode\n");
+    keys_init();
+    con_puts("exs-boot: hold Shift for safe mode\n");
     con_puts("exs-boot: loading \\kernel.elf\n");
+    keys_poll();
 
     uint64_t file_size;
     uint8_t *file = read_file(image, u"\\kernel.elf", &file_size, 0);
@@ -437,6 +480,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     uint64_t kphys = load_kernel(file, file_size, &entry, &kvbase, &kspan);
     BS->FreePool(file);
 
+    keys_poll();
     con_puts("exs-boot: loading \\initrd.tar\n");
     uint64_t initrd_size;
     uint8_t *initrd = read_file(image, u"\\initrd.tar", &initrd_size, 0);
@@ -446,9 +490,12 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     bi->initrd_size = initrd_size;
     bi->magic = BOOT_MAGIC;
     read_cmdline(image, bi->cmdline);
-    if (safe_key_pressed()) {
+    const char *asked = safe_mode_asked();
+    if (asked) {
         cmdline_add(bi->cmdline, "safe");
-        con_puts("exs-boot: S pressed, starting in safe mode\n");
+        con_puts("exs-boot: ");
+        con_puts(asked);
+        con_puts(", starting in safe mode\n");
     }
     setup_framebuffer(&bi->fb);
     bi->rsdp_phys = find_rsdp();
