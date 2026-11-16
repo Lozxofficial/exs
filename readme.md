@@ -75,12 +75,15 @@ and PS/2 keyboards.
 ### Safe mode
 
 When an installed package or a setting keeps exs from working, start it in
-safe mode: press **S** while the loader shows `exs-boot: press S for safe
-mode` (it waits a second for it; keys pressed while the kernel is loading
-count). `make run SAFE=1` does the same for every boot by writing the word
-`safe` into `\cmdline` on the boot disk, the kernel command line; on a USB
-stick, a text file named `cmdline` holding `safe` next to `kernel.elf` works
-too, for machines whose firmware keyboard does not.
+safe mode: hold **Shift** while it starts, from the moment the machine is
+switched on until the kernel's messages appear. The loader (`exs-boot: hold
+Shift for safe mode`) looks at the keyboard while it loads the kernel, so a
+normal boot waits for nothing. On firmware that does not tell the loader
+which keys are held, it shows `exs-boot: press S for safe mode` instead and
+waits a second for **S**. `make run SAFE=1` asks for safe mode on every boot
+by writing the word `safe` into `\cmdline` on the boot disk, the kernel
+command line; on a USB stick, a text file named `cmdline` holding `safe` next
+to `kernel.elf` works too, for machines whose firmware keyboard does not.
 
 In safe mode nothing that was installed or changed is used:
 
@@ -99,7 +102,7 @@ pkg remove badpackage                 # take a package off it
 rm /mnt/usr/etc/desktop/settings      # back to the default desktop settings
 ```
 
-Then restart without the key. `cat /dev/cmdline` shows the kernel command
+Then restart without Shift. `cat /dev/cmdline` shows the kernel command
 line, and programs started in safe mode have `EXS_SAFE=1` in their
 environment.
 
@@ -542,7 +545,7 @@ sudo pacman -S --needed clang lld llvm make qemu-desktop edk2-ovmf mtools python
 make run        # QEMU window, serial log in the terminal
 make run SAFE=1 # the same, in safe mode (see "Safe mode")
 make test       # headless boot test: types commands over a USB keyboard, checks the output, installs packages from the package server over the network, starts the desktop and clicks in it, reboots once, then boots in safe mode
-make test-safe  # safe mode from the command line file instead of the S key
+make test-safe  # safe mode from the command line file instead of holding Shift
 make test-ps2   # the same checks typing on the PS/2 keyboard, with the e1000e network card
 make serve      # the package server for `make run` (see "The package server")
 make config     # the settings from exs.conf (see "Configuration")
@@ -594,7 +597,7 @@ way as `exs.img`.
 
 | Path | What |
 | --- | --- |
-| `boot/` | UEFI loader: reads `\kernel.elf`, `\initrd.tar` and the command line (`\cmdline`, the S key for safe mode), sets up the framebuffer and page tables |
+| `boot/` | UEFI loader: reads `\kernel.elf`, `\initrd.tar` and the command line (`\cmdline`, Shift held for safe mode), sets up the framebuffer and page tables |
 | `include/` | headers shared by loader and kernel (`bootinfo.h`, `elf.h`) |
 | `kernel/arch/` | GDT/IDT, interrupt and syscall entry, ACPI, APIC, PIC/PIT, timer |
 | `kernel/mm/` | physical pages, page tables, heap |

@@ -4,7 +4,7 @@
 #   make          build build/esp (EFI/BOOT/BOOTX64.EFI + kernel.elf)
 #   make run      boot in QEMU with a window, serial log in the terminal
 #   make run-nographic   boot headless, serial only
-#   make run SAFE=1      boot in safe mode (also: press S at the loader's prompt)
+#   make run SAFE=1      boot in safe mode (also: hold Shift while exs starts)
 #   make test     automated boot test (tools/qemu_test.py), USB keyboard
 #   make verify   unit tests, boot test with coverage, traceability report (cert/)
 #   make test-ps2 the same test typing on the PS/2 keyboard
@@ -473,8 +473,8 @@ test-config:
 	python3 tools/test_genconfig.py
 	$(MAKE) BUILD=build/config-test $(TEST_CONFIG) test-only GROUPS=config_static
 
-# Safe mode asked for by the command line file instead of the S key (which
-# `make test` presses): a build with SAFE=1 booted through the safe_cmdline
+# Safe mode asked for by the command line file instead of Shift (which
+# `make test` holds): a build with SAFE=1 booted through the safe_cmdline
 # checks of the boot test.
 .PHONY: test-safe
 test-safe:

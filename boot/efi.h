@@ -49,6 +49,30 @@ typedef struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
     void *WaitForKey;
 } EFI_SIMPLE_TEXT_INPUT_PROTOCOL;
 
+// Keys with the state of Shift, Ctrl and Alt. KeyState is filled in even when
+// no key is waiting (EFI_NOT_READY), on firmware that follows UEFI 2.3.1 here.
+#define EFI_SHIFT_STATE_VALID   0x80000000u
+#define EFI_RIGHT_SHIFT_PRESSED 0x00000001u
+#define EFI_LEFT_SHIFT_PRESSED  0x00000002u
+#define EFI_TOGGLE_STATE_VALID  0x80
+#define EFI_KEY_STATE_EXPOSED   0x40 // report a modifier pressed on its own as a key
+
+typedef struct {
+    EFI_INPUT_KEY Key;
+    struct {
+        uint32_t KeyShiftState;
+        uint8_t KeyToggleState;
+    } KeyState;
+} EFI_KEY_DATA;
+
+typedef struct EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL {
+    void *Reset;
+    EFI_STATUS (*ReadKeyStrokeEx)(struct EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *, EFI_KEY_DATA *);
+    void *WaitForKeyEx;
+    EFI_STATUS (*SetState)(struct EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *, uint8_t *KeyToggleState);
+    void *RegisterKeyNotify, *UnregisterKeyNotify;
+} EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL;
+
 // --- memory ----------------------------------------------------------------
 
 typedef enum {
@@ -221,6 +245,8 @@ typedef struct EFI_GRAPHICS_OUTPUT_PROTOCOL {
     {0x5b1b31a1, 0x9562, 0x11d2, {0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
 #define EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID \
     {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
+#define EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL_GUID \
+    {0xdd9e7534, 0x7762, 0x4698, {0x8c, 0x14, 0xf5, 0x85, 0x17, 0xa6, 0x25, 0xaa}}
 #define EFI_FILE_INFO_GUID \
     {0x09576e92, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
 #define EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID \

@@ -117,7 +117,7 @@ def die_with_parent():
 class Machine:
     """One QEMU run: serial log in a file, keyboard through QMP."""
 
-    def __init__(self, qemu, out, name, coverage=False, boot_key=None):
+    def __init__(self, qemu, out, name, coverage=False, boot_hold=None):
         self.coverage = coverage
         self.current = "boots to the shell prompt"
         self.log = os.path.join(out, f"{name}.log")
@@ -135,20 +135,23 @@ class Machine:
                 break
             time.sleep(0.1)
         self.qmp = QMP(sock)
-        if boot_key:
-            self.press_at_boot(boot_key)
+        if boot_hold:
+            self.hold_at_boot(boot_hold)
         self.pos = wait_for(self.log, "exs:/$ ", 0, timeout=60)
 
-    def press_at_boot(self, key):
-        """Presses a key at the loader's prompt, again and again until the
-        loader has seen it or starts the kernel."""
-        wait_for(self.log, "exs-boot: press S", 0, timeout=60)
-        for _ in range(100):
+    def hold_at_boot(self, key):
+        """Holds a key down from the moment the firmware starts the loader
+        until the loader has seen it or starts the kernel."""
+        wait_for(self.log, "BdsDxe: starting", 0, timeout=60)
+        event = {"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": key}}}
+        for _ in range(300):
             log = read_log(self.log)
-            if "exs-boot: S pressed" in log or "exs-boot: starting kernel" in log:
+            if "starting in safe mode" in log or "exs-boot: starting kernel" in log:
                 break
-            self.qmp.cmd("send-key", keys=[{"type": "qcode", "data": key}])
-            time.sleep(0.1)
+            self.qmp.cmd("input-send-event", events=[event])  # again: the firmware may not have been listening yet
+            time.sleep(0.05)
+        event["data"]["down"] = False
+        self.qmp.cmd("input-send-event", events=[event])
 
     def run(self, checks, passed):
         for check in checks:
@@ -829,13 +832,13 @@ SAFE_PREPARE = [
 
 
 def safe_mode(m, out, passed):
-    """A boot with S pressed at the loader's prompt, on a data disk that has
+    """A boot with Shift held while the loader runs, on a data disk that has
     packages and settings (SAFE_PREPARE): none of them are used, the disk is
     at /mnt/usr to be repaired, and the desktop starts with its defaults."""
     log = read_log(m.log)
-    assert "exs-boot: S pressed, starting in safe mode" in log, "the loader did not see the S key"
+    assert "exs-boot: Shift held, starting in safe mode" in log, "the loader did not see Shift held"
     assert "Safe mode. Installed packages" in log, "init did not announce safe mode"
-    passed.append("S at the loader's prompt starts safe mode")
+    passed.append("holding Shift at boot starts safe mode")
     m.run([
         ("cat /dev/cmdline\n", "\nsafe\n", "the kernel command line is in /dev/cmdline"),
         ("echo $PATH $EXS_SAFE\n", "\n/bin 1\n", None),
@@ -909,7 +912,7 @@ def main():
             m.run(SAFE_INSTALL + SAFE_PREPARE, passed)
         finally:
             m.stop()
-        m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_key="s")
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_hold="shift")
         try:
             safe_mode(m, args.out, passed)
         finally:
@@ -969,7 +972,7 @@ def main():
         m.run(AFTER_REBOOT + SAFE_PREPARE, passed)
     finally:
         m.stop()
-    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_key="s")
+    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_hold="shift")
     try:
         safe_mode(m, args.out, passed)
     finally:
