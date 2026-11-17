@@ -3,7 +3,8 @@
 // Loads \kernel.elf from the boot volume, sets up a framebuffer, builds the
 // kernel's initial page tables, exits boot services and jumps to the kernel.
 // The kernel command line is the first line of \cmdline, if that file is
-// there, with "safe" added when Shift is held while it loads (safe mode).
+// there, with "safe" added when Shift is held while it loads (safe mode) and
+// "text" when Ctrl is (the text console instead of the desktop).
 // See include/bootinfo.h for the memory layout handed to the kernel.
 #include "efi.h"
 #include "../include/bootinfo.h"
@@ -196,15 +197,23 @@ static void cmdline_add(char *cmdline, const char *word) {
     memcpy(cmdline + n, word, w + 1);
 }
 
-// Safe mode is asked for by holding Shift while exs starts. The firmware
-// tells us which modifier keys are down with every read of the keyboard, key
-// or no key, so the loader looks a few times while it loads the kernel and
-// never has to wait. Firmware that does not say (no extended keyboard
-// protocol, or one that never marks the Shift state valid) gets a prompt and
-// a second to press S instead.
+// Safe mode is asked for by holding Shift while exs starts, and the text
+// console instead of the desktop by holding Ctrl (both: safe mode on the text
+// console). The firmware tells us which modifier keys are down with every
+// read of the keyboard, key or no key, so the loader looks a few times while
+// it loads the kernel and never has to wait. Firmware that does not say (no
+// extended keyboard protocol, or one that never marks the Shift state valid)
+// gets a prompt and a second to press S or T instead.
 static EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *keys_ex;
-static int shift_known; // the firmware reports the state of Shift
-static int safe_asked;  // Shift was down, or S was typed
+static int shift_known;        // the firmware reports the state of Shift and Ctrl
+static const char *safe_asked; // "Shift held" or "S pressed", 0 when neither
+static const char *text_asked; // "Ctrl held" or "T pressed", 0 when neither
+
+// A typed key: S asks for safe mode and T for the text console.
+static void key_typed(uint16_t ch) {
+    if ((ch == 's' || ch == 'S') && !safe_asked) safe_asked = "S pressed";
+    if ((ch == 't' || ch == 'T') && !text_asked) text_asked = "T pressed";
+}
 
 static void keys_init(void) {
     EFI_GUID ex_guid = EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL_GUID;
@@ -226,30 +235,35 @@ static void keys_poll(void) {
             uint32_t shift = k.KeyState.KeyShiftState;
             if (shift & EFI_SHIFT_STATE_VALID) {
                 shift_known = 1;
-                if (shift & (EFI_LEFT_SHIFT_PRESSED | EFI_RIGHT_SHIFT_PRESSED)) safe_asked = 1;
+                if (shift & (EFI_LEFT_SHIFT_PRESSED | EFI_RIGHT_SHIFT_PRESSED)) safe_asked = "Shift held";
+                if (shift & (EFI_LEFT_CONTROL_PRESSED | EFI_RIGHT_CONTROL_PRESSED)) text_asked = "Ctrl held";
             }
             if (EFI_ERROR(st)) break;
-            if (k.Key.UnicodeChar == 's' || k.Key.UnicodeChar == 'S') safe_asked = 1;
+            key_typed(k.Key.UnicodeChar);
         }
     } else if (ST->ConIn) {
         EFI_INPUT_KEY key;
         for (int n = 0; n < 64 && !EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, &key)); n++)
-            if (key.UnicodeChar == 's' || key.UnicodeChar == 'S') safe_asked = 1;
+            key_typed(key.UnicodeChar);
     }
 }
 
-// The last look before the kernel starts. Returns what asked for safe mode
-// ("Shift held" or "S pressed"), or 0 for a normal boot.
-#define SAFE_KEY_WAIT_MS 1000
-static const char *safe_mode_asked(void) {
+// The last look before the kernel starts; safe_asked and text_asked then say
+// what was asked for. Where the firmware does not report held keys, this is
+// the prompt and the wait for S and T: after one of the two there is a little
+// longer for the other, so that both can be asked for without holding up a
+// boot with one.
+#define BOOT_KEY_WAIT_MS 1000
+#define BOOT_KEY_MORE_MS 300
+static void keys_last_look(void) {
     keys_poll();
-    if (shift_known) return safe_asked ? "Shift held" : 0;
-    con_puts("exs-boot: press S for safe mode\n");
-    for (int waited = 0; !safe_asked && waited < SAFE_KEY_WAIT_MS; waited += 10) {
+    if (shift_known) return;
+    con_puts("exs-boot: press S for safe mode, T for the text console\n");
+    for (int left = BOOT_KEY_WAIT_MS; left > 0 && !(safe_asked && text_asked); left -= 10) {
+        if ((safe_asked || text_asked) && left > BOOT_KEY_MORE_MS) left = BOOT_KEY_MORE_MS;
         BS->Stall(10 * 1000);
         keys_poll();
     }
-    return safe_asked ? "S pressed" : 0;
 }
 
 // --- framebuffer -------------------------------------------------------------
@@ -470,7 +484,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     BS->SetWatchdogTimer(0, 0, 0, 0);
     ST->ConOut->ClearScreen(ST->ConOut);
     keys_init();
-    con_puts("exs-boot: hold Shift for safe mode\n");
+    con_puts("exs-boot: hold Shift for safe mode, Ctrl for the text console\n");
     con_puts("exs-boot: loading \\kernel.elf\n");
     keys_poll();
 
@@ -490,12 +504,18 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     bi->initrd_size = initrd_size;
     bi->magic = BOOT_MAGIC;
     read_cmdline(image, bi->cmdline);
-    const char *asked = safe_mode_asked();
-    if (asked) {
+    keys_last_look();
+    if (safe_asked) {
         cmdline_add(bi->cmdline, "safe");
         con_puts("exs-boot: ");
-        con_puts(asked);
+        con_puts(safe_asked);
         con_puts(", starting in safe mode\n");
+    }
+    if (text_asked) {
+        cmdline_add(bi->cmdline, "text");
+        con_puts("exs-boot: ");
+        con_puts(text_asked);
+        con_puts(", starting on the text console\n");
     }
     setup_framebuffer(&bi->fb);
     bi->rsdp_phys = find_rsdp();

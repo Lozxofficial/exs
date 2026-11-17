@@ -2,10 +2,12 @@
 # OVMF firmware, python3 and mtools.
 #
 #   make          build build/esp (EFI/BOOT/BOOTX64.EFI + kernel.elf)
-#   make run      boot in QEMU with a window, serial log in the terminal
-#   make run-nographic   boot headless, serial only
+#   make run      boot in QEMU with a window, to the desktop; serial log in the terminal
+#   make run-nographic   boot headless to the text console, serial only
 #   make run SAFE=1      boot in safe mode (also: hold Shift while exs starts)
-#   make test     automated boot test (tools/qemu_test.py), USB keyboard
+#   make run TEXT=1      boot to the shell on the text console, not the desktop (also: hold Ctrl)
+#   make test     automated boot test (tools/qemu_test.py), USB keyboard; it holds Ctrl while
+#                 exs starts to work at the shell, and boots once more to the desktop
 #   make verify   unit tests, boot test with coverage, traceability report (cert/)
 #   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
@@ -15,7 +17,7 @@
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
 #   make config   show the /etc files the settings in exs.conf produce
 #   make test-config  tests of the build configuration, and a boot with non-default settings
-#   make test-safe    a boot in safe mode from the command line file
+#   make test-safe    a boot in safe mode on the text console, from the command line file
 #
 # Settings (host name, package repositories, network) are in exs.conf; put your
 # own in local.conf or on the command line: make run PKG_REPOS=http://192.168.1.20:8080
@@ -109,9 +111,10 @@ TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-k
 
 # The kernel command line (include/bootinfo.h), which the loader reads from
 # \cmdline on the boot disk: SAFE=1 puts "safe" there, for safe mode on every
-# boot; CMDLINE="..." gives other words. Without either there is no file.
+# boot, TEXT=1 puts "text" there, for the text console instead of the desktop;
+# CMDLINE="..." gives other words. Without any of them there is no file.
 CMDLINE ?=
-BOOT_CMDLINE := $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe))
+BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
 .PHONY: all run run-nographic test test-ps2 test-only img iso clean check-ovmf kotlin java-test cmdline
 .SECONDARY:
@@ -364,6 +367,8 @@ $(BUILD)/disks/data.img:
 run: all $(BUILD)/ovmf_vars.fd $(BUILD)/disks/data.img
 	$(QEMU) $(QEMU_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/data.img) -serial stdio
 
+# (the text console, which the serial port is part of: the desktop is not)
+run-nographic: TEXT = 1
 run-nographic: all $(BUILD)/ovmf_vars.fd $(BUILD)/disks/data.img
 	$(QEMU) $(QEMU_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/data.img) -nographic
 
@@ -418,8 +423,10 @@ test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FIL
 	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST)
 
 # One boot running only the named check groups: make test-only GROUPS=ipc
+# (TEST_KEYS: the keys it holds while exs starts, Ctrl for the text console)
+TEST_KEYS ?= ctrl
 test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS) $(JAVA_TEST) $(LINUX_TEST)
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS) --boot-hold "$(TEST_KEYS)" $(JAVA_TEST) $(LINUX_TEST)
 
 # --- verification (cert/README.md) ---
 # make verify        everything below, then the traceability matrix and report
@@ -473,12 +480,12 @@ test-config:
 	python3 tools/test_genconfig.py
 	$(MAKE) BUILD=build/config-test $(TEST_CONFIG) test-only GROUPS=config_static
 
-# Safe mode asked for by the command line file instead of Shift (which
-# `make test` holds): a build with SAFE=1 booted through the safe_cmdline
-# checks of the boot test.
+# Safe mode and the text console asked for by the command line file instead
+# of Shift and Ctrl (which `make test` holds): a build with SAFE=1 TEXT=1
+# booted without a key through the safe_cmdline checks of the boot test.
 .PHONY: test-safe
 test-safe:
-	$(MAKE) BUILD=build/safe-test SAFE=1 test-only GROUPS=safe_cmdline
+	$(MAKE) BUILD=build/safe-test SAFE=1 TEXT=1 TEST_KEYS= test-only GROUPS=safe_cmdline
 
 # Tests for the repository server (no QEMU needed).
 .PHONY: test-server
