@@ -237,6 +237,14 @@ checker = "unix.Malloc"
 status = "accepted"
 reason = "the program exits straight after; the memory goes with the process"
 
+[[finding]]
+file = "packages/exfetch/src/exfetch.c"
+function = "gather"
+checker = "unix.cstring.NullArg"
+status = "false-positive"
+reason = "user is getenv(\"USER\") only after the same call returned non-null; otherwise a literal"
+
+
 # Kernel functions with a stack frame over the limit (2048 bytes). Kernel threads have
 # KSTACK_SIZE (32 KiB) and no guard page; max_bytes is the size reviewed.
 
