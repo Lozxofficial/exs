@@ -386,7 +386,8 @@ were installed only as dependencies, and the installed programs shall run."""
 kind = "functional"
 tests = ["pkg installs a package and its dependency", "pkg list marks dependencies",
          "calc (from a package) does arithmetic", "grep (from a package) in a pipeline",
-         "hexdump shows an ELF header"]
+         "hexdump shows an ELF header", "exfetch shows the system and its packages",
+         "exfetch prints the logo beside the facts"]
 
 [[req]]
 id = "HLR-PKG-003"

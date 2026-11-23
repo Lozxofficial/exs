@@ -334,7 +334,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(6 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(7 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -346,6 +346,11 @@ PACKAGES = [
     ("calc 'sqrt(2)'\n", "\n1.414213562\n", "libc math and float printing"),
     ("cat /mnt/sata1p1/notes.txt | grep -n GPT\n", "\n1:a file on a GPT partition\n", "grep (from a package) in a pipeline"),
     ("hexdump -n 4 /bin/sh\n", "7f 45 4c 46", "hexdump shows an ELF header"),
+    ("pkg -y install exfetch\n", "(1/1) installing exfetch 1.0... done", None),
+    ("exfetch -n | grep '^OS'; exfetch -n | grep '^Packages'\n", "OS: exs 0.3.0 x86_64\nPackages: 6 (pkg),",
+     "exfetch shows the system and its packages"),
+    ("exfetch | head -n 2\n", "  .--------------------.   root@exs\n  |    ___ __ __ ___   |   --------\n",
+     "exfetch prints the logo beside the facts"),
     ("pkg owner /usr/bin/grep\n", "belongs to grep", "pkg owner"),
     ("pkg -y install /mnt/nvme0/hello-1.0.pkg\n", "installing hello 1.0... done", "pkg installs a package file"),
     ("hello\n", "(hello 1.0,", None),
@@ -970,7 +975,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(7 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(8 packages)", PACKAGES[0][2])
     passed = RUN["passed"]
     boot_hold = tuple(k for k in args.boot_hold.split(",") if k)
     if args.only == "safe":
