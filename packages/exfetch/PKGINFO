@@ -1,0 +1,4 @@
+name: exfetch
+version: 1.0
+description: Show the exs logo beside facts about the system: OS, kernel, CPU, memory, packages
+depends:

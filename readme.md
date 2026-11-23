@@ -148,8 +148,21 @@ packages/mytool/src/mytool.c  each .c becomes bin/<name>
 packages/mytool/files/...     copied as-is under /usr (share/..., etc.)
 ```
 
-The sample packages are `hello`, `grep`, `hexdump`, `calc`, `fortune` and
-`fortune-data`.
+The sample packages are `hello`, `grep`, `hexdump`, `calc`, `exfetch`,
+`fortune` and `fortune-data`.
+
+`exfetch` shows the exs logo beside facts about the running system: OS,
+kernel, the machine it runs on (bare metal or which hypervisor), uptime,
+installed packages, shell, window manager, desktop theme, terminal, CPU,
+memory and processes. `-n` leaves the logo out and `-m` the colours; the logo
+and labels take the desktop's accent colour.
+
+```sh
+pkg install exfetch
+exfetch
+```
+
+![exfetch in the desktop's terminal](screenshot-exfetch.png)
 
 ### The package server
 
