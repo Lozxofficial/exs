@@ -389,6 +389,10 @@ static int64_t d2l(double d) {
 }
 
 static Object *multi_array(Class *c, int32_t *counts, int dims) {
+    if (dims < 1) { // JVMS 6.5 multianewarray: dimensions must be 1 or more
+        throw_fmt("java/lang/ClassFormatError", "multianewarray with %d dimensions", dims);
+        return 0;
+    }
     for (int i = 0; i < dims; i++)
         if (counts[i] < 0) {
             throw_fmt("java/lang/NegativeArraySizeException", "%d", counts[i]);

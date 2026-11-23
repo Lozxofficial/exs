@@ -16,6 +16,10 @@ with its status. Closed reports stay here as the record.
 | PR-009 | open | review of gunzip during PR-001 | pkg sets no limit on the decompressed size of a package |
 | PR-010 | open | analysis during unit testing | sscanf does not give back the characters of a failed numeric conversion |
 | PR-011 | closed | boot test, while checking the permissions of `/apps/files` | `ls -l` of one file by an absolute path showed no permissions, size or date unless run from `/` |
+| PR-012 | closed | static analysis (`make verify-static`) | sh waited for process ids that were never set when a pipe or fork in a pipeline failed |
+| PR-013 | closed | static analysis | xHCI: a HID report field of size 0 made the driver shift by a negative amount (undefined behaviour) |
+| PR-014 | closed | static analysis | JVM: `multianewarray` with 0 dimensions in a malformed class file read an uninitialised array length |
+| PR-015 | open | static analysis | JVM: a lambda's arguments are read by the count in its descriptor, not yet shown bounded for malformed class files |
 
 ## PR-001: gunzip runs away on truncated input (closed)
 
@@ -107,3 +111,46 @@ in LLR-LIBC-SCAN-003's scope.
 `./<path>`, which for an absolute path is only right in `/`; the failed
 `stat` was not noticed. **Fix:** an absolute path is used as it is
 (`user/bin/ls.c`). The boot test now checks the line.
+
+## PR-012: sh waits for unset process ids (closed)
+
+**Found:** the clang analyzer (`core.CallAndMessage` in `run_pipeline`).
+**Cause:** when `pipe()` or `fork()` failed for command *k* of an *n*-command
+pipeline, the loop stopped, but the shell still called `waitpid` for all *n*
+entries of `pids`, of which *k* to *n*-1 were never set. An indeterminate value
+of 0 or -1 means "any child", so the shell could block on, or reap, an
+unrelated background job; the failed pipe's descriptors were also left open.
+**Effect:** only under process or descriptor exhaustion (HLR-SH-002, HLR-SH-009).
+**Fix:** `user/bin/sh.c` counts the processes it started and waits only for
+those, and closes the pipe when the fork fails. **Verification:** static
+analysis no longer reports it; the pipeline checks of the boot test pass. No
+boot test forces a fork failure yet.
+
+## PR-013: xHCI HID report size 0 (closed)
+
+**Found:** the clang analyzer (`core.BitwiseShift` in `get_bits`).
+**Cause:** `kernel/dev/xhci.c` sign-extends a HID report field with
+`1u << (size - 1)`; the size comes from the device's report descriptor
+(Report Size), and a descriptor giving 0 made the shift count -1.
+**Effect:** undefined behaviour in the kernel from a malformed or hostile USB
+device. **Fix:** fields of size 0 are not sign-extended. **Verification:**
+static analysis; USB keyboard and tablet checks of the boot test pass.
+
+## PR-014: `multianewarray` with 0 dimensions (closed)
+
+**Found:** the clang analyzer (`core.CallAndMessage` in `multi_array`).
+**Cause:** the dimension count is a byte of the instruction; JVMS 6.5 requires
+it to be at least 1, but a malformed class file can give 0, and the JVM then
+used `counts[0]`, which nothing had set, as an array length.
+**Fix:** `java/vm/interp.c` throws `ClassFormatError`. **Verification:**
+static analysis; `make java-test` passes.
+
+## PR-015: lambda argument count (open)
+
+The analyzer reports `lambda_invoke` (`java/vm/indy.c`) reading a slot that
+may not be set. The number of arguments comes from the lambda's method
+descriptor and the caller's stack; for a well-formed class file they agree,
+but nothing has shown that a malformed one cannot make the JVM read past the
+arguments. **Assessment:** the JVM runs programs the user chose to run, as that
+user; deferred until the JVM checks descriptors at link time.
+

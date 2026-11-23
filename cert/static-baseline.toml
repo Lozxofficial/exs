@@ -1,0 +1,259 @@
+# Reviewed static analysis findings (tools/static_check.py, make verify-static).
+#
+# Each [[finding]] is one clang analyzer warning, keyed by file, function and checker
+# (not line, so unrelated edits keep the review valid). status: false-positive (the
+# code is right; reason says why the analyzer is wrong), accepted (real but harmless,
+# with the reason), or open (not yet resolved: listed in problem-reports.md).
+# A finding that is not here fails make verify-static.
+
+[[finding]]
+file = "boot/main.c"
+function = "guid_eq"
+checker = "core.UndefinedBinaryOperatorResult"
+status = "false-positive"
+reason = "the GUIDs come from UEFI tables the firmware filled"
+
+[[finding]]
+file = "kernel/fs/fat.c"
+function = "name_eq"
+checker = "core.uninitialized.Branch"
+status = "false-positive"
+reason = "the names come from read_entry(), filled by memcpy, which the analyzer does not model under -fno-builtin"
+
+[[finding]]
+file = "libc/src/compat.c"
+function = "arc4random"
+checker = "core.uninitialized.UndefReturn"
+status = "false-positive"
+reason = "arc4random_buf() fills v; the kernel fills this through a system call, which the analyzer cannot see"
+
+[[finding]]
+file = "libc/src/printf.c"
+function = "emit_float"
+checker = "core.UndefinedBinaryOperatorResult"
+status = "false-positive"
+reason = "the trailing-zero loop runs only when the buffer holds a '.', so cut never goes below 1"
+
+[[finding]]
+file = "libc/src/scanf.c"
+function = "scan"
+checker = "core.UndefinedBinaryOperatorResult"
+status = "accepted"
+reason = "only reachable with a zero field width (%0s), which C11 7.21.6.2p3 does not allow"
+
+[[finding]]
+file = "libc/src/scanf.c"
+function = "scan"
+checker = "core.CallAndMessage"
+status = "accepted"
+reason = "only reachable with a zero field width (%0s), which C11 7.21.6.2p3 does not allow"
+
+[[finding]]
+file = "libc/src/stdlib.c"
+function = "setenv"
+checker = "unix.Malloc"
+status = "accepted"
+reason = "deliberate: environ may hold the old string statically, so it is never freed (comment in the code)"
+
+[[finding]]
+file = "libc/src/string.c"
+function = "strspn"
+checker = "core.NullDereference"
+status = "false-positive"
+reason = "needs a null s, which the C standard makes undefined; analyzer guesses a null from strchr's contract"
+
+[[finding]]
+file = "libc/src/unistd.c"
+function = "gethostname"
+checker = "core.uninitialized.Branch"
+status = "false-positive"
+reason = "the kernel fills this through a system call, which the analyzer cannot see"
+
+[[finding]]
+file = "libc/src/unistd.c"
+function = "gettimeofday"
+checker = "core.uninitialized.Assign"
+status = "false-positive"
+reason = "the kernel fills this through a system call, which the analyzer cannot see"
+
+[[finding]]
+file = "libc/src/unistd.c"
+function = "signal"
+checker = "core.uninitialized.UndefReturn"
+status = "false-positive"
+reason = "the kernel fills this through a system call, which the analyzer cannot see"
+
+[[finding]]
+file = "user/bin/crash.c"
+function = "main"
+checker = "core.NullDereference"
+status = "accepted"
+reason = "deliberate: crash exists to fault, for the boot test of HLR-PROC robustness"
+
+[[finding]]
+file = "user/bin/diff.c"
+function = "main"
+checker = "unix.Malloc"
+status = "accepted"
+reason = "the program exits straight after; the memory goes with the process"
+
+[[finding]]
+file = "user/bin/protecttest.c"
+function = "main"
+checker = "core.UndefinedBinaryOperatorResult"
+status = "false-positive"
+reason = "fingerprint() fills size and sum whenever it succeeds, and works() records the failure otherwise"
+
+[[finding]]
+file = "user/bin/sh.c"
+function = "tokenize"
+checker = "core.UndefinedBinaryOperatorResult"
+status = "false-positive"
+reason = "r always points into the NUL-terminated line"
+
+[[finding]]
+file = "user/bin/sh.c"
+function = "main"
+checker = "core.StackAddressEscape"
+status = "accepted"
+reason = "main never returns while the line editor uses prompt; ed only lives inside edit_line()"
+
+[[finding]]
+file = "user/bin/uniq.c"
+function = "main"
+checker = "unix.Malloc"
+status = "accepted"
+reason = "the program exits straight after; the memory goes with the process"
+
+[[finding]]
+file = "user/bin/xargs.c"
+function = "main"
+checker = "unix.Malloc"
+status = "accepted"
+reason = "the program exits straight after; the memory goes with the process"
+
+[[finding]]
+file = "user/pkg/main.c"
+function = "free_pkg"
+checker = "core.NullDereference"
+status = "false-positive"
+reason = "nfiles is nonzero only after files was allocated"
+
+[[finding]]
+file = "desktop/apps/calendar.c"
+function = "days_in"
+checker = "core.uninitialized.UndefReturn"
+status = "false-positive"
+reason = "month is kept in 0..11 by every caller"
+
+[[finding]]
+file = "desktop/apps/paint.c"
+function = "open_ppm"
+checker = "deadcode.DeadStores"
+status = "accepted"
+reason = "harmless dead store while parsing the PPM header"
+
+[[finding]]
+file = "desktop/exsd/launcher.c"
+function = "find"
+checker = "core.UndefinedBinaryOperatorResult"
+status = "false-positive"
+reason = "needle is the lower-cased query, NUL-terminated by its caller"
+
+[[finding]]
+file = "desktop/exsd/menu.c"
+function = "menu_key"
+checker = "deadcode.DeadStores"
+status = "accepted"
+reason = "harmless dead store"
+
+[[finding]]
+file = "ui/src/widget.c"
+function = "ui_widget_destroy"
+checker = "unix.Malloc"
+status = "false-positive"
+reason = "unlink_child() takes the child off its parent's list before it is freed, so the loop reads the next child"
+
+[[finding]]
+file = "ui/src/widget.c"
+function = "ui_box_clear"
+checker = "unix.Malloc"
+status = "false-positive"
+reason = "same as ui_widget_destroy"
+
+[[finding]]
+file = "packages/calc/src/calc.c"
+function = "main"
+checker = "core.StackAddressEscape"
+status = "accepted"
+reason = "p is the parser's cursor into the current line and is not used after main returns"
+
+[[finding]]
+file = "packages/fortune/src/fortune.c"
+function = "main"
+checker = "unix.Malloc"
+status = "accepted"
+reason = "the program exits straight after; the memory goes with the process"
+
+[[finding]]
+file = "java/vm/indy.c"
+function = "buf_add"
+checker = "unix.cstring.NullArg"
+status = "false-positive"
+reason = "xrealloc never returns null (it exits on failure)"
+
+[[finding]]
+file = "java/vm/indy.c"
+function = "lambda_invoke"
+checker = "core.uninitialized.Assign"
+status = "open"
+reason = "the argument count comes from the method descriptor; not yet shown that a malformed descriptor cannot read past args"
+
+[[finding]]
+file = "java/vm/interp.c"
+function = "run"
+checker = "core.NullDereference"
+status = "false-positive"
+reason = "the resolver returns null only with an exception pending, and CHECK() leaves before the dereference"
+
+[[finding]]
+file = "java/vm/loader.c"
+function = "resolve_method"
+checker = "core.NullDereference"
+status = "false-positive"
+reason = "c is null only for a class that failed to load, which the callers check first"
+
+[[finding]]
+file = "java/vm/main.c"
+function = "manifest_main_class"
+checker = "unix.Malloc"
+status = "accepted"
+reason = "the program exits straight after; the memory goes with the process"
+
+[[finding]]
+file = "java/vm/main.c"
+function = "main"
+checker = "unix.Malloc"
+status = "accepted"
+reason = "the program exits straight after; the memory goes with the process"
+
+# Kernel functions with a stack frame over the limit (2048 bytes). Kernel threads have
+# KSTACK_SIZE (32 KiB) and no guard page; max_bytes is the size reviewed.
+
+[[frame]]
+file = "kernel/proc/elf.c"
+function = "elf_load"
+max_bytes = 4608
+reason = "called from execve at shallow depth; the ELF and program headers are read into the frame"
+
+[[frame]]
+file = "kernel/proc/syscall.c"
+function = "do_poll"
+max_bytes = 2304
+reason = "poll's pollfd copy; a system call entry point, so it sits at the bottom of the stack"
+
+[[frame]]
+file = "kernel/proc/syscall.c"
+function = "sys_renameat"
+max_bytes = 2304
+reason = "two PATH_MAX path buffers; a system call entry point"

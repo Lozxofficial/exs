@@ -315,7 +315,8 @@ static int32_t get_bits(const uint8_t *r, int len, int off, int size, bool sign)
         if (bit / 8 >= len) break;
         v |= (uint32_t)((r[bit / 8] >> (bit % 8)) & 1) << i;
     }
-    if (sign && size < 32 && (v & (1u << (size - 1)))) v |= ~0u << size;
+    // size 0 (a malformed report descriptor) has no sign bit to extend
+    if (sign && size > 0 && size < 32 && (v & (1u << (size - 1)))) v |= ~0u << size;
     return (int32_t)v;
 }
 

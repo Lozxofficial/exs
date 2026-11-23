@@ -164,6 +164,7 @@ def build(args):
     cov_all = load_json(os.path.join(args.results, "coverage", "summary.json"))
     cov_sys = load_json(os.path.join(args.results, "system", "coverage", "summary.json"))
     cov_unit = load_json(os.path.join(args.results, "unit", "coverage", "summary.json"))
+    static = load_json(os.path.join(args.results, "static", "results.json"))
     funcs = load_json(os.path.join(args.results, "coverage", "functions.json")) or \
         load_json(os.path.join(args.results, "unit", "coverage", "functions.json")) or {}
 
@@ -274,6 +275,7 @@ def build(args):
         "untraced_code": untraced_code,
         "coverage": {"combined": cov_all, "system": cov_sys, "unit": cov_unit},
         "system_run_only": ran_only,
+        "static": static,
     }
 
 
@@ -315,6 +317,18 @@ def summary_md(t, dal):
         lines.append("")
         lines.append(f"{len(t['untraced_code'])} functions in LLR-covered files are named by no LLR "
                      "(listed in the report).")
+    st = t.get("static")
+    lines.append("")
+    if st:
+        by = {}
+        for f in st["findings"]:
+            by[f["status"]] = by.get(f["status"], 0) + 1
+        nf = sum(fr["status"] == "new" for fr in st["frames"])
+        lines.append(f"Static analysis (make verify-static): {st['files']} C files, {len(st['findings'])} analyzer findings ("
+                     + (", ".join(f"{v} {k}" for k, v in sorted(by.items())) or "none")
+                     + f"); {len(st['frames'])} kernel stack frames over {st['frame_limit']} bytes, {nf} not reviewed.")
+    else:
+        lines.append("Static analysis: not run (make verify-static).")
     return "\n".join(lines) + "\n"
 
 
