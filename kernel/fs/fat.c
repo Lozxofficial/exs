@@ -427,7 +427,7 @@ static int64_t fat_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off)
         }
         done += chunk;
         if (!err && done < len && (off + done) % fs->cluster_bytes == 0) {
-            uint32_t next;
+            uint32_t next = 0;
             err = fat_get(fs, c, &next);
             if (!err && is_eoc(fs, next)) err = -EIO;
             c = next;
@@ -759,7 +759,7 @@ static int fat_rename(struct vnode *odirvn, const char *oname, struct vnode *ndi
     struct fatfs *fs = odir->fs;
     if (ndir->fs != fs) return -EXDEV;
     uint64_t f = spin_lock(&fs->lock);
-    struct found src, dst, added;
+    struct found src = {0}, dst, added; // src is read below even when find() failed
     int err = find(odir, oname, &src);
     if (err == 0) err = -ENOENT;
     if (err > 0) err = 0;

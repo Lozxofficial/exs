@@ -8,7 +8,7 @@
 #   make run TEXT=1      boot to the shell on the text console, not the desktop (also: hold Ctrl)
 #   make test     automated boot test (tools/qemu_test.py), USB keyboard; it holds Ctrl while
 #                 exs starts to work at the shell, and boots once more to the desktop
-#   make verify   unit tests, boot test with coverage, traceability report (cert/)
+#   make verify   unit tests, boot test with coverage, static analysis, traceability report (cert/)
 #   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /apps or /bin
@@ -433,13 +433,19 @@ test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FI
 # make verify-unit   host unit tests of libc, pkg and kernel code, with coverage
 #                    (and a check of the coverage tools against LLVM's runtime)
 # make verify-system the boot test on a COVERAGE=1 build, with coverage
+# make verify-static the clang static analyzer on every C file and the kernel's
+#                    stack frames, against the reviewed findings in cert/static-baseline.toml
 VERIFY := build/verify
 
-.PHONY: verify verify-unit verify-system verify-report
+.PHONY: verify verify-unit verify-system verify-report verify-static
 verify:
 	$(MAKE) verify-unit
 	$(MAKE) COVERAGE=1 verify-system
+	$(MAKE) verify-static
 	$(MAKE) verify-report
+
+verify-static:
+	python3 tools/static_check.py --clang $(CC) --baseline cert/static-baseline.toml --out $(VERIFY)/static
 
 verify-unit:
 	python3 tools/test_covtools.py $(VERIFY)/covtools

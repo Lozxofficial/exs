@@ -35,6 +35,7 @@ level. We work to **DAL C** ("major" failure condition), because:
 make verify          # all of it, a few minutes
 make verify-unit     # host unit tests only (no QEMU), seconds
 make COVERAGE=1 verify-system   # the boot test on an instrumented build
+make verify-static   # clang static analyzer on all C code, kernel stack frames
 make verify-report   # trace + report from whatever has run
 ```
 
@@ -55,7 +56,13 @@ make verify-report   # trace + report from whatever has run
    coverage for unit, system and combined, per file, with an annotated HTML
    view of every line (`build/verify/*/coverage/html`). Programs that never
    ran count as uncovered.
-4. **Trace and report** (`tools/trace.py`): joins requirements, tests,
+4. **Static analysis** (`tools/static_check.py`): the clang static analyzer
+   on every C file exs builds, each with the flags of its part of the build,
+   and the stack frame of every kernel function (`-fstack-usage`). Each
+   finding must be in [static-baseline.toml](static-baseline.toml), reviewed
+   as a false positive, accepted with a reason, or open with a problem
+   report; anything new fails the run. Results: `build/verify/static/results.json`.
+5. **Trace and report** (`tools/trace.py`): joins requirements, tests,
    results, code and coverage into `build/verify/report/index.html`. It fails
    when a test names a requirement that does not exist, a requirement names a
    check that does not exist, a requirement points at code that does not
@@ -79,6 +86,7 @@ other).
 | [requirements/llr.toml](requirements/llr.toml) | Low-level requirements (11.10, part) |
 | `tests/unit`, `tools/qemu_test.py` | Verification cases and procedures (11.13) |
 | `build/verify/report` (generated), [records/](records/) | Verification results and trace data (11.14, 11.21) |
+| [static-baseline.toml](static-baseline.toml) | Reviewed static analysis findings (part of 11.14) |
 | [problem-reports.md](problem-reports.md) | Problem reports (11.17) |
 | [gap-analysis.md](gap-analysis.md) | Compliance status against Annex A |
 
@@ -90,3 +98,5 @@ other).
 - New unit tests name their LLRs: `TEST(name, "LLR-LIBC-STR-004")`.
 - Something found by a test that is not fixed straight away gets an entry in
   `problem-reports.md`.
+- A new static analysis finding is fixed, or added to `static-baseline.toml`
+  with its status and reason (an open one also gets a problem report).

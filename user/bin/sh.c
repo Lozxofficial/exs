@@ -601,7 +601,7 @@ static void run_pipeline(struct cmd *cmds, int n) {
     if (n == 1 && cmds[0].argc && !cmds[0].in && !cmds[0].out && !cmds[0].err && builtin(&cmds[0])) return;
     fflush(stdout);
     pid_t pids[16], pgid = 0;
-    int prev_read = -1;
+    int prev_read = -1, started = 0; // a failed pipe or fork stops the pipeline: wait only for what ran
     for (int i = 0; i < n; i++) {
         int fds[2] = {-1, -1};
         if (i + 1 < n && pipe(fds) < 0) {
@@ -613,6 +613,7 @@ static void run_pipeline(struct cmd *cmds, int n) {
         if (pid < 0) {
             perror("sh: fork");
             last_status = 1;
+            if (fds[0] >= 0) close(fds[0]), close(fds[1]);
             break;
         }
         if (pid == 0) {
@@ -638,7 +639,7 @@ static void run_pipeline(struct cmd *cmds, int n) {
             fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));
             _exit(126);
         }
-        pids[i] = pid;
+        pids[started++] = pid;
         if (job_control) {
             if (!pgid) pgid = pid;
             setpgid(pid, pgid); // the child does it too: whichever runs first
@@ -649,10 +650,10 @@ static void run_pipeline(struct cmd *cmds, int n) {
     }
     if (prev_read >= 0) close(prev_read);
     if (job_control && pgid) tcsetpgrp(0, pgid);
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < started; i++) {
         int status = 0;
         if (waitpid(pids[i], &status, 0) < 0) continue;
-        if (i + 1 < n) continue;
+        if (i + 1 < n) continue; // also when the pipeline stopped early: last_status stays 1
         if (WIFEXITED(status)) {
             last_status = WEXITSTATUS(status);
         } else {
