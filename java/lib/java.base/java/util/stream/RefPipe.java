@@ -200,6 +200,45 @@ final class RefPipe<T> implements Stream<T> {
         }).mapToDouble(Double::doubleValue);
     }
 
+    // Pulls elements through the gatherer's integrator until it has pushed
+    // something (or wants no more), then its finisher at the end.
+    public <R> Stream<R> gather(Gatherer<? super T, ?, R> gatherer) {
+        Objects.requireNonNull(gatherer);
+        return gatherWith(gatherer);
+    }
+
+    private <A, R> Stream<R> gatherWith(Gatherer<? super T, A, R> gatherer) {
+        Iterator<T> up = take();
+        A state = gatherer.initializer().get();
+        Gatherer.Integrator<A, ? super T, R> integrator = gatherer.integrator();
+        java.util.ArrayDeque<Object> out = new java.util.ArrayDeque<>();
+        Object nul = new Object(); // stands for a pushed null in the queue
+        Gatherer.Downstream<R> down = r -> {
+            out.add(r == null ? nul : r);
+            return true;
+        };
+        return chain(new Ahead<R>() {
+            boolean upDone, finished;
+
+            @SuppressWarnings("unchecked")
+            boolean compute() {
+                while (out.isEmpty()) {
+                    if (finished) return false;
+                    if (!upDone && up.hasNext()) {
+                        if (!integrator.integrate(state, up.next(), down)) upDone = true;
+                    } else {
+                        upDone = true;
+                        finished = true;
+                        gatherer.finisher().accept(state, down);
+                    }
+                }
+                Object o = out.poll();
+                item = o == nul ? null : (R) o;
+                return true;
+            }
+        });
+    }
+
     public <R> Stream<R> mapMulti(BiConsumer<? super T, ? super Consumer<R>> mapper) {
         Objects.requireNonNull(mapper);
         return flatMap(t -> {

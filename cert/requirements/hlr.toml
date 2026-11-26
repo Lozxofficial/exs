@@ -778,12 +778,14 @@ note = "These checks run only when the Kotlin samples are built (make kotlin)."
 [[req]]
 id = "HLR-JAVA-001"
 title = "Java programs"
-text = """pkg install java shall install a Java 21 runtime (java/vm, java/lib) whose java command
-runs class files and jars compiled for Java 21 and earlier, and such programs using the
-language (records, sealed types, pattern switches, lambdas, text blocks) and the class
+text = """pkg install java shall install a Java 25 runtime (java/vm, java/lib) whose java command
+runs class files and jars compiled for any release from Java 8 to Java 25 (the Java 25
+launch protocol included: a main method may be an instance method or take no arguments),
+and such programs using the language (records, sealed types, pattern switches, lambdas,
+text blocks, unnamed variables, statements before super(), compact source files) and the class
 library it provides (collections, streams, Formatter, regular expressions, Scanner,
-BigInteger and BigDecimal, files and standard input) shall print what they print on the
-JDK, uncaught exceptions included."""
+BigInteger and BigDecimal, files and standard input, IO, stream gatherers) shall print
+what they print on the JDK, uncaught exceptions included."""
 kind = "functional"
 tests = ["pkg installs Java", "java -version", "a Java 21 program runs on exs",
          "Java: records, var and streams print what the JDK prints",
@@ -791,11 +793,18 @@ tests = ["pkg installs Java", "java -version", "a Java 21 program runs on exs",
          "Java: collections, lambdas and streams",
          "Java: Formatter, regular expressions, Scanner and big numbers",
          "Java: classes, exceptions and garbage collection",
-         "Java: standard input, files and an uncaught exception"]
+         "Java: standard input, files and an uncaught exception",
+         "Java 8 class files: inner classes, enum and string switches, lambdas",
+         "Java 11 class files: private interface methods, nest mates, var",
+         "Java 17 class files: records, sealed types, switch expressions",
+         "Java 25: a compact source file, IO, gatherers, statements before super()"]
 verification = ["make java-test"]
-note = """These checks run when the host has javac 21 or later, which builds the class library.
-make java-test runs the same programs, and one more (Algo), on the host build of the JVM
-and on the JDK and compares their output. One thread only: Thread.start throws
+note = """These checks run when the host has javac 21 or later, which builds the class library;
+the Java 25 program needs javac 25 to compile and is left out with an older one. Each test
+program is compiled for the release its first line names. make java-test runs the same
+programs, and one more (Algo), on the host build of the JVM and on the JDK and compares
+their output, and also compiles Java8.java for every release from 9 to 25 and checks each
+build, so class files of every version from 52 to 69 are run. One thread only: Thread.start throws
 UnsupportedOperationException."""
 
 [[req]]

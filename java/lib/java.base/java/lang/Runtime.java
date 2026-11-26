@@ -43,11 +43,11 @@ public class Runtime {
 
     public static final class Version {
         public int feature() {
-            return 21;
+            return 25;
         }
 
         public String toString() {
-            return "21";
+            return "25";
         }
     }
 }

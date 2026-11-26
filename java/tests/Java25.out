@@ -1,0 +1,20 @@
+Hello from a compact source file
+circle r=3.0
+big circle at x=5.0
+box 6.0
+not a number, 3 shapes
+a;b;
+Base(n=3)
+n=3
+negative: -1
+[[1, 2, 3], [4, 5, 6], [7]]
+[[1, 2, 3], [2, 3, 4], [3, 4, 5], [4, 5, 6], [5, 6, 7]]
+[[1, 2]]
+1234567
+[1, 3, 6, 10, 15, 21, 28]
+[1, 4, 9, 16, 25, 36, 49]
+[2, 4]
+[1, 2] (from an endless stream)
+[3, 2, 1] 1 3 10 ababab
+Name? Hi, Ada! java.version 25, Runtime.version 25, calls 1
+line two then null

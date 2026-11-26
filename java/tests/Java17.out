@@ -1,0 +1,10 @@
+Add[l=Num[v=2], r=Mul[l=Num[v=3], r=Num[v=4]]] = 14
+weekday,weekday,weekend,weekend
+Range[lo=3, hi=10] 7 true true
+bad range: 5 > 1
+{
+  "name": "exs",
+  "java": 17
+}
+2 [1, 2, 3]   x$
+43

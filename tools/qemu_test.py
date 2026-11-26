@@ -404,9 +404,14 @@ def java_program(name, label, args="", stdin=None, timeout=300):
             f"\nsame as JDK: {name}\n", label, timeout)
 
 
+# the Java test programs written for a release newer than 21 (the boot disk has
+# them only when the host's javac can compile for that release)
+JAVA_NEWER = {"Java25": 25}
+
+
 JAVA = [
-    ("pkg -y install java\n", "(1/1) installing java 21.0...", "pkg installs Java"),
-    ("java -version\n", 'java version "21"', "java -version"),
+    ("pkg -y install java\n", "(1/1) installing java 25.0...", "pkg installs Java"),
+    ("java -version\n", 'java version "25"', "java -version"),
     (f"java -cp {JT}/tests.jar Hello there\n", "Hello, there! (3)", "a Java 21 program runs on exs", 120),
     java_program("Hello", "Java: records, var and streams print what the JDK prints"),
     java_program("Lang", "Java: sealed types, pattern switches, text blocks and numbers"),
@@ -414,6 +419,11 @@ JAVA = [
     java_program("Text", "Java: Formatter, regular expressions, Scanner and big numbers"),
     java_program("Objects2", "Java: classes, exceptions and garbage collection"),
     java_program("Io", "Java: standard input, files and an uncaught exception", stdin=True),
+    java_program("Java8", "Java 8 class files: inner classes, enum and string switches, lambdas"),
+    java_program("Java11", "Java 11 class files: private interface methods, nest mates, var"),
+    java_program("Java17", "Java 17 class files: records, sealed types, switch expressions"),
+    java_program("Java25", "Java 25: a compact source file, IO, gatherers, statements before super()",
+                 stdin=True),
     ("java NoSuchClass\n", "Error: Could not find or load main class NoSuchClass",
      "java reports a missing main class", 60),
 ]
@@ -964,6 +974,8 @@ def main():
     ap.add_argument("--kotlin", action="store_true", help="also run the Kotlin samples (make kotlin)")
     ap.add_argument("--java", action="store_true",
                     help="the repository has the java package; run the Java checks (java-tests on the boot disk)")
+    ap.add_argument("--java-release", type=int, default=21,
+                    help="the newest release the Java test programs on the boot disk were compiled for")
     ap.add_argument("--bins", default="build/pkgbin", help="built package programs (for the network test)")
     ap.add_argument("--linux", help="directory of unmodified Linux programs on the boot disk (tools/linuxbins.py)")
     ap.add_argument("--results", help="write each check's outcome to this JSON file")
@@ -976,6 +988,8 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     if args.java:
         PACKAGES[0] = ("pkg repos\n", "(8 packages)", PACKAGES[0][2])
+        JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
+                                               and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
     boot_hold = tuple(k for k in args.boot_hold.split(",") if k)
     if args.only == "safe":

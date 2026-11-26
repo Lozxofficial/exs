@@ -1,4 +1,4 @@
 name: java
-version: 21.0
-description: Java 21: exs's JVM and class library (java Hello, java -jar app.jar)
+version: 25.0
+description: Java 8 to 25: exs's JVM and class library (java Hello, java -jar app.jar)
 depends:

@@ -469,7 +469,8 @@ then the system with them.
 
 ### Java
 
-exs has its own Java 21 runtime: `pkg install java`, then
+exs has its own Java runtime, which runs programs compiled for any release
+from Java 8 to Java 25: `pkg install java`, then
 
 ```
 exs:/$ java Hello            # Hello.class in the current directory
@@ -477,20 +478,31 @@ exs:/$ java -cp app.jar:lib com.example.Main
 exs:/$ java -jar app.jar     # runs the manifest's Main-Class
 ```
 
-Compile on any machine with `javac --release 21` (or earlier releases) and
-copy the class files or jar over. It is not the JDK but a JVM written for exs
+Compile on any machine with `javac --release N` for any N from 8 to 25 (an old
+JDK's own javac works too) and copy the class files or jar over. One `java`
+runs them all, the way JDK 25 runs a Java 8 jar, so there is nothing to switch
+between. It is not the JDK but a JVM written for exs
 (`java/vm/`, about 5,000 lines of C) and a compact class library written in
 Java (`java/lib/`). Programs using the language and these parts of the library
 print what they print on the JDK, to the digit:
 
 - The language: records, sealed types, pattern matching in `switch` and
   `instanceof`, enums, lambdas and method references, text blocks, `var`,
-  generics, inner, local and anonymous classes, try-with-resources.
+  generics, inner, local and anonymous classes, try-with-resources, and from
+  Java 22 to 25 unnamed variables (`_`), statements before `super()`, module
+  imports and compact source files: a file with just `void main() { ... }`,
+  run with the Java 25 launch protocol (an instance `main`, or one without
+  `String[]`).
+- What javac makes for older releases: Java 8's `StringBuilder` concatenation,
+  synthetic accessors and `$SwitchMap$` classes, and Java 9 and 10's private
+  interface methods.
 - `java.lang` (strings, boxes, `Math`, `StringBuilder`, exceptions with stack
   traces), `java.util` (the collections with the JDK's iteration order,
   `Formatter`/`printf`, `Scanner`, `Random`, `Optional`, `BitSet`), streams and
-  collectors, `java.util.regex`, `java.math`, `java.io` and `java.nio.file`
-  (files, directories, standard input).
+  collectors and Java 24's gatherers (`Stream.gather`, `Gatherers`),
+  `java.util.regex`, `java.math`, `java.io` and `java.nio.file` (files,
+  directories, standard input), and Java 25's `IO` (`IO.println`,
+  `IO.readln`).
 - Uncaught exceptions and their stack traces, including the JDK's helpful
   `NullPointerException` messages (`Cannot invoke "String.length()" because
   "name" is null`).
@@ -498,17 +510,24 @@ print what they print on the JDK, to the digit:
 The JVM interprets bytecode. It has a mark-and-sweep garbage collector that
 finds roots conservatively, loads classes lazily from directories and jars,
 and implements the `invokedynamic` bootstraps javac uses (string concatenation,
-lambdas, record methods, pattern switches) natively. Options: `-cp`, `-jar`,
+lambdas, record methods, pattern switches, including the primitive type labels
+javac 23 and later use for record components) natively. Options: `-cp`, `-jar`,
 `-D`, `-Xmx` (128 MB by default), `-Xss`, `-verbose:class|gc`, `-version`.
 
 Limits: one thread (`Thread.start` throws `UnsupportedOperationException`);
 `Class` has names, `forName` and type tests but no `Method` or `Field` reflection; no networking, no `java.time`, AWT or
-Swing; interpreted, so programs run several times slower than on the JDK.
+Swing; `Gatherers.mapConcurrent` maps one element at a time; preview features
+(`--enable-preview`) are not supported; interpreted, so programs run several
+times slower than on the JDK.
 
 The class library is compiled by the host's `javac` (JDK 21 or later). Without
-one, the build leaves the `java` package out. `make java-test` runs the
-programs in `java/tests/` on the host build of the JVM and on the JDK and
-compares their output. The boot test runs them on exs as well.
+one, the build leaves the `java` package out. Each program in `java/tests/` is
+compiled for the release its first line names (`// release: 8`, 21 without
+one): `Java8`, `Java11`, `Java17` and `Java25` cover what is new in each, and
+the Java 25 one needs JDK 25 to compile (an older javac leaves it out).
+`make java-test` runs them on the host build of the JVM and on the JDK and
+compares their output, and also compiles `Java8.java` for every release from 9
+to 25 and checks each build. The boot test runs them on exs as well.
 
 Known limits, to address as later steps need them: one CPU core; disk and USB
 I/O are polled; no USB hubs or hot-plug; no USB storage, so on real hardware
