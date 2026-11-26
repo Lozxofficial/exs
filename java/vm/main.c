@@ -37,8 +37,8 @@ static void usage(FILE *f) {
 }
 
 static void version(FILE *f) {
-    fprintf(f, "java version \"21\" 2023-09-19\n"
-               "exs Java Runtime (build 21+exs-%s)\n"
+    fprintf(f, "java version \"25\" 2025-09-16\n"
+               "exs Java Runtime (build 25+exs-%s)\n"
                "exs JVM (build %s, interpreted mode)\n",
             JVM_VERSION, JVM_VERSION);
 }
@@ -229,20 +229,57 @@ int main(int argc, char **argv) {
                 main_class, main_class);
         return 1;
     }
-    Method *m = find_method(c, sym("main"), sym("([Ljava/lang/String;)V"));
-    if (!m || !(m->access & ACC_STATIC)) {
+    // The launch protocol of Java 25 (JEP 512): main(String[]), or else
+    // main(), either static or an instance method (inherited ones too) that
+    // is not private; an instance main runs on a new object made with the
+    // class's constructor that takes no arguments.
+    const char *main_sym = sym("main");
+    Method *m = 0;
+    const char *descs[2] = {sym("([Ljava/lang/String;)V"), sym("()V")};
+    for (int d = 0; d < 2 && !m; d++) {
+        Method *f = resolve_method(c, main_sym, descs[d]);
+        if (f && !(f->access & ACC_PRIVATE) && !(f->access & ACC_ABSTRACT)) m = f;
+    }
+    Method *ctor = 0;
+    if (m && !(m->access & ACC_STATIC)) {
+        ctor = find_method(c, sym("<init>"), sym("()V"));
+        if (!ctor || (ctor->access & ACC_PRIVATE) || (c->access & (ACC_ABSTRACT | ACC_INTERFACE))) {
+            const char *simple = strrchr(name, '/');
+            fprintf(stderr,
+                    "Error: no non-private zero argument constructor found in class %s\n"
+                    "remove private from existing constructor or define as:\n"
+                    "   public %s()\n",
+                    main_class, simple ? simple + 1 : name);
+            return 1;
+        }
+    }
+    if (!m) {
         fprintf(stderr,
                 "Error: Main method not found in class %s, please define the main method as:\n"
                 "   public static void main(String[] args)\n",
                 main_class);
         return 1;
     }
-    Object *args = new_object_array(vm.c_string, argc - i);
-    for (int k = 0; args && k < argc - i; k++) ADATA(args, Object *)[k] = new_string(argv[i + k]);
     int status = 0;
     if (init_class(c)) {
-        Slot a[1] = {{.l = args}};
-        call(m, a);
+        Slot a[2];
+        int n = 0;
+        if (ctor) {
+            Object *o = alloc_object(c);
+            if (o) {
+                a[0].l = o;
+                call(ctor, a);
+                n = 1;
+            }
+        }
+        if (!vm.exc && (!ctor || n)) {
+            if (m->desc == descs[0]) {
+                Object *args = new_object_array(vm.c_string, argc - i);
+                for (int k = 0; args && k < argc - i; k++) ADATA(args, Object *)[k] = new_string(argv[i + k]);
+                a[n++].l = args;
+            }
+            if (!vm.exc) call(m, a);
+        }
     }
     if (vm.exc) {
         print_exception(vm.exc);

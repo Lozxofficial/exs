@@ -42,7 +42,7 @@ struct CallSite {
     // switches: Class mirrors, Strings or Integers (int_labels)
     Object **labels;
     int32_t *int_labels;
-    char *label_kinds; // 'C' class, 'S' string, 'I' integer
+    char *label_kinds; // 'C' class, 'S' string, 'I' integer, 'P' primitive type (int_labels: its letter)
     int nlabels;
     struct CallSite *next;
 };
@@ -269,6 +269,24 @@ CallSite *indy_resolve(Class *c, int index) {
                 cs->int_labels[i] = a->v.i;
                 cs->label_kinds[i] = 'I';
                 break;
+            case CONST_Dynamic: {
+                // javac 23 and later: a primitive type label (a record
+                // component of type double, say), ConstantBootstraps.primitiveClass
+                int kind;
+                const char *ccls, *cname, *cdesc;
+                if (a->a >= c->nbsms) fatal("%s: bad bootstrap method index", c->name);
+                handle_ref(c, c->bsms[a->a].method, &kind, &ccls, &cname, &cdesc);
+                const char *type = c->cp[c->cp[a->b].a].v.utf8;
+                if (!strcmp(ccls, "java/lang/invoke/ConstantBootstraps") && !strcmp(cname, "primitiveClass") &&
+                    strlen(type) == 1 && strchr("ZBCSIJFD", type[0])) {
+                    cs->labels[i] = class_mirror(primitive_class(type[0]));
+                    cs->int_labels[i] = type[0];
+                    cs->label_kinds[i] = 'P';
+                    break;
+                }
+                throw_fmt("java/lang/UnsupportedOperationException", "switch label from %s.%s", ccls, cname);
+                return 0;
+            }
             default:
                 throw_fmt("java/lang/UnsupportedOperationException", "switch label of constant type %d", a->tag);
                 return 0;
@@ -453,6 +471,19 @@ bool indy_invoke(CallSite *cs, Slot **spp) {
     }
     case CS_TYPESWITCH:
     case CS_ENUMSWITCH: {
+        char sel = cs->arg_types[0];
+        if (sel != 'L') {
+            // a primitive selector (javac 23 and later, for record components
+            // of primitive type): a primitive label matches its own type
+            int32_t restart = args[wide(sel) ? 2 : 1].i;
+            r.i = cs->nlabels;
+            for (int i = restart < 0 ? 0 : restart; i < cs->nlabels; i++)
+                if (cs->label_kinds[i] == 'P' && cs->int_labels[i] == sel) {
+                    r.i = i;
+                    break;
+                }
+            break;
+        }
         Object *t = args[0].l;
         int32_t restart = args[1].i;
         if (!t) {

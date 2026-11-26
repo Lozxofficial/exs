@@ -1,0 +1,14 @@
+circle 3.14
+sq 4.0
+12 5
+42
+ababab|pad|pad  |  pad|true|true
+[A, B, C]
+{k=1} [3] [1, 2]
+immutable
+true 1
+[a, b]
+1 3 9 27
+[1, 2, 3] [4, 5, 1]
+nest-3-2.5-c-true-null
+-1 dflt

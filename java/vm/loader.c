@@ -175,7 +175,7 @@ Class *parse_class(const uint8_t *data, size_t len) {
     if (u4(r) != 0xCAFEBABE) fatal("not a class file");
     u2(r); // minor
     int major = u2(r);
-    if (major > 65) fatal("class file version %d is newer than Java 21 (65)", major);
+    if (major > 69) fatal("class file version %d is newer than Java 25 (69)", major);
     Class *c = xcalloc(1, sizeof(Class));
     c->cp_count = u2(r);
     c->cp = xcalloc(c->cp_count, sizeof(CPEntry));

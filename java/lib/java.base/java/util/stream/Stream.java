@@ -38,6 +38,9 @@ public interface Stream<T> extends BaseStream<T, Stream<T>> {
 
     DoubleStream flatMapToDouble(Function<? super T, ? extends DoubleStream> mapper);
 
+    // Java 24 (JEP 485)
+    <R> Stream<R> gather(Gatherer<? super T, ?, R> gatherer);
+
     <R> Stream<R> mapMulti(BiConsumer<? super T, ? super Consumer<R>> mapper);
 
     Stream<T> distinct();

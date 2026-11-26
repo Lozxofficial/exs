@@ -13,7 +13,8 @@
 #   make img      FAT disk image for a USB stick: build/exs.img
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /apps or /bin
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
-#                 JVM and on the JDK, and compare what they print
+#                 JVM and on the JDK, and compare what they print (programs for
+#                 Java 8 to 25; Java8.java is also compiled for every release)
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
 #   make config   show the /etc files the settings in exs.conf produce
 #   make test-config  tests of the build configuration, and a boot with non-default settings
@@ -132,7 +133,10 @@ REPO_INDEX    := $(ESP)/repo/INDEX
 # Java: the `java` package is built from java/ (see "Java" below) when the
 # host has javac 21 or later, and left out of the repository otherwise
 JAVAC      ?= javac
-HAVE_JAVAC := $(shell $(JAVAC) -version 2>&1 | awk '/^javac/ { split($$2, v, "."); if (v[1] + 0 >= 21) print "yes" }')
+# the newest release javac compiles for (25 with JDK 25): the boot test runs
+# the Java test programs written for that release or an earlier one
+JAVAC_RELEASE := $(shell $(JAVAC) -version 2>&1 | awk '/^javac/ { split($$2, v, "."); print v[1] + 0 }')
+HAVE_JAVAC := $(shell [ 0$(JAVAC_RELEASE) -ge 21 ] && echo yes)
 PACKAGES   := $(filter-out $(if $(HAVE_JAVAC),,packages/java),$(wildcard packages/*))
 JVM_OBJS   := $(patsubst %.c,$(BUILD)/%.o,$(wildcard java/vm/*.c)) $(BUILD)/user/pkg/inflate.o
 JAVA_ROOT  := $(BUILD)/pkgbin/java/root
@@ -303,10 +307,12 @@ java-test: $(HOST_JVM) $(JAVA_ROOT)/lib/java/rt.jar
 # `make java-test UPDATE=1`)
 JAVA_TEST_DIR   := $(ESP)/java-tests
 JAVA_TEST_FILES := $(if $(HAVE_JAVAC),$(JAVA_TEST_DIR)/tests.jar)
-JAVA_TEST        = $(if $(HAVE_JAVAC),--java)
-$(JAVA_TEST_DIR)/tests.jar: $(wildcard java/tests/*) tools/mkjar.py
+JAVA_TEST        = $(if $(HAVE_JAVAC),--java --java-release $(JAVAC_RELEASE))
+# each program is compiled for the release its first line names (Java8.java
+# for Java 8, and so on), so the boot test runs class files from Java 8 to 25
+$(JAVA_TEST_DIR)/tests.jar: $(wildcard java/tests/*) tools/mkjar.py tools/java_test.py
 	rm -rf $(BUILD)/java/test-classes $(JAVA_TEST_DIR)
-	$(JAVAC) --release 21 -nowarn -d $(BUILD)/java/test-classes $(wildcard java/tests/*.java)
+	python3 tools/java_test.py --javac $(JAVAC) --compile $(BUILD)/java/test-classes
 	@mkdir -p $(JAVA_TEST_DIR)
 	cp $(wildcard java/tests/*.in java/tests/*.out) $(JAVA_TEST_DIR)/
 	python3 tools/mkjar.py $(BUILD)/java/test-classes $@
