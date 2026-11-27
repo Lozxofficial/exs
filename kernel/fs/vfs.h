@@ -16,9 +16,11 @@
 #define O_APPEND 02000
 #define O_NONBLOCK 04000
 #define O_DIRECTORY 0200000
+#define O_NOFOLLOW 0400000
 #define O_CLOEXEC 02000000
 
-enum vtype { VREG = 1, VDIR, VCHR, VBLK, VFIFO, VSOCK };
+// VLNK: a symbolic link, whose contents (read with ops->read) are its target.
+enum vtype { VREG = 1, VDIR, VCHR, VBLK, VFIFO, VSOCK, VLNK };
 
 // poll() readiness bits (Linux values)
 #define POLLIN 0x001
@@ -97,7 +99,14 @@ int vfs_protect(const char *path);
 // Resolve a path relative to `cwd` (or the root for absolute paths).
 // With want_parent, stop at the parent directory and copy the last component
 // into `last` (which may not exist yet).
+// Symbolic links along the way are followed, and the last one too unless
+// vfs_lookup_nofollow is used (lstat, readlink).
 int vfs_lookup(const char *path, struct vnode *cwd, struct vnode **out);
+int vfs_lookup_nofollow(const char *path, struct vnode *cwd, struct vnode **out);
+// Makes `path` a symbolic link to `target`.
+int vfs_symlink(const char *target, const char *path, struct vnode *cwd);
+// A link's target (not NUL-terminated); returns its length or a negative errno.
+int64_t vfs_readlink(struct vnode *vn, char *buf, uint64_t size);
 int vfs_lookup_parent(const char *path, struct vnode *cwd, struct vnode **parent, char *last);
 
 int vfs_open(const char *path, int flags, struct vnode *cwd, struct file **out);

@@ -28,7 +28,7 @@ static struct vnode *new_vnode(enum vtype type, struct vnode *parent) {
     struct vnode *vn = kzalloc(sizeof(*vn));
     if (!vn) return 0;
     vn->type = type;
-    vn->mode = type == VDIR ? 0755 : 0644;
+    vn->mode = type == VDIR ? 0755 : type == VLNK ? 0777 : 0644;
     vn->ino = vfs_next_ino();
     vn->mtime = time_now();
     vn->ops = type == VDIR ? &ramfs_dir_ops : &ramfs_file_ops;

@@ -22,7 +22,7 @@ processes, from the initrd or from disk.
   mounted at `/mnt/<device>` on boot.
 - Hardware: ACPI, local APIC + IOAPIC, PCI, AHCI (SATA) and NVMe disks with
   GPT/MBR partitions, USB 3 (xHCI) keyboards, PS/2 keyboard, serial console.
-- User space: `init`, `sh`, and `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`,
+- User space: `init`, `sh`, and `ls`, `cat`, `cp`, `mv`, `rm`, `ln -s`, `mkdir`,
   `rmdir`, `touch`, `wc`, `head`, `echo`, `date`, `env`, `ps`, `free`,
   `uptime`, `uname`, `sleep`, `clear`, `true`, `false`, `memtest`, `crash`.
 - More commands: `tail`, `tac`, `sort`, `uniq`, `tr`, `cut`, `nl`, `rev`,
@@ -572,12 +572,46 @@ shell (scripts, traps, background jobs), `ps`, `top`, `free`, `awk`, `sed`,
   starts) makes, as `[tid] number(arguments) = result`, which is how the
   missing calls were found.
 
+**Dynamically linked programs** run too, with their own `ld.so` and shared
+libraries copied from a Linux system: a glibc C program using `dlopen`,
+threads and thread-local storage, a C++ program with `libstdc++`
+(exceptions, RTTI, `std::thread`), and Ubuntu's own `bash` and coreutils `ls`.
+For that:
+
+- **The ELF loader** loads position-independent (`ET_DYN`) programs at
+  `0x555555554000` as Linux does, and for a program with a `PT_INTERP` it
+  loads that interpreter (glibc's `ld-linux-x86-64.so.2`) beside it and starts
+  there, with the full auxiliary vector (`AT_BASE`, `AT_PHDR`, `AT_ENTRY`,
+  `AT_PLATFORM`, `AT_HWCAP`, `AT_EXECFN`...). `ld.so` maps the libraries
+  itself with `mmap`. `kernel/proc/elf.c`.
+- **`#!` scripts** run under the interpreter (and one argument) their first
+  line names.
+- **`mprotect`** really changes page protection (`PROT_NONE` too), which
+  glibc needs for thread stacks' guard pages and `ld.so` for read-only
+  relocations.
+- **Symbolic links** in the root filesystem: `ln -s`, `symlink`, `readlink`,
+  `lstat`, links followed in every part of a path (`ELOOP` after 40), and
+  `ls -l` shows `name -> target`. So a Linux root can be put anywhere and
+  `/lib64` and `/lib` pointed at it:
+
+```
+exs:/$ export R=/mnt/sata0p1/linux/root
+exs:/$ ln -s $R/lib64 /lib64; ln -s $R/lib /lib
+exs:/$ $R/bin/bash -c 'echo $BASH_VERSION'
+5.2.21(1)-release
+```
+
 The boot test runs the host's `busybox` if it is statically linked
 (`BUSYBOX=/path` to pick one; `file $(which busybox)` says which it is) and the
 programs in `tests/linux/`, which it builds with the host's `cc -static`, from
-the boot disk. Checks for whatever the host can't provide are skipped.
+the boot disk. `tools/linuxbins.py` also builds `tests/linux/dynamic/` with the
+host's `cc` and `c++` and copies them, the host's `bash` and `ls`, its `ld.so`
+and every library they need (as `ldd` finds them) into a small Linux root on
+the boot disk (`linux/root`). Checks for whatever the host can't provide are
+skipped.
 
-Not there yet: dynamically linked programs (no `ld.so` loading), `vfork`
+Not there yet: private file mappings are copies made at `mmap` time (a
+large program is read in whole when it starts), `vfork`
 copies like `fork`, stopping and continuing processes, `epoll`, `eventfd`,
 `memfd`, file-backed `mmap` that stays in sync with the file, more than one
 CPU.
@@ -680,5 +714,5 @@ mapped at `0xFFFFFF0000000000`; user programs live below `0x0000800000000000`.
 3. ~~libc and the `pkg` package manager~~
 4. ~~Desktop: compositor and window manager, a C UI toolkit, Kotlin/Native
    bindings and a Gradle plugin that builds and packages Kotlin apps~~
-5. Linux compatibility: static Linux programs (started), then dynamic
-   linking and a real Linux userland, SMP, X11 on the desktop, audio, and 3D
+5. Linux compatibility: static Linux programs and dynamic linking with
+   glibc's `ld.so` (done), then a real Linux userland, SMP, X11 on the desktop, audio, and 3D

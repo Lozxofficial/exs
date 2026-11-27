@@ -250,9 +250,9 @@ reason = "user is getenv(\"USER\") only after the same call returned non-null; o
 
 [[frame]]
 file = "kernel/proc/elf.c"
-function = "elf_load"
+function = "build_stack"
 max_bytes = 4608
-reason = "called from execve at shallow depth; the ELF and program headers are read into the frame"
+reason = "called from execve at shallow depth; the user addresses of argv and envp (MAX_ARGS each) are kept in the frame"
 
 [[frame]]
 file = "kernel/proc/syscall.c"
@@ -265,3 +265,15 @@ file = "kernel/proc/syscall.c"
 function = "sys_renameat"
 max_bytes = 2304
 reason = "two PATH_MAX path buffers; a system call entry point"
+
+[[frame]]
+file = "kernel/proc/syscall.c"
+function = "sys_readlinkat"
+max_bytes = 2304
+reason = "a PATH_MAX path and a PATH_MAX buffer for the link's target; a system call entry point"
+
+[[frame]]
+file = "kernel/proc/syscall.c"
+function = "sys_symlinkat"
+max_bytes = 2304
+reason = "two PATH_MAX path buffers (target and link); a system call entry point"

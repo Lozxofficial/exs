@@ -70,6 +70,7 @@
 #define SYS_mkdir 83
 #define SYS_rmdir 84
 #define SYS_unlink 87
+#define SYS_symlink 88
 #define SYS_readlink 89
 #define SYS_chmod 90
 #define SYS_fchmod 91
@@ -143,6 +144,7 @@
 #define SYS_mkdirat 258
 #define SYS_fchownat 260
 #define SYS_unlinkat 263
+#define SYS_symlinkat 266
 #define SYS_readlinkat 267
 #define SYS_fchmodat 268
 #define SYS_faccessat 269
@@ -179,6 +181,7 @@
 #define MAP_PRIVATE 0x02
 #define MAP_FIXED 0x10
 #define MAP_ANONYMOUS 0x20
+#define PROT_READ 0x1
 #define PROT_WRITE 0x2
 #define PROT_EXEC 0x4
 
@@ -188,6 +191,7 @@
 #define S_IFREG 0100000
 #define S_IFIFO 0010000
 #define S_IFSOCK 0140000
+#define S_IFLNK 0120000
 #define F_GETFD 1
 #define F_SETFD 2
 #define F_GETFL 3
@@ -357,8 +361,9 @@ static int fill_stat(struct vnode *vn, void *ubuf) {
                           : vn->type == VBLK ? S_IFBLK
                           : vn->type == VFIFO ? S_IFIFO
                           : vn->type == VSOCK ? S_IFSOCK
+                          : vn->type == VLNK ? S_IFLNK
                                              : S_IFREG);
-    st.size = vn->type == VREG || vn->type == VBLK ? vn->size : 0;
+    st.size = vn->type == VREG || vn->type == VBLK || vn->type == VLNK ? vn->size : 0;
     st.blksize = 4096;
     st.blocks = (st.size + 511) / 512;
     st.atime = st.mtime = st.ctime = vn->mtime;
@@ -375,7 +380,7 @@ static int64_t sys_fstatat(int dirfd, const char *upath, void *ubuf, int flags) 
     if (!(flags & 0x100)) follow_proc_link(path); // AT_SYMLINK_NOFOLLOW (lstat) leaves the link
     struct vnode *base, *vn;
     int err = at_dir(dirfd, path, &base);
-    if (!err) err = vfs_lookup(path, base, &vn);
+    if (!err) err = flags & 0x100 ? vfs_lookup_nofollow(path, base, &vn) : vfs_lookup(path, base, &vn);
     return err ? err : fill_stat(vn, ubuf);
 }
 
@@ -456,7 +461,7 @@ static int64_t sys_getdents64(int fd, uint8_t *ubuf, uint64_t len) {
         d->ino = vn->ino;
         d->off = f->off + 1;
         d->reclen = reclen;
-        d->type = vn->type == VDIR ? 4 : vn->type == VCHR ? 2 : vn->type == VBLK ? 6 : vn->type == VSOCK ? 12 : 8; // DT_*
+        d->type = vn->type == VDIR ? 4 : vn->type == VCHR ? 2 : vn->type == VBLK ? 6 : vn->type == VSOCK ? 12 : vn->type == VLNK ? 10 : 8; // DT_*
         memcpy(d->name, name, namelen + 1);
         used += reclen;
         f->off++;
@@ -512,7 +517,7 @@ static int64_t sys_unlinkat(int dirfd, const char *upath, bool dir) {
     GET_PATH(path, upath);
     struct vnode *base, *vn;
     int err = at_dir(dirfd, path, &base);
-    if (!err) err = vfs_lookup(path, base, &vn);
+    if (!err) err = vfs_lookup_nofollow(path, base, &vn); // removes a link, not what it points to
     if (err) return err;
     if (dir && vn->type != VDIR) return -ENOTDIR;
     if (!dir && vn->type == VDIR) return -EISDIR;
@@ -529,7 +534,7 @@ static int64_t sys_renameat(int olddirfd, const char *ufrom, int newdirfd, const
     if (!err) err = at_dir(newdirfd, to, &nbase);
     if (err) return err;
     if (flags & ~RENAME_NOREPLACE) return -EINVAL;
-    if ((flags & RENAME_NOREPLACE) && !vfs_lookup(to, nbase, &vn)) return -EEXIST;
+    if ((flags & RENAME_NOREPLACE) && !vfs_lookup_nofollow(to, nbase, &vn)) return -EEXIST;
     // vfs_rename takes one starting directory: fine unless both paths are
     // relative to different ones.
     if (*from != '/' && *to != '/' && obase != nbase) return -EXDEV;
@@ -569,8 +574,7 @@ static int64_t sys_utimensat(int dirfd, const char *upath, const int64_t *utimes
     return 0;
 }
 
-// There are no symbolic links in the VFS, but /proc/<pid>/exe and cwd (and
-// /proc/self/...) act like Linux's: readlink gives their target, and open,
+// /proc/<pid>/exe and cwd (and /proc/self/...) act like Linux's links: readlink gives their target, and open,
 // stat and execve follow them. Returns the target, or 0 for other paths.
 static const char *proc_link(const char *path) {
     char norm[PATH_MAX];
@@ -605,12 +609,25 @@ static int64_t sys_readlinkat(int dirfd, const char *upath, char *ubuf, int64_t 
     if (!target) {
         struct vnode *base, *vn;
         int err = at_dir(dirfd, path, &base);
-        if (!err) err = vfs_lookup(path, base, &vn);
-        return err ? err : -EINVAL; // it exists, but is not a link
+        if (!err) err = vfs_lookup_nofollow(path, base, &vn);
+        if (err) return err;
+        char buf[PATH_MAX];
+        int64_t n = vfs_readlink(vn, buf, sizeof(buf)); // -EINVAL: it exists, but is not a link
+        if (n < 0) return n;
+        if (n > size) n = size;
+        return copy_to_user(ubuf, buf, n) ? -EFAULT : n;
     }
     int64_t n = strlen(target);
     if (n > size) n = size;
     return copy_to_user(ubuf, target, n) ? -EFAULT : n;
+}
+
+static int64_t sys_symlinkat(const char *utarget, int dirfd, const char *upath) {
+    GET_PATH(target, utarget);
+    GET_PATH(path, upath);
+    struct vnode *base;
+    int err = at_dir(dirfd, path, &base);
+    return err ? err : vfs_symlink(target, path, base);
 }
 
 static int64_t sys_pipe(int *ufds, int flags) {
@@ -1072,6 +1089,13 @@ static void forget_maps(struct process *p, uint64_t start, uint64_t end) {
     }
 }
 
+// Page table bits for PROT_* (PROT_NONE: present, so the page is kept, but
+// out of the program's reach).
+static uint64_t prot_pte(int prot) {
+    if (!(prot & (PROT_READ | PROT_WRITE | PROT_EXEC))) return PTE_NX;
+    return PTE_U | ((prot & PROT_WRITE) ? PTE_W : 0) | ((prot & PROT_EXEC) ? 0 : PTE_NX);
+}
+
 static int64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off) {
     if (!len || (off & 0xFFF) || off < 0) return -EINVAL;
     struct process *p = cur();
@@ -1088,7 +1112,7 @@ static int64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd
         unmap_range(p, base, base + len);
         forget_maps(p, base, base + len);
     }
-    uint64_t pte = PTE_U | ((prot & PROT_WRITE) ? PTE_W : 0) | ((prot & PROT_EXEC) ? 0 : PTE_NX);
+    uint64_t pte = prot_pte(prot);
     bool shared = f && (flags & MAP_SHARED) && f->vn->ops->map_page;
     int slot = -1;
     if (shared) {
@@ -1137,6 +1161,20 @@ static int64_t sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd
     }
     if (!(flags & MAP_FIXED)) p->mmap_next = base + len + PAGE_SIZE; // leave a guard page
     return base;
+}
+
+// Changes the access to mapped pages: ld.so makes relocated data read-only,
+// glibc gives thread stacks a PROT_NONE guard page, JIT compilers flip code
+// between writable and executable. Pages not mapped are skipped.
+static int64_t sys_mprotect(uint64_t addr, uint64_t len, int prot) {
+    if ((addr & 0xFFF) || addr + len > USER_TOP || addr + len < addr) return -EINVAL;
+    struct process *p = cur();
+    uint64_t pte = prot_pte(prot), keep = PTE_SHARED | PTE_PWT | PTE_PCD | PTE_PAT;
+    for (uint64_t va = addr; va < addr + PAGE_UP(len); va += PAGE_SIZE) {
+        uint64_t fl, phys = vmm_translate(p->pml4, va, &fl);
+        if (phys && !vmm_map(p->pml4, va, PAGE_DOWN(phys), pte | (fl & keep))) return -ENOMEM;
+    }
+    return 0;
 }
 
 static int64_t sys_munmap(uint64_t addr, uint64_t len) {
@@ -1494,7 +1532,8 @@ void syscall_dispatch(struct int_frame *f) {
         r = sys_mmap(a, b, c, d, e, g);
         kmutex_unlock(&cur()->mm_lock);
         break;
-    case SYS_mprotect: r = 0; break; // permissions are fixed at map time for now
+    case SYS_mprotect: r = sys_mprotect(a, b, c); break;
+    case 188 ... 199: r = -EOPNOTSUPP; break; // the *xattr calls: no extended attributes (as on FAT)
     case SYS_munmap:
         kmutex_lock(&cur()->mm_lock);
         r = sys_munmap(a, b);
@@ -1632,6 +1671,8 @@ void syscall_dispatch(struct int_frame *f) {
         break;
     }
     case SYS_umask: r = 022; break;
+    case SYS_symlink: r = sys_symlinkat((const char *)a, AT_FDCWD, (const char *)b); break;
+    case SYS_symlinkat: r = sys_symlinkat((const char *)a, b, (const char *)c); break;
     case SYS_readlink: r = sys_readlinkat(AT_FDCWD, (const char *)a, (char *)b, c); break;
     case SYS_readlinkat: r = sys_readlinkat(a, (const char *)b, (char *)c, d); break;
     case SYS_kill: r = sys_kill(a, b); break;

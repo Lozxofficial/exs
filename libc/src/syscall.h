@@ -37,7 +37,7 @@ enum {
     SYS_dup2 = 33, SYS_nanosleep = 35, SYS_getpid = 39, SYS_fork = 57, SYS_execve = 59,
     SYS_exit = 60, SYS_wait4 = 61, SYS_kill = 62, SYS_uname = 63, SYS_fcntl = 72, SYS_fsync = 74,
     SYS_truncate = 76, SYS_ftruncate = 77, SYS_getcwd = 79, SYS_chdir = 80, SYS_rename = 82,
-    SYS_mkdir = 83, SYS_rmdir = 84, SYS_unlink = 87, SYS_readlink = 89, SYS_chmod = 90,
+    SYS_mkdir = 83, SYS_rmdir = 84, SYS_unlink = 87, SYS_symlink = 88, SYS_readlink = 89, SYS_chmod = 90,
     SYS_umask = 95, SYS_gettimeofday = 96, SYS_sysinfo = 99, SYS_getuid = 102, SYS_getgid = 104,
     SYS_geteuid = 107, SYS_getegid = 108, SYS_getppid = 110, SYS_getdents64 = 217,
     SYS_clock_gettime = 228, SYS_poll = 7, SYS_select = 23, SYS_socket = 41, SYS_connect = 42,

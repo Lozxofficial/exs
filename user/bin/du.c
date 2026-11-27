@@ -23,7 +23,7 @@ static void show(long long bytes, const char *path) {
 
 static long long du(const char *path, int depth) {
     struct stat st;
-    if (stat(path, &st) < 0) {
+    if ((depth ? lstat : stat)(path, &st) < 0) { // links below the starting point are not followed
         fprintf(stderr, "du: %s: %s\n", path, strerror(errno));
         return 0;
     }

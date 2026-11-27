@@ -258,7 +258,7 @@ tests = ["Linux busybox sh runs a script: functions, loops, traps, background jo
          "Linux busybox awk", "Linux busybox md5sum", "Linux busybox touch creates a file (utimensat)",
          "Linux busybox tar and gzip"]
 note = """The busybox checks run when the host has a statically linked busybox (BUSYBOX=...).
-Dynamically linked programs need a dynamic loader, which exs does not have yet."""
+Dynamically linked programs are HLR-PROC-009."""
 
 [[req]]
 id = "HLR-PROC-008"
@@ -267,6 +267,24 @@ text = """strace shall run a program with every system call it, and the programs
 logged to the console with its arguments and result."""
 kind = "functional"
 tests = ["strace logs a program's system calls"]
+
+[[req]]
+id = "HLR-PROC-009"
+title = "Dynamically linked Linux programs"
+text = """Dynamically linked x86-64 Linux programs shall run on exs unmodified with their own
+dynamic loader and shared libraries: exs shall load position-independent (ET_DYN)
+programs, start the interpreter a program names (PT_INTERP, such as glibc's
+ld-linux-x86-64.so.2) beside it with the auxiliary vector Linux gives (AT_BASE, AT_ENTRY,
+AT_PHDR, AT_PLATFORM, AT_HWCAP, AT_RANDOM, AT_EXECFN and the rest), map shared libraries
+from files, change page protection with mprotect, and run a "#!" script under the
+interpreter its first line names."""
+kind = "functional"
+tests = ["Linux dynamic C program: ld.so, auxv, dlopen, TLS and threads (13 checks)",
+         "Linux dynamic C++ program: libstdc++, exceptions, RTTI, std::thread (8 checks)",
+         "the Linux system's own ls (coreutils) lists a directory",
+         "the Linux system's own bash runs a loop", "a #! script runs under its interpreter"]
+note = """The checks use the build host's glibc, ld.so and libraries (tools/linuxbins.py) and
+run when the host has them. Private file mappings are copies made when mapped."""
 
 [[req]]
 id = "HLR-MEM-001"
@@ -307,6 +325,21 @@ text = """exs shall mount the disk labelled EXSDATA as /usr so that installed pa
 their programs remain after a reboot."""
 kind = "functional"
 tests = ["installed packages are still there after a reboot", "installed programs still run after a reboot"]
+
+[[req]]
+id = "HLR-FS-005"
+title = "Symbolic links"
+text = """exs shall keep symbolic links in the root filesystem: ln -s (and symlink/symlinkat)
+makes one, path lookup follows them in every component (a relative target from the
+link's directory), lstat, readlink and unlink act on the link itself, ls -l shows its
+target, and a lookup that follows more than 40 links, or links nested more than 8 deep in
+links' targets, fails with ELOOP."""
+kind = "functional"
+tests = ["ln -s makes a symbolic link and ls -l shows where it points",
+         "a path continues through a symbolic link, and .. goes up from where it points",
+         "a loop of symbolic links is refused (ELOOP)", "rm removes a link, not what it points to"]
+note = """FAT filesystems have no symbolic links; links live in the root filesystem (ramfs) and
+are lost at shutdown, like everything else there. The initrd's tar may hold links."""
 
 [[req]]
 id = "HLR-TIME-001"
