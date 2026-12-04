@@ -48,13 +48,45 @@ static int step(struct vnode *dir, const char *name, struct vnode **out) {
     return 0;
 }
 
-int vfs_lookup(const char *path, struct vnode *cwd, struct vnode **out) {
+#define MAX_LINKS 40 // links followed in one lookup before giving up (-ELOOP), as on Linux
+#define MAX_NESTED 8 // links inside the targets of links (each level is a recursion)
+
+int64_t vfs_readlink(struct vnode *vn, char *buf, uint64_t size) {
+    if (vn->type != VLNK) return -EINVAL;
+    return vn->ops->read ? vn->ops->read(vn, buf, size, 0) : -EINVAL;
+}
+
+// Whether a link just found must be followed even if it is the last
+// component: something comes after it, if only a slash ("link/").
+static bool more_components(const char *p) { return *p == '/'; }
+
+static int walk(const char *path, struct vnode *start, bool follow_last, int *links, int nest, struct vnode **out);
+
+// *vn was found in `dir`: if it is a link, replaces it with what it points to.
+static int resolve(struct vnode *dir, struct vnode **vn, int *links, int nest) {
+    if ((*vn)->type != VLNK) return 0;
+    if (++*links > MAX_LINKS || nest >= MAX_NESTED) return -ELOOP;
+    char *target = kmalloc(PATH_MAX);
+    if (!target) return -ENOMEM;
+    int64_t n = vfs_readlink(*vn, target, PATH_MAX - 1);
+    int err = n < 0 ? (int)n : n == 0 ? -ENOENT : 0;
+    if (!err) {
+        target[n] = 0;
+        err = walk(target, dir, true, links, nest + 1, vn);
+    }
+    kfree(target);
+    return err;
+}
+
+static int walk(const char *path, struct vnode *start, bool follow_last, int *links, int nest, struct vnode **out) {
     if (!*path) return -ENOENT;
-    struct vnode *vn = follow_mounts(*path == '/' || !cwd ? root : cwd);
+    struct vnode *vn = follow_mounts(*path == '/' || !start ? root : start);
     char name[NAME_MAX + 1];
     int n;
     while ((n = next_component(&path, name)) > 0) {
-        int err = step(vn, name, &vn);
+        struct vnode *dir = vn;
+        int err = step(dir, name, &vn);
+        if (!err && (follow_last || more_components(path))) err = resolve(dir, &vn, links, nest);
         if (err) return err;
     }
     if (n < 0) return n;
@@ -62,11 +94,21 @@ int vfs_lookup(const char *path, struct vnode *cwd, struct vnode **out) {
     return 0;
 }
 
+int vfs_lookup(const char *path, struct vnode *cwd, struct vnode **out) {
+    int links = 0;
+    return walk(path, cwd, true, &links, 0, out);
+}
+
+int vfs_lookup_nofollow(const char *path, struct vnode *cwd, struct vnode **out) {
+    int links = 0;
+    return walk(path, cwd, false, &links, 0, out);
+}
+
 int vfs_lookup_parent(const char *path, struct vnode *cwd, struct vnode **parent, char *last) {
     if (!*path) return -ENOENT;
     struct vnode *vn = follow_mounts(*path == '/' || !cwd ? root : cwd);
     char name[NAME_MAX + 1];
-    int n = next_component(&path, name);
+    int n = next_component(&path, name), links = 0;
     if (n < 0) return n;
     if (n == 0) return -EEXIST; // the path was "/"
     for (;;) {
@@ -78,13 +120,35 @@ int vfs_lookup_parent(const char *path, struct vnode *cwd, struct vnode **parent
             path = save;
             break;
         }
-        int err = step(vn, name, &vn);
+        struct vnode *dir = vn;
+        int err = step(dir, name, &vn);
+        if (!err) err = resolve(dir, &vn, &links, 0);
         if (err) return err;
         memcpy(name, next, m + 1);
     }
     if (vn->type != VDIR) return -ENOTDIR;
     *parent = vn;
     memcpy(last, name, strlen(name) + 1);
+    return 0;
+}
+
+int vfs_symlink(const char *target, const char *path, struct vnode *cwd) {
+    struct vnode *dir, *vn;
+    char name[NAME_MAX + 1];
+    uint64_t len = strlen(target);
+    if (!len) return -ENOENT;
+    if (len >= PATH_MAX) return -ENAMETOOLONG;
+    int err = vfs_lookup_parent(path, cwd, &dir, name);
+    if (err) return err;
+    if (!step(dir, name, &vn)) return -EEXIST;
+    if (dir->protected) return -EPERM;
+    if (!dir->ops->create) return -EROFS;
+    vn = dir->ops->create(dir, name, VLNK);
+    if (IS_ERR(vn)) return PTR_ERR(vn);
+    if (!vn->ops->write || vn->ops->write(vn, target, len, 0) != (int64_t)len) {
+        dir->ops->unlink(dir, name);
+        return vn->ops->write ? -ENOSPC : -EPERM;
+    }
     return 0;
 }
 
@@ -99,7 +163,11 @@ struct file *file_open_vnode(struct vnode *vn, int flags) {
 
 int vfs_open(const char *path, int flags, struct vnode *cwd, struct file **out) {
     struct vnode *vn;
-    int err = vfs_lookup(path, cwd, &vn);
+    int err = vfs_lookup_nofollow(path, cwd, &vn);
+    if (!err && vn->type == VLNK) {
+        if (flags & O_NOFOLLOW) return -ELOOP;
+        err = vfs_lookup(path, cwd, &vn);
+    }
     if (err == -ENOENT && (flags & O_CREAT)) {
         struct vnode *dir;
         char name[NAME_MAX + 1];

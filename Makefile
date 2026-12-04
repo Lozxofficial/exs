@@ -410,15 +410,18 @@ TEST_QEMU = $(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BU
 
 # Unmodified Linux programs for the boot test, on the boot disk in linux/: the
 # host's busybox if it is statically linked (or BUSYBOX=/path/to/one), and
-# tests/linux/*.c built with the host's compiler and -static. Checks for
+# tests/linux/*.c built with the host's compiler and -static, and in linux/root
+# dynamically linked programs (tests/linux/dynamic, the host's bash and ls) with
+# the host's ld.so and shared libraries. Checks for
 # whatever the host can't provide are skipped.
 HOST_CC   ?= cc
+HOST_CXX  ?= c++
 BUSYBOX   ?= $(shell command -v busybox 2>/dev/null)
 LINUX_DIR := $(ESP)/linux
 LINUX_TEST_FILES := $(LINUX_DIR)/.built
 LINUX_TEST = --linux $(LINUX_DIR)
-$(LINUX_DIR)/.built: $(wildcard tests/linux/*) tools/linuxbins.py $(BUSYBOX)
-	python3 tools/linuxbins.py --out $(LINUX_DIR) --cc $(HOST_CC) $(if $(BUSYBOX),--busybox $(BUSYBOX)) $(wildcard tests/linux/*)
+$(LINUX_DIR)/.built: $(wildcard tests/linux/* tests/linux/dynamic/*) tools/linuxbins.py $(BUSYBOX)
+	python3 tools/linuxbins.py --out $(LINUX_DIR) --cc $(HOST_CC) --cxx $(HOST_CXX) $(if $(BUSYBOX),--busybox $(BUSYBOX)) $(wildcard tests/linux/* tests/linux/dynamic/*)
 	@touch $@
 
 test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)

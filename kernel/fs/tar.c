@@ -21,6 +21,12 @@ static uint64_t octal(const char *s, int n) {
     return v;
 }
 
+static uint64_t linkname_len(const char *s) {
+    uint64_t n = 0;
+    while (n < 100 && s[n]) n++;
+    return n;
+}
+
 // Creates every directory along `path` (like mkdir -p) and returns the last.
 static struct vnode *mkdirs(struct vnode *root, const char *path) {
     struct vnode *vn = root;
@@ -55,7 +61,7 @@ int tar_unpack(struct vnode *root, const uint8_t *data, uint64_t size) {
         if (h->type == '5') {
             struct vnode *d = mkdirs(root, path);
             if (d) d->mode = mode;
-        } else if (h->type == '0' || h->type == 0) {
+        } else if (h->type == '0' || h->type == 0 || h->type == '2') {
             char *slash = 0;
             for (char *p = path; *p; p++)
                 if (*p == '/' && p[1]) slash = p;
@@ -67,8 +73,12 @@ int tar_unpack(struct vnode *root, const uint8_t *data, uint64_t size) {
                 name = slash + 1;
             }
             if (dir) {
-                struct vnode *vn = dir->ops->create(dir, name, VREG);
-                if (!IS_ERR(vn)) {
+                bool link = h->type == '2'; // a symbolic link: its target is the contents
+                struct vnode *vn = dir->ops->create(dir, name, link ? VLNK : VREG);
+                if (link) {
+                    if (!IS_ERR(vn)) vn->ops->write(vn, h->linkname, linkname_len(h->linkname), 0);
+                    fsize = 0;
+                } else if (!IS_ERR(vn)) {
                     vn->ops->write(vn, data + off + 512, fsize, 0);
                     vn->mode = mode;
                     files++;

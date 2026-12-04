@@ -13,6 +13,7 @@ struct dirent {
 #define DT_DIR 4
 #define DT_BLK 6
 #define DT_REG 8
+#define DT_LNK 10
 
 typedef struct __dir DIR;
 DIR *opendir(const char *path);

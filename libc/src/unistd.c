@@ -68,7 +68,7 @@ int rename(const char *from, const char *to) { return __ret(__sc2(SYS_rename, fr
 int chdir(const char *path) { return __ret(__sc1(SYS_chdir, path)); }
 char *getcwd(char *buf, size_t size) { return __ret(__sc2(SYS_getcwd, buf, size)) < 0 ? 0 : buf; }
 int link(const char *from, const char *to) { errno = ENOSYS; return -1; }
-int symlink(const char *from, const char *to) { errno = ENOSYS; return -1; }
+int symlink(const char *from, const char *to) { return __ret(__sc2(SYS_symlink, from, to)); }
 ssize_t readlink(const char *path, char *buf, size_t size) { return __ret(__sc3(SYS_readlink, path, buf, size)); }
 int getdents64(int fd, void *buf, size_t n) { return __ret(__sc3(SYS_getdents64, fd, buf, n)); }
 

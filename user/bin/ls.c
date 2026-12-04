@@ -11,7 +11,7 @@
 static int long_fmt, show_all;
 
 static void show(const char *dir, const char *name, int type) {
-    const char *color = type == DT_DIR ? "\033[94m" : type == DT_CHR ? "\033[93m" : "";
+    const char *color = type == DT_DIR ? "\033[94m" : type == DT_CHR ? "\033[93m" : type == DT_LNK ? "\033[96m" : "";
     if (!long_fmt) {
         printf("%s%s\033[0m%s\n", color, name, type == DT_DIR ? "/" : "");
         return;
@@ -19,15 +19,21 @@ static void show(const char *dir, const char *name, int type) {
     char path[512];
     snprintf(path, sizeof(path), "%s/%s", dir, name);
     struct stat st = {0};
-    stat(path, &st);
-    char kind = type == DT_DIR ? 'd' : type == DT_CHR ? 'c' : '-';
+    lstat(path, &st);
+    char kind = type == DT_DIR ? 'd' : type == DT_CHR ? 'c' : type == DT_LNK ? 'l' : '-';
+    char target[512] = "";
+    ssize_t n = type == DT_LNK ? readlink(path, target + 4, sizeof(target) - 5) : -1;
+    if (n >= 0) {
+        memcpy(target, " -> ", 4);
+        target[4 + n] = 0;
+    }
     char perms[10];
     for (int i = 0; i < 9; i++) perms[i] = (st.st_mode >> (8 - i)) & 1 ? "rwxrwxrwx"[i] : '-';
     perms[9] = 0;
     char when[32] = "";
     time_t t = st.st_mtime;
     if (t > 86400 * 365) strftime(when, sizeof(when), "%Y-%m-%d %H:%M", localtime(&t));
-    printf("%c%s %8ld %16s  %s%s\033[0m\n", kind, perms, (long)st.st_size, when, color, name);
+    printf("%c%s %8ld %16s  %s%s\033[0m%s\n", kind, perms, (long)st.st_size, when, color, name, target);
 }
 
 static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
@@ -38,8 +44,11 @@ static int list(const char *path) {
         fprintf(stderr, "ls: %s: %s\n", path, strerror(errno));
         return 1;
     }
-    if (!S_ISDIR(st.st_mode)) {
-        show(path[0] == '/' ? "" : ".", path, S_ISCHR(st.st_mode) ? DT_CHR : DT_REG);
+    struct stat lst;
+    if (!S_ISDIR(st.st_mode) || (long_fmt && path[strlen(path) - 1] != '/' && !lstat(path, &lst) && S_ISLNK(lst.st_mode))) {
+        // a link named on its own is shown as a link with -l (as ls -l does), its directory without
+        int link = !lstat(path, &lst) && S_ISLNK(lst.st_mode);
+        show(path[0] == '/' ? "" : ".", path, link ? DT_LNK : S_ISCHR(st.st_mode) ? DT_CHR : DT_REG);
         return 0;
     }
     DIR *d = opendir(path);

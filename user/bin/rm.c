@@ -10,7 +10,7 @@ static int recursive, force;
 
 static int remove_path(const char *path) {
     struct stat st;
-    if (stat(path, &st) < 0) {
+    if (lstat(path, &st) < 0) { // a link is removed itself, never what it points to
         if (force && errno == ENOENT) return 0;
         fprintf(stderr, "rm: %s: %s\n", path, strerror(errno));
         return 1;

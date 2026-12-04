@@ -1,6 +1,11 @@
-// Loads static ELF64 executables into a new address space and builds the
-// initial stack the System V x86_64 ABI (and Linux's libc start code) expects:
+// Loads ELF64 programs into a new address space and builds the initial stack
+// the System V x86_64 ABI (and Linux's libc start code) expects:
 //   argc, argv[], NULL, envp[], NULL, auxv pairs, AT_NULL, then the strings.
+// Static executables start at their entry point. Position-independent ones
+// (ET_DYN) are placed at a base address as Linux places them, and a program
+// with a PT_INTERP (a dynamically linked one) starts in that interpreter,
+// glibc's or musl's ld.so, loaded beside it, which then maps the libraries
+// itself. "#!" scripts run under the interpreter their first line names.
 #include "proc/sched.h"
 #include "fs/vfs.h"
 #include "lib/errno.h"
@@ -12,13 +17,30 @@
 #define USER_STACK_PAGES 128 // 512 KiB, mapped up front until demand paging exists
 #define MAX_ARGS 256
 
+// Where position-independent programs go (Linux's ELF_ET_DYN_BASE), and
+// their interpreter: below the stack, far from mmap's area at 0x1000_0000_0000.
+#define PIE_BASE 0x0000555555554000ULL
+#define INTERP_BASE 0x00007F0000000000ULL
+
 #define AT_NULL 0
 #define AT_PHDR 3
 #define AT_PHENT 4
 #define AT_PHNUM 5
 #define AT_PAGESZ 6
+#define AT_BASE 7
+#define AT_FLAGS 8
 #define AT_ENTRY 9
+#define AT_UID 11
+#define AT_EUID 12
+#define AT_GID 13
+#define AT_EGID 14
+#define AT_PLATFORM 15
+#define AT_HWCAP 16
+#define AT_CLKTCK 17
+#define AT_SECURE 23
 #define AT_RANDOM 25
+#define AT_HWCAP2 26
+#define AT_EXECFN 31
 
 // Maps (or widens the permissions of) the user page containing va.
 static int ensure_page(uint64_t pml4, uint64_t va, bool write, bool exec) {
@@ -78,39 +100,71 @@ static int read_whole_file(const char *path, uint8_t **out, uint64_t *size) {
     return 0;
 }
 
-static int load_segments(uint64_t pml4, const uint8_t *img, uint64_t size, uint64_t *brk,
-                         uint64_t *phdr_va) {
+// Where a program (or interpreter) ended up: its load bias, entry point,
+// program headers and the end of its highest segment.
+struct loaded {
+    uint64_t bias, entry, phdr, phnum, end;
+};
+
+static int check_header(const uint8_t *img, uint64_t size) {
     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)img;
     if (size < sizeof(*eh) || eh->e_magic != ELF_MAGIC || eh->e_class != ELFCLASS64 ||
-        eh->e_data != ELFDATA2LSB || eh->e_machine != EM_X86_64 || eh->e_type != ET_EXEC)
+        eh->e_data != ELFDATA2LSB || eh->e_machine != EM_X86_64 || (eh->e_type != ET_EXEC && eh->e_type != ET_DYN))
         return -ENOEXEC;
-    if (eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Elf64_Phdr) > size) return -ENOEXEC;
-
-    uint64_t end = 0;
-    *phdr_va = 0;
-    for (int i = 0; i < eh->e_phnum; i++) {
-        const Elf64_Phdr *ph = (const Elf64_Phdr *)(img + eh->e_phoff) + i;
-        if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
-        if (ph->p_offset + ph->p_filesz > size || ph->p_filesz > ph->p_memsz) return -ENOEXEC;
-        if (ph->p_vaddr + ph->p_memsz > USER_TOP || ph->p_vaddr + ph->p_memsz < ph->p_vaddr)
-            return -ENOEXEC;
-        if (ph->p_offset <= eh->e_phoff && eh->e_phoff < ph->p_offset + ph->p_filesz)
-            *phdr_va = ph->p_vaddr + (eh->e_phoff - ph->p_offset);
-
-        for (uint64_t va = PAGE_DOWN(ph->p_vaddr); va < ph->p_vaddr + ph->p_memsz; va += PAGE_SIZE) {
-            int err = ensure_page(pml4, va, ph->p_flags & PF_W, ph->p_flags & PF_X);
-            if (err) return err;
-        }
-        poke(pml4, ph->p_vaddr, img + ph->p_offset, ph->p_filesz); // the rest is already zero
-        if (ph->p_vaddr + ph->p_memsz > end) end = ph->p_vaddr + ph->p_memsz;
-    }
-    if (!end) return -ENOEXEC;
-    *brk = PAGE_UP(end);
+    if (eh->e_phentsize != sizeof(Elf64_Phdr) || eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Elf64_Phdr) > size)
+        return -ENOEXEC;
     return 0;
 }
 
-static int build_stack(uint64_t pml4, char *const argv[], char *const envp[], const Elf64_Ehdr *eh,
-                       uint64_t phdr_va, uint64_t *sp_out) {
+// Maps every PT_LOAD segment at its address plus `bias` (0 for ET_EXEC).
+static int load_segments(uint64_t pml4, const uint8_t *img, uint64_t size, uint64_t bias, struct loaded *out) {
+    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)img;
+    uint64_t end = 0, phdr = 0;
+    for (int i = 0; i < eh->e_phnum; i++) {
+        const Elf64_Phdr *ph = (const Elf64_Phdr *)(img + eh->e_phoff) + i;
+        if (ph->p_type == PT_PHDR) phdr = ph->p_vaddr + bias;
+        if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
+        if (ph->p_offset + ph->p_filesz > size || ph->p_filesz > ph->p_memsz) return -ENOEXEC;
+        uint64_t start = ph->p_vaddr + bias, stop = start + ph->p_memsz;
+        if (stop > USER_TOP || stop < start || start < PAGE_SIZE) return -ENOEXEC;
+        if (!phdr && ph->p_offset <= eh->e_phoff && eh->e_phoff < ph->p_offset + ph->p_filesz)
+            phdr = start + (eh->e_phoff - ph->p_offset);
+
+        for (uint64_t va = PAGE_DOWN(start); va < stop; va += PAGE_SIZE) {
+            int err = ensure_page(pml4, va, ph->p_flags & PF_W, ph->p_flags & PF_X);
+            if (err) return err;
+        }
+        poke(pml4, start, img + ph->p_offset, ph->p_filesz); // the rest is already zero
+        if (stop > end) end = stop;
+    }
+    if (!end) return -ENOEXEC;
+    *out = (struct loaded){bias, eh->e_entry + bias, phdr, eh->e_phnum, PAGE_UP(end)};
+    return 0;
+}
+
+// The PT_INTERP path of a dynamically linked program, or "" for none.
+static int interp_path(const uint8_t *img, uint64_t size, char *out, uint64_t max) {
+    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)img;
+    out[0] = 0;
+    for (int i = 0; i < eh->e_phnum; i++) {
+        const Elf64_Phdr *ph = (const Elf64_Phdr *)(img + eh->e_phoff) + i;
+        if (ph->p_type != PT_INTERP) continue;
+        if (ph->p_filesz < 2 || ph->p_filesz > max || ph->p_offset + ph->p_filesz > size) return -ENOEXEC;
+        memcpy(out, img + ph->p_offset, ph->p_filesz);
+        if (out[ph->p_filesz - 1]) return -ENOEXEC; // must end in a NUL
+    }
+    return 0;
+}
+
+// The CPU feature bits programs read from AT_HWCAP (CPUID leaf 1, EDX).
+static uint64_t hwcap(void) {
+    uint32_t a, b, c, d;
+    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
+    return d;
+}
+
+static int build_stack(uint64_t pml4, char *const argv[], char *const envp[], const char *execfn,
+                       const struct loaded *prog, uint64_t interp_base, uint64_t *sp_out) {
     for (uint64_t i = 1; i <= USER_STACK_PAGES; i++) {
         int err = ensure_page(pml4, USER_STACK_TOP - i * PAGE_SIZE, true, false);
         if (err) return err;
@@ -137,15 +191,25 @@ static int build_stack(uint64_t pml4, char *const argv[], char *const envp[], co
         poke(pml4, sp, argv[i], n);
         argv_va[i] = sp;
     }
+    uint64_t n = strlen(execfn) + 1; // AT_EXECFN: the path execve was given
+    sp -= n;
+    if (sp < limit) return -E2BIG;
+    poke(pml4, sp, execfn, n);
+    uint64_t execfn_va = sp;
+    sp -= sizeof("x86_64");
+    poke(pml4, sp, "x86_64", sizeof("x86_64"));
+    uint64_t platform_va = sp;
     // 16 "random" bytes for AT_RANDOM (stack protector / pointer guard seeds)
     sp = (sp - 16) & ~15ULL;
     uint64_t rnd[2] = {timer_ticks() * 0x9E3779B97F4A7C15ULL, (uint64_t)sp ^ 0xC2B2AE3D27D4EB4FULL};
     poke(pml4, sp, rnd, 16);
     uint64_t random_va = sp;
 
-    uint64_t aux[] = {AT_PHDR, phdr_va, AT_PHENT, sizeof(Elf64_Phdr), AT_PHNUM, eh->e_phnum,
-                      AT_PAGESZ, PAGE_SIZE, AT_ENTRY, eh->e_entry, AT_RANDOM, random_va,
-                      AT_NULL, 0};
+    uint64_t aux[] = {AT_PHDR, prog->phdr, AT_PHENT, sizeof(Elf64_Phdr), AT_PHNUM, prog->phnum,
+                      AT_PAGESZ, PAGE_SIZE, AT_BASE, interp_base, AT_FLAGS, 0, AT_ENTRY, prog->entry,
+                      AT_UID, 0, AT_EUID, 0, AT_GID, 0, AT_EGID, 0, AT_SECURE, 0,
+                      AT_HWCAP, hwcap(), AT_HWCAP2, 0, AT_CLKTCK, 100, AT_PLATFORM, platform_va,
+                      AT_RANDOM, random_va, AT_EXECFN, execfn_va, AT_NULL, 0};
     uint64_t words = 1 + argc + 1 + envc + 1 + ARRAY_LEN(aux);
     sp -= words * 8;
     sp &= ~15ULL; // argc must sit on a 16-byte boundary
@@ -162,27 +226,106 @@ static int build_stack(uint64_t pml4, char *const argv[], char *const envp[], co
     return 0;
 }
 
-int elf_load(const char *path, char *const argv[], char *const envp[], uint64_t *pml4_out,
-             uint64_t *entry, uint64_t *sp, uint64_t *brk) {
-    uint8_t *img;
-    uint64_t size;
+#define MAX_INTERP 256
+
+#define MAX_SCRIPT_ARGS 256
+#define MAX_SCRIPT_DEPTH 4 // "#!" interpreters that are scripts themselves, as on Linux
+
+// A "#!interpreter [arg]" script: runs the interpreter with the script's
+// path in place of argv[0] (the interpreter's own argv[0] being its path).
+static int load_script(const char *path, const uint8_t *img, uint64_t size, char *const argv[],
+                       char *const envp[], int depth, uint64_t *pml4_out, uint64_t *entry, uint64_t *sp,
+                       uint64_t *brk);
+
+static int load(const char *path, char *const argv[], char *const envp[], int depth, uint64_t *pml4_out,
+                uint64_t *entry, uint64_t *sp, uint64_t *brk) {
+    uint8_t *img, *interp_img = 0;
+    uint64_t size, interp_size = 0;
     int err = read_whole_file(path, &img, &size);
     if (err) return err;
-
-    uint64_t pml4 = vmm_new_space();
-    if (!pml4) {
+    if (size >= 2 && img[0] == '#' && img[1] == '!') {
+        err = load_script(path, img, size, argv, envp, depth, pml4_out, entry, sp, brk);
         kfree(img);
-        return -ENOMEM;
+        return err;
     }
-    uint64_t phdr_va;
-    err = load_segments(pml4, img, size, brk, &phdr_va);
-    if (!err) err = build_stack(pml4, argv, envp, (const Elf64_Ehdr *)img, phdr_va, sp);
-    if (!err) *entry = ((const Elf64_Ehdr *)img)->e_entry;
+    char interp[MAX_INTERP];
+    if (!(err = check_header(img, size))) err = interp_path(img, size, interp, sizeof(interp));
+    if (!err && interp[0]) { // a dynamically linked program: its ld.so comes too
+        err = read_whole_file(interp, &interp_img, &interp_size);
+        if (err == -ENOENT) kprintf("exec %s: no interpreter %s\n", path, interp);
+        if (!err) err = check_header(interp_img, interp_size);
+        if (!err && ((const Elf64_Ehdr *)interp_img)->e_type != ET_DYN) err = -ENOEXEC;
+    }
+    uint64_t pml4 = 0;
+    if (!err && !(pml4 = vmm_new_space())) err = -ENOMEM;
+
+    struct loaded prog, ld = {0};
+    if (!err) {
+        bool pie = ((const Elf64_Ehdr *)img)->e_type == ET_DYN;
+        err = load_segments(pml4, img, size, pie ? PIE_BASE : 0, &prog);
+    }
+    if (!err && interp_img) err = load_segments(pml4, interp_img, interp_size, INTERP_BASE, &ld);
+    if (!err) err = build_stack(pml4, argv, envp, path, &prog, ld.bias, sp);
+    if (!err) {
+        *entry = interp_img ? ld.entry : prog.entry;
+        *brk = prog.end;
+    }
     kfree(img);
+    kfree(interp_img);
     if (err) {
-        vmm_free_space(pml4);
+        if (pml4) vmm_free_space(pml4);
         return err;
     }
     *pml4_out = pml4;
     return 0;
+}
+
+static int load_script(const char *path, const uint8_t *img, uint64_t size, char *const argv[],
+                       char *const envp[], int depth, uint64_t *pml4_out, uint64_t *entry, uint64_t *sp,
+                       uint64_t *brk) {
+    if (depth >= MAX_SCRIPT_DEPTH) return -ELOOP;
+    // The first line, up to MAX_INTERP bytes: "#!" interpreter, then one optional argument.
+    char line[MAX_INTERP];
+    uint64_t n = 0;
+    for (uint64_t i = 2; i < size && img[i] != '\n'; i++) {
+        if (n == sizeof(line) - 1) return -ENOEXEC;
+        line[n++] = img[i];
+    }
+    line[n] = 0;
+    char *s = line;
+    while (*s == ' ' || *s == '\t') s++;
+    char *interp = s;
+    while (*s && *s != ' ' && *s != '\t') s++;
+    char *arg = 0;
+    if (*s) {
+        *s++ = 0;
+        while (*s == ' ' || *s == '\t') s++;
+        if (*s) arg = s; // the rest of the line, trailing blanks dropped, is a single argument
+        for (char *e = s + strlen(s); e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r');) *--e = 0;
+    }
+    for (char *e = interp + strlen(interp); e > interp && e[-1] == '\r';) *--e = 0;
+    if (!*interp) return -ENOEXEC;
+
+    char **nargv = kmalloc(MAX_SCRIPT_ARGS * sizeof(char *));
+    if (!nargv) return -ENOMEM;
+    int k = 0;
+    nargv[k++] = interp;
+    if (arg) nargv[k++] = arg;
+    nargv[k++] = (char *)path;
+    for (int i = 1; argv && argv[0] && argv[i]; i++) {
+        if (k == MAX_SCRIPT_ARGS - 1) {
+            kfree(nargv);
+            return -E2BIG;
+        }
+        nargv[k++] = argv[i];
+    }
+    nargv[k] = 0;
+    int err = load(interp, nargv, envp, depth + 1, pml4_out, entry, sp, brk);
+    kfree(nargv);
+    return err;
+}
+
+int elf_load(const char *path, char *const argv[], char *const envp[], uint64_t *pml4_out, uint64_t *entry,
+             uint64_t *sp, uint64_t *brk) {
+    return load(path, argv, envp, 0, pml4_out, entry, sp, brk);
 }

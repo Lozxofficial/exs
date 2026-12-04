@@ -2,8 +2,7 @@
 // stat, loadavg and version at the top, and a directory per process (and
 // "self") with stat, status, cmdline, comm and statm. Files are generated
 // when they are read and report size 0, as on Linux. readlink of
-// /proc/<pid>/exe and cwd is answered by the system call (there are no
-// symbolic links in the VFS).
+// /proc/<pid>/exe and cwd is answered by the system call.
 #include "fs/vfs.h"
 #include "arch.h"
 #include "lib/errno.h"

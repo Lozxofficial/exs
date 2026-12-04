@@ -46,7 +46,7 @@ static int match(const char *p, const char *s) {
 
 static void walk(const char *path, int depth) {
     struct stat st;
-    if (stat(path, &st) < 0) {
+    if ((depth ? lstat : stat)(path, &st) < 0) { // links below the starting point are not followed
         fprintf(stderr, "find: %s: %s\n", path, strerror(errno));
         rc = 1;
         return;

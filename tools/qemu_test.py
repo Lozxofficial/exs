@@ -466,6 +466,31 @@ LINUX_BUSYBOX = [
     ("strace $B true\n", "] 231(0", "strace logs a program's system calls"),
 ]
 
+# Dynamically linked programs in linux/root (tools/linuxbins.py): /lib64 and
+# /lib become links to the root's, as on a Linux system, so that the kernel
+# finds each program's interpreter (glibc's ld.so) and ld.so its libraries.
+LR = f"{LD}/root"
+LINUX_LINKS = [
+    (f"export R={LR}\n", None, None),
+    ("ln -s $R/lib64 /lib64; ln -s $R/lib /lib\n", None, None),
+    ("ls -l /\n", f"lib64 -> {LR}/lib64", "ln -s makes a symbolic link and ls -l shows where it points"),
+    ("ls /lib64/../bin\n", "\ncxx", "a path continues through a symbolic link, and .. goes up from where it points"),
+    ("ln -s /loopb /loopa; ln -s /loopa /loopb; cat /loopa\n", "Too many levels of symbolic links",
+     "a loop of symbolic links is refused (ELOOP)"),
+    ("rm /loopa /loopb; ls /loopa\n", "No such file", "rm removes a link, not what it points to"),
+]
+LINUX_DYNAMIC = [
+    ("$R/bin/dyn | tail -n 1\n", "\ndyn: all passed\n",
+     "Linux dynamic C program: ld.so, auxv, dlopen, TLS and threads (13 checks)", 60),
+    ("$R/bin/cxx | tail -n 1\n", "\ncxx: all passed\n",
+     "Linux dynamic C++ program: libstdc++, exceptions, RTTI, std::thread (8 checks)", 60),
+    ("$R/bin/ls -l $R/lib64\n", "ld-linux-x86-64.so.2", "the Linux system's own ls (coreutils) lists a directory", 60),
+    ("$R/bin/bash -c 'for i in 1 2 3; do s=$((s+i*i)); done; echo sum=$s'\n", "\nsum=14\n",
+     "the Linux system's own bash runs a loop", 60),
+    ("printf '#!%s -e\\necho script got $1\\n' $R/bin/bash > /s.sh\n", None, None),
+    ("/s.sh hi\n", "\nscript got hi\n", "a #! script runs under its interpreter", 60),
+]
+
 def desktop(m, out, passed):
     """Starts the desktop with the widget gallery, types and clicks in it,
     manages its window, starts the other apps from the launcher, then leaves
@@ -750,6 +775,10 @@ def linux(m, out, passed, linux_dir):
         m.run(LINUX_BUSYBOX, passed)
     else:
         print("note: no static busybox on the host; Linux busybox checks skipped")
+    if "root" in have:
+        m.run(LINUX_LINKS + LINUX_DYNAMIC, passed)
+    else:
+        print("note: no dynamically linked glibc programs on the host; dynamic linking checks skipped")
 
 
 def network(m, out, passed, bins):
