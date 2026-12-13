@@ -12,6 +12,7 @@
 #   make test-ps2 the same test typing on the PS/2 keyboard
 #   make img      FAT disk image for a USB stick: build/exs.img
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /apps or /bin
+#   make win-test run the Windows test programs (tests/windows) on exwin built for the host
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
 #                 JVM and on the JDK, and compare what they print (programs for
 #                 Java 8 to 25; Java8.java is also compiled for every release)
@@ -117,7 +118,7 @@ TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-k
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only img iso clean check-ovmf kotlin java-test cmdline
+.PHONY: all run run-nographic test test-ps2 test-only img iso clean check-ovmf kotlin java-test win-test cmdline
 .SECONDARY:
 
 LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
@@ -142,6 +143,11 @@ JVM_OBJS   := $(patsubst %.c,$(BUILD)/%.o,$(wildcard java/vm/*.c)) $(BUILD)/user
 JAVA_ROOT  := $(BUILD)/pkgbin/java/root
 JAVA_PKG_FILES := $(if $(HAVE_JAVAC),$(JAVA_ROOT)/bin/java $(JAVA_ROOT)/lib/java/rt.jar)
 JAVA_LIB_SRCS  := $(shell find java/lib -name '*.java')
+# compat: running other systems' programs. exwin (compat/win) loads Windows
+# .exe files, exlinux (compat/linux) Linux programs with their own Linux root.
+COMPAT_ROOT      := $(BUILD)/pkgbin/compat/root
+COMPAT_PKG_FILES := $(COMPAT_ROOT)/bin/exwin $(COMPAT_ROOT)/bin/exlinux
+EXWIN_OBJS       := $(patsubst %,$(BUILD)/%.o,$(basename $(wildcard compat/win/*.c compat/win/*.S)))
 # the desktop: the UI toolkit library, the display server and the apps
 UI_SRCS       := $(wildcard ui/src/*.c ui/fonts/*.c)
 UI_OBJS       := $(patsubst %.c,$(BUILD)/%.o,$(UI_SRCS))
@@ -266,8 +272,36 @@ $(BUILD)/pkgbin/%: $(BUILD)/pkgobj/%.o $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
-$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
+$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(ESP)/repo $(PACKAGES)
+
+# --- compat: exwin and exlinux, for the compat package ---
+
+$(BUILD)/compat/win/%.o: compat/win/%.c compat/win/win.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/compat/win/%.o: compat/win/%.S
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(COMPAT_ROOT)/bin/exwin: $(EXWIN_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(EXWIN_OBJS) $(LIBC)
+
+$(BUILD)/compat/linux/%.o: compat/linux/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(COMPAT_ROOT)/bin/exlinux: $(BUILD)/compat/linux/exlinux.o $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
+
+# exwin built for the host (Linux), and the Windows test programs run on it
+HOST_EXWIN := $(BUILD)/host/exwin
+$(HOST_EXWIN): $(wildcard compat/win/*.c compat/win/*.S compat/win/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g -D_GNU_SOURCE $(WARN) -o $@ $(wildcard compat/win/*.c compat/win/*.S) -lm -lpthread
 
 # --- Java: exs's JVM (java/vm) and its class library (java/lib) ---
 # The `java` package installs bin/java and lib/java/rt.jar. The library is
@@ -424,18 +458,32 @@ $(LINUX_DIR)/.built: $(wildcard tests/linux/* tests/linux/dynamic/*) tools/linux
 	python3 tools/linuxbins.py --out $(LINUX_DIR) --cc $(HOST_CC) --cxx $(HOST_CXX) $(if $(BUSYBOX),--busybox $(BUSYBOX)) $(wildcard tests/linux/* tests/linux/dynamic/*)
 	@touch $@
 
-test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST)
+# Windows programs for the boot test, on the boot disk in windows/: built by
+# tools/winbins.py with clang and lld-link (always), and with MinGW-w64's
+# x86_64-w64-mingw32-gcc when the host has it (the C runtime checks).
+MINGW_CC  ?= x86_64-w64-mingw32-gcc
+WINDOWS_DIR := $(ESP)/windows
+WINDOWS_TEST_FILES := $(WINDOWS_DIR)/.built
+$(WINDOWS_DIR)/.built: $(wildcard tests/windows/*) tools/winbins.py
+	python3 tools/winbins.py --out $(WINDOWS_DIR) --clang $(CC) --lld-link $(EFILD) --mingw $(MINGW_CC)
+	@touch $@
+WINDOWS_TEST = --windows $(WINDOWS_DIR)
+
+win-test: $(HOST_EXWIN) $(WINDOWS_TEST_FILES)
+	python3 tools/winbins.py --run $(HOST_EXWIN) --out $(WINDOWS_DIR)
+
+test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
 
 # (with the e1000e card instead, so both network cards are covered)
-test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)
-	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST)
+test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
+	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
 
 # One boot running only the named check groups: make test-only GROUPS=ipc
 # (TEST_KEYS: the keys it holds while exs starts, Ctrl for the text console)
 TEST_KEYS ?= ctrl
-test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS) --boot-hold "$(TEST_KEYS)" $(JAVA_TEST) $(LINUX_TEST)
+test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS) --boot-hold "$(TEST_KEYS)" $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
 
 # --- verification (cert/README.md) ---
 # make verify        everything below, then the traceability matrix and report
@@ -460,10 +508,10 @@ verify-unit:
 	python3 tools/test_covtools.py $(VERIFY)/covtools
 	$(MAKE) -f tests/unit/unit.mk OUT=$(VERIFY)/unit
 
-verify-system: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES)
+verify-system: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
 	@mkdir -p $(VERIFY)/system
 	-python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(VERIFY)/system \
-	    --bins $(BUILD)/pkgbin --results $(VERIFY)/system/results.json $(if $(GROUPS),--only $(GROUPS)) $(if $(filter 1,$(COVERAGE)),--coverage) $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST)
+	    --bins $(BUILD)/pkgbin --results $(VERIFY)/system/results.json $(if $(GROUPS),--only $(GROUPS)) $(if $(filter 1,$(COVERAGE)),--coverage) $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
 	$(if $(filter 1,$(COVERAGE)),-python3 tools/covreport.py --build $(BUILD) --logs $(VERIFY)/system --out $(VERIFY)/system/coverage)
 
 # Unit and boot test coverage together, then the trace and the report.

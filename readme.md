@@ -616,6 +616,55 @@ copies like `fork`, stopping and continuing processes, `epoll`, `eventfd`,
 `memfd`, file-backed `mmap` that stays in sync with the file, more than one
 CPU.
 
+### Windows and Linux programs: the compat package
+
+`pkg install compat` brings two launchers, in the spirit of Wine and Proton:
+
+- **`exwin`** runs 64-bit Windows console programs (`.exe` files built for
+  x64 with MinGW-w64, clang or MSVC). Like Wine it is a loader plus its own
+  versions of the Windows DLLs: it maps the program and the DLLs that come
+  with it, relocates them, points their imports at its `kernel32.dll`,
+  `msvcrt.dll`/`ucrtbase.dll` (and the `api-ms-win-crt-*` API sets),
+  `ntdll.dll`, `advapi32.dll` and `user32.dll`, gives each thread a TEB
+  (`gs:[0x30]`, with the kernel keeping a GS base per thread), runs DLL
+  entry points and TLS callbacks, and starts the program on a stack of the
+  size it asks for. Windows code calls the Microsoft x64 convention, so each
+  function there is declared `ms_abi` and written on exs's C library and
+  system calls. What is there: files (`CreateFile`, `FindFirstFile`...,
+  `C:\` and every drive letter are exs's `/`), the console (colors become
+  ANSI codes), memory (`VirtualAlloc`, heaps), threads, critical sections,
+  SRW locks, condition variables, events, mutexes, semaphores, TLS slots,
+  time, UTF-8/UTF-16 conversion, `LoadLibrary`/`GetProcAddress`, and the C
+  runtime with Windows' own `printf` formats, 32-bit `long`, UTF-16
+  `wchar_t`, `setjmp`/`longjmp` and MinGW's and MSVC's startup code. A
+  Windows program also starts by its name, as a Linux one does: the kernel
+  hands files that begin with `MZ` to `/usr/bin/exwin`.
+- **`exlinux`** runs Linux programs with the Linux system they came from.
+  Static ones need nothing (exs already speaks Linux's system calls);
+  dynamically linked ones need their `ld.so` and libraries, so exlinux
+  points `/lib64` and `/lib` at a Linux root, sets `LD_LIBRARY_PATH` and
+  `PATH` to look there, and finds the program in the root's `bin`
+  directories.
+
+```
+exs:/$ pkg install compat
+exs:/$ exwin hello.exe            # or just ./hello.exe
+exs:/$ exwin --imports app.exe    # what it imports, and what exwin has
+exs:/$ exlinux --set-root /mnt/sata0p1/linux/root
+exs:/$ exlinux bash -c 'echo hi'  # the Linux root's own bash
+exs:/$ exlinux --info prog        # static, dynamic, Windows, 32-bit...
+```
+
+A function exwin doesn't have yet stops the program with its name
+(`exwin: the program called KERNEL32.dll!Foo, which exwin does not have
+yet`) only when it is called, so programs run as far as they can. Not there
+yet: windows and graphics (`user32`/`gdi32` beyond a message box printed to
+the console, DirectX, Vulkan), C++ and structured exceptions (SEH unwinding),
+32-bit Windows and 32-bit Linux programs, Windows services, the registry,
+sockets (`ws2_32`), and running a real Wine or Proton (those need Linux's
+graphics and audio stacks). `make win-test` runs the Windows test programs
+on exwin built for the Linux host; the boot test runs them on exs.
+
 ## Build and run
 
 On CachyOS / Arch:
@@ -694,6 +743,7 @@ way as `exs.img`.
 | `desktop/apps/` | desktop apps (one `.c` file each) |
 | `kotlin/` | Kotlin: the `exs.ui` bindings, the Gradle plugin, sample apps |
 | `java/` | Java: the JVM (`vm/`), the class library (`lib/`) and test programs (`tests/`) |
+| `compat/` | other systems' programs: `win/` is exwin (Windows PE loader and DLLs), `linux/` is exlinux |
 | `exs.conf` | build settings: host name, package repositories, network (see "Configuration") |
 | `rootfs/` | extra files copied into the initrd (the build adds the `/etc` files from `exs.conf`); `apps/.list` is the list of built-in apps |
 | `cert/` | DO-178C life cycle data: plans, requirements, gap analysis, problem reports, verification records |
@@ -715,4 +765,5 @@ mapped at `0xFFFFFF0000000000`; user programs live below `0x0000800000000000`.
 4. ~~Desktop: compositor and window manager, a C UI toolkit, Kotlin/Native
    bindings and a Gradle plugin that builds and packages Kotlin apps~~
 5. Linux compatibility: static Linux programs and dynamic linking with
-   glibc's `ld.so` (done), then a real Linux userland, SMP, X11 on the desktop, audio, and 3D
+   glibc's `ld.so` (done), Windows console programs with exwin (started), then a real Linux
+   userland, SMP, X11 on the desktop, audio, and 3D

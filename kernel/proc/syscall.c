@@ -175,8 +175,10 @@
 #define SEEK_SET 0
 #define SEEK_CUR 1
 #define SEEK_END 2
+#define ARCH_SET_GS 0x1001
 #define ARCH_SET_FS 0x1002
 #define ARCH_GET_FS 0x1003
+#define ARCH_GET_GS 0x1004
 #define MAP_SHARED 0x01
 #define MAP_PRIVATE 0x02
 #define MAP_FIXED 0x10
@@ -1398,6 +1400,14 @@ static int64_t sys_arch_prctl(int code, uint64_t addr) {
         return 0;
     }
     if (code == ARCH_GET_FS) return copy_to_user((void *)addr, &thread_current()->fs_base, 8);
+    // GS: we are in the kernel, so the user's value is the one swapgs put aside
+    if (code == ARCH_SET_GS) {
+        if (addr >= USER_TOP) return -EPERM;
+        thread_current()->gs_base = addr;
+        wrmsr(MSR_KERNEL_GS_BASE, addr);
+        return 0;
+    }
+    if (code == ARCH_GET_GS) return copy_to_user((void *)addr, &thread_current()->gs_base, 8);
     return -EINVAL;
 }
 

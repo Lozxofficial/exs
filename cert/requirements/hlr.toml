@@ -287,6 +287,52 @@ note = """The checks use the build host's glibc, ld.so and libraries (tools/linu
 run when the host has them. Private file mappings are copies made when mapped."""
 
 [[req]]
+id = "HLR-COMPAT-001"
+title = "Windows programs"
+text = """The compat package's exwin shall run 64-bit Windows console programs (PE32+, x64)
+unmodified: map the program and the DLL files it imports at their base addresses or
+relocated elsewhere, resolve imports by name and ordinal against its built-in kernel32,
+msvcrt, ucrtbase (with the api-ms-win-crt-* API sets), ntdll, advapi32 and user32 or the
+DLL files, run their TLS callbacks and DLL entry points, give each thread a TEB at the GS
+base, start the program with the Microsoft x64 calling convention, and exit with the code
+it gives. The kernel shall run a file that begins with "MZ" under /usr/bin/exwin."""
+kind = "functional"
+tests = ["pkg installs the compat package",
+         "exwin runs a Windows program: imports, relocations, a DLL beside it, LoadLibrary, exit code",
+         "a Windows program starts by its name, as a Linux one does",
+         "a MinGW-built Windows program: C runtime, files, threads, TLS, time, UTF-16 (20 checks)",
+         "exwin lists what a program imports"]
+verification = ["make win-test"]
+note = """crt.exe is built with the host's MinGW-w64 (x86_64-w64-mingw32-gcc) and its checks are
+skipped without one; hello.exe and greet.dll are built with clang and lld-link, which the
+build always has. Not covered: windows and graphics, C++ and structured exceptions,
+32-bit programs."""
+
+[[req]]
+id = "HLR-COMPAT-002"
+title = "Programs that are not Windows or Linux ones"
+text = """exwin shall refuse a file that is not a 64-bit Windows program with a message naming
+what it is, and a call to a Windows function it does not have shall stop the program
+with that function's name and status 127, without affecting the system."""
+kind = "robustness"
+tests = ["exwin refuses a file that is not a Windows program"]
+
+[[req]]
+id = "HLR-COMPAT-003"
+title = "Linux programs with their own Linux root"
+text = """The compat package's exlinux shall run a Linux program with the Linux root given (-r,
+$EXLINUX_ROOT or /etc/exlinux/root, set by --set-root): link /lib64 and /lib to the
+root's, put the root's library and bin directories first in LD_LIBRARY_PATH and PATH,
+find the program in the root's bin directories, and report what kind of program a
+file is (--info)."""
+kind = "functional"
+tests = ["exlinux tells what kind of program a file is",
+         "exlinux runs a dynamically linked Linux program from its Linux root",
+         "exlinux remembers the Linux root and finds programs in it"]
+note = """The dynamic program checks use the Linux root tools/linuxbins.py builds from the
+host's glibc and run when the host has one."""
+
+[[req]]
 id = "HLR-MEM-001"
 title = "Memory for programs"
 text = "exs shall give programs memory on request (at least 8 MiB each) and report memory use with free."

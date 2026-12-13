@@ -334,7 +334,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(7 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(8 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -490,6 +490,50 @@ LINUX_DYNAMIC = [
     ("printf '#!%s -e\\necho script got $1\\n' $R/bin/bash > /s.sh\n", None, None),
     ("/s.sh hi\n", "\nscript got hi\n", "a #! script runs under its interpreter", 60),
 ]
+
+# Windows and Linux programs through the compat package (make test passes
+# --windows with the directory tools/winbins.py filled): exwin runs Windows
+# .exe files built on the host, the kernel hands .exe files to it, and
+# exlinux runs a Linux program from its own Linux root.
+WD = "/mnt/sata0p1/windows"
+COMPAT = [
+    ("pkg -y install compat\n", "installing compat 1.0", None),
+    ("pkg owner /usr/bin/exwin\n", "belongs to compat", "pkg installs the compat package"),
+    (f"exwin {WD}/hello.exe x; echo status $?\n",
+     "relocated pointers, 20 + 22 = 42, cmdline \"" + WD + "/hello.exe x\"\nHello, exs! (from greet.dll)\n"
+     "GetProcAddress: twice(21) = 42\nstatus 42\n",
+     "exwin runs a Windows program: imports, relocations, a DLL beside it, LoadLibrary, exit code"),
+    (f"{WD}/hello.exe; echo status $?\n", "hello from Windows\n", "a Windows program starts by its name, as a Linux one does"),
+    ("exwin /bin/sh\n", "not a Windows program", "exwin refuses a file that is not a Windows program"),
+    ("exlinux --info /bin/sh\n", "static Linux x86-64 program", "exlinux tells what kind of program a file is"),
+    (f"exlinux --info {WD}/hello.exe\n", "Windows program (runs under exwin)", None),
+]
+COMPAT_CRT = [
+    (f"cd /mnt/nvme0; exwin {WD}/crt.exe one 'two words' | tail -n 1; cd /\n", "\ncrt: all passed\n",
+     "a MinGW-built Windows program: C runtime, files, threads, TLS, time, UTF-16 (20 checks)", 60),
+    (f"exwin --imports {WD}/crt.exe | tail -n 1\n", " imports present", "exwin lists what a program imports"),
+]
+COMPAT_LINUX = [
+    (f"exlinux -r {LR} dyn | tail -n 1\n", "\ndyn: all passed\n",
+     "exlinux runs a dynamically linked Linux program from its Linux root", 60),
+    (f"exlinux --set-root {LR}; exlinux bash -c 'echo root $EXLINUX_ROOT'\n", f"\nroot {LR}\n",
+     "exlinux remembers the Linux root and finds programs in it", 60),
+]
+
+
+def compat(m, out, passed, windows_dir, linux_dir):
+    """Windows programs on exwin, Linux programs on exlinux."""
+    m.run(COMPAT, passed)
+    have = set(os.listdir(windows_dir)) if windows_dir and os.path.isdir(windows_dir) else set()
+    if "crt.exe" in have:
+        m.run(COMPAT_CRT, passed)
+    else:
+        print("note: no MinGW-w64 on the host; the Windows C runtime checks skipped")
+    if linux_dir and os.path.isdir(os.path.join(linux_dir, "root")):
+        m.run(COMPAT_LINUX, passed)
+    else:
+        print("note: no Linux root on the boot disk; exlinux's dynamic program checks skipped")
+
 
 def desktop(m, out, passed):
     """Starts the desktop with the widget gallery, types and clicks in it,
@@ -1007,6 +1051,7 @@ def main():
                     help="the newest release the Java test programs on the boot disk were compiled for")
     ap.add_argument("--bins", default="build/pkgbin", help="built package programs (for the network test)")
     ap.add_argument("--linux", help="directory of unmodified Linux programs on the boot disk (tools/linuxbins.py)")
+    ap.add_argument("--windows", help="directory of Windows test programs on the boot disk (tools/winbins.py)")
     ap.add_argument("--results", help="write each check's outcome to this JSON file")
     ap.add_argument("--coverage", action="store_true", help="collect coverage counters (COVERAGE=1 builds)")
     ap.add_argument("--boot-hold", default="ctrl", help="keys to hold while the loader runs on the boots to the "
@@ -1016,7 +1061,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(8 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(9 packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1066,6 +1111,8 @@ def main():
                     interrupt(m, args.out, passed)
                 elif g == "linux":
                     linux(m, args.out, passed, args.linux)
+                elif g == "compat":
+                    compat(m, args.out, passed, args.windows, args.linux)
                 else:
                     m.run(globals()[g.upper()], passed)
         finally:
@@ -1080,6 +1127,7 @@ def main():
         m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + CONFIG + IPC + THREADS + PACKAGES + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
+        compat(m, args.out, passed, args.windows, args.linux)
         network(m, args.out, passed, args.bins)
         publishing(m, args.out, passed, args.bins)
         desktop(m, args.out, passed)

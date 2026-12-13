@@ -5,7 +5,8 @@
 // (ET_DYN) are placed at a base address as Linux places them, and a program
 // with a PT_INTERP (a dynamically linked one) starts in that interpreter,
 // glibc's or musl's ld.so, loaded beside it, which then maps the libraries
-// itself. "#!" scripts run under the interpreter their first line names.
+// itself. "#!" scripts run under the interpreter their first line names,
+// and Windows programs (an "MZ" header) under /usr/bin/exwin.
 #include "proc/sched.h"
 #include "fs/vfs.h"
 #include "lib/errno.h"
@@ -237,6 +238,14 @@ static int load_script(const char *path, const uint8_t *img, uint64_t size, char
                        char *const envp[], int depth, uint64_t *pml4_out, uint64_t *entry, uint64_t *sp,
                        uint64_t *brk);
 
+static int load_under(const char *interp, const char *arg, const char *path, char *const argv[],
+                      char *const envp[], int depth, uint64_t *pml4_out, uint64_t *entry, uint64_t *sp,
+                      uint64_t *brk);
+
+// Windows programs ("MZ" at the start) run under the compat package's loader,
+// as Linux's binfmt_misc hands them to Wine
+#define WINDOWS_LOADER "/usr/bin/exwin"
+
 static int load(const char *path, char *const argv[], char *const envp[], int depth, uint64_t *pml4_out,
                 uint64_t *entry, uint64_t *sp, uint64_t *brk) {
     uint8_t *img, *interp_img = 0;
@@ -246,6 +255,16 @@ static int load(const char *path, char *const argv[], char *const envp[], int de
     if (size >= 2 && img[0] == '#' && img[1] == '!') {
         err = load_script(path, img, size, argv, envp, depth, pml4_out, entry, sp, brk);
         kfree(img);
+        return err;
+    }
+    if (size >= 64 && img[0] == 'M' && img[1] == 'Z') {
+        kfree(img);
+        if (depth >= MAX_SCRIPT_DEPTH) return -ELOOP;
+        err = load_under(WINDOWS_LOADER, 0, path, argv, envp, depth, pml4_out, entry, sp, brk);
+        if (err == -ENOENT) {
+            kprintf("exec %s: a Windows program; install the compat package (pkg install compat)\n", path);
+            err = -ENOEXEC;
+        }
         return err;
     }
     char interp[MAX_INTERP];
@@ -305,12 +324,18 @@ static int load_script(const char *path, const uint8_t *img, uint64_t size, char
     }
     for (char *e = interp + strlen(interp); e > interp && e[-1] == '\r';) *--e = 0;
     if (!*interp) return -ENOEXEC;
+    return load_under(interp, arg, path, argv, envp, depth, pml4_out, entry, sp, brk);
+}
 
+// Runs interp [arg] path argv[1]...
+static int load_under(const char *interp, const char *arg, const char *path, char *const argv[],
+                      char *const envp[], int depth, uint64_t *pml4_out, uint64_t *entry, uint64_t *sp,
+                      uint64_t *brk) {
     char **nargv = kmalloc(MAX_SCRIPT_ARGS * sizeof(char *));
     if (!nargv) return -ENOMEM;
     int k = 0;
-    nargv[k++] = interp;
-    if (arg) nargv[k++] = arg;
+    nargv[k++] = (char *)interp;
+    if (arg) nargv[k++] = (char *)arg;
     nargv[k++] = (char *)path;
     for (int i = 1; argv && argv[0] && argv[i]; i++) {
         if (k == MAX_SCRIPT_ARGS - 1) {

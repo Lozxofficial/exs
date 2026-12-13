@@ -138,6 +138,7 @@ int proc_clone_thread(struct int_frame *frame, uint64_t flags, uint64_t sp, int 
     if (!t) return -ENOMEM;
     t->tid = __atomic_fetch_add(&next_pid, 1, __ATOMIC_RELAXED); // tids and pids share one space
     t->fs_base = flags & CLONE_SETTLS ? tls : thread_current()->fs_base;
+    t->gs_base = thread_current()->gs_base;
     if (flags & CLONE_CHILD_CLEARTID) t->clear_tid = (uint64_t)ctid;
     t->sig_mask = thread_current()->sig_mask;
     __asm__ volatile("fxsave %0" : "=m"(t->fpu));
@@ -228,6 +229,7 @@ int proc_fork(struct int_frame *frame) {
     }
     t->tid = child->pid;
     t->fs_base = thread_current()->fs_base;
+    t->gs_base = thread_current()->gs_base;
     __asm__ volatile("fxsave %0" : "=m"(t->fpu)); // the parent's live FPU state
     add_thread(child, t); // only the calling thread is copied
 
@@ -280,6 +282,8 @@ int proc_execve(struct int_frame *frame, const char *path, char *const argv[], c
     signal_exec(p);
     thread_current()->fs_base = 0;
     wrmsr(MSR_FS_BASE, 0);
+    thread_current()->gs_base = 0;
+    wrmsr(MSR_KERNEL_GS_BASE, 0); // the user's GS while we are in the kernel
     fpu_init_state(thread_current()->fpu);
     __asm__ volatile("fxrstor %0" ::"m"(thread_current()->fpu));
     for (int i = 0; i < MAX_FDS; i++)
