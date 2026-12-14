@@ -134,6 +134,23 @@ static int nvme_write(struct blockdev *bd, uint64_t lba, uint32_t count, const v
     return rw(bd->priv, true, lba, count, (void *)buf);
 }
 
+// Flush (the volatile write cache to flash); before a restart or turning
+// off, also tell the controller it is shutting down (CC.SHN), so it does not
+// count an unsafe shutdown.
+static int nvme_flush(struct blockdev *bd, int stop) {
+    struct nvme *n = bd->priv;
+    uint64_t f = spin_lock(&n->lock);
+    struct sqe c = {.opc = 0x00, .nsid = n->nsid};
+    int err = submit(n, &n->io, &c, 0);
+    if (stop != BLOCK_SYNC) {
+        wr32(n, REG_CC, (rd32(n, REG_CC) & ~(3u << 14)) | (1u << 14)); // SHN = normal shutdown
+        uint64_t s = 0;
+        while (((rd32(n, REG_CSTS) >> 2) & 3) != 2 && s++ < 400000000) __asm__ volatile("pause"); // SHST = complete
+    }
+    spin_unlock(&n->lock, f);
+    return err;
+}
+
 static void init_controller(struct pci_dev *d) {
     uint64_t size, phys = pci_bar(d, 0, &size);
     if (!phys) return;
@@ -193,6 +210,7 @@ static void init_controller(struct pci_dev *d) {
     n->bd.sectors = nsze;
     n->bd.read = nvme_read;
     n->bd.write = nvme_write;
+    n->bd.flush = nvme_flush;
     n->bd.priv = n;
     kprintf("nvme: %s\n", model);
     block_register(&n->bd);

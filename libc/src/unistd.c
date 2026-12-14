@@ -8,6 +8,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/sysinfo.h>
+#include <sys/reboot.h>
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -44,6 +45,8 @@ int fcntl(int fd, int cmd, ...) {
 int ftruncate(int fd, off_t len) { return __ret(__sc2(SYS_ftruncate, fd, len)); }
 int truncate(const char *path, off_t len) { return __ret(__sc2(SYS_truncate, path, len)); }
 int fsync(int fd) { return __ret(__sc1(SYS_fsync, fd)); }
+void sync(void) { __sc0(SYS_sync); }
+int reboot(int cmd) { return __ret(__sc3(SYS_reboot, 0xfee1dead, 672274793, (unsigned)cmd)); }
 int ioctl(int fd, unsigned long req, ...) {
     va_list ap;
     va_start(ap, req);

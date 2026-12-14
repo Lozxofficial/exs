@@ -1039,6 +1039,75 @@ SAFE_PREPARE = [
 ]
 
 
+# Turning off and restarting (kernel/arch/power.c, user/bin/shutdown.c). QEMU
+# runs with -no-reboot, so a restart ends it as well as turning off does; the
+# kernel's line says which way it went.
+POWER = [
+    ("echo power checks\n", None, None),  # the DHCP line can land in the first command of a boot
+    ("cat /proc/power\n", "\ns5: yes\n", "the kernel finds the ACPI sleep state S5 to turn the computer off"),
+    ("cat /proc/power\n", "\nreset_register: io 0xcf9 = 0x0f\n", "the kernel finds the ACPI reset register to restart"),
+    ("shutdown -k now\n", "(warning only: nothing is scheduled)", "shutdown -k only prints the warning"),
+    ("shutdown +5 back soon\n", "\nShutdown scheduled for ", "shutdown schedules turning off for later"),
+    ("shutdown -c\n", "\nShutdown cancelled.\n", "shutdown -c cancels a scheduled shutdown"),
+    ("shutdown -c\n", "\nshutdown: no shutdown is scheduled\n", "shutdown -c says when nothing is scheduled"),
+    ("shutdown -r 25:00\n", "\nshutdown: bad time 25:00", "shutdown refuses a bad time"),
+    ("sync && echo synced\n", "\nsynced\n", "sync writes out the disks' caches"),
+]
+
+
+def wait_exit(m, timeout=60):
+    """Waits for QEMU to end by itself, as it does when exs turns the machine
+    off or (with -no-reboot) restarts it."""
+    try:
+        m.proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise AssertionError(f"{m.current}: QEMU is still running; serial log tail:\n{read_log(m.log)[-2000:]}")
+
+
+def power(args, passed):
+    """Two boots: one to the shell that checks shutdown and then restarts with
+    reboot, one to the desktop that turns off with Shut down in the launcher."""
+    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-power", args.coverage,
+                                 tuple(k for k in args.boot_hold.split(",") if k))
+    try:
+        m.run(POWER, passed)
+        m.current = "reboot restarts the computer"
+        m.qmp.type("reboot\n")
+        m.pos = wait_for(m.log, "power: restarting (ACPI reset register)", m.pos)
+        wait_exit(m)
+        assert "\nreboot: restarting the system" in read_log(m.log), "reboot did not say what it does"
+        passed.append("reboot restarts the computer")
+    finally:
+        m.stop()
+    m = RUN["machine"] = Machine(args.qemu, args.out, "serial-power-desktop", args.coverage, boot_hold=(),
+                                 ready=DESKTOP_READY)
+    try:
+        tablet = "tablet on port" in read_log(m.log)
+        m.current = "Shut down in the launcher turns the computer off" if tablet else "poweroff run from the launcher"
+        time.sleep(2)
+        m.keys("meta_l")
+        time.sleep(1)
+        if tablet:
+            # the launcher's footer, 6 pixels above the 42-pixel taskbar of the 800-pixel
+            # screen: Restart, Shut down and Log out at its right end (desktop/exsd/menu.c)
+            m.point(253, 728)
+            time.sleep(0.5)
+            m.screenshot(args.out, "launcher-power")
+            m.click(253, 728)
+        else:  # no pointer to click with (make test-only): its Run row
+            m.qmp.type("poweroff\n")
+        m.pos = wait_for(m.log, "exsd: starting poweroff", m.pos)
+        m.pos = wait_for(m.log, "power: turning off (ACPI S5)", m.pos)
+        wait_exit(m)
+        assert "could not turn the computer off" not in read_log(m.log), "ACPI S5 did not turn QEMU off"
+        if tablet:
+            passed.append("Shut down in the launcher turns the computer off")
+        else:
+            passed.append("poweroff run from the launcher")
+    finally:
+        m.stop()
+
+
 def in_desktop_terminal(m, command, expect, timeout=90):
     """Types a command into the terminal the desktop opens with, until what
     it writes to /dev/console shows in the serial log (the terminal takes a
@@ -1258,6 +1327,12 @@ def main():
         print(f"all {len(passed)} checks passed")
         write_results()
         return passed
+    if args.only == "power":
+        power(args, passed)
+        for p in passed:
+            print(f"PASS  {p}")
+        write_results()
+        return passed
     if args.only == "autostart":
         m = RUN["machine"] = Machine(args.qemu, args.out, "serial-autostart", args.coverage, boot_hold=(),
                                      ready=DESKTOP_READY)
@@ -1337,6 +1412,7 @@ def main():
         safe_mode(m, args.out, passed)
     finally:
         m.stop()
+    power(args, passed)
 
     for p in passed:
         print(f"PASS  {p}")

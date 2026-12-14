@@ -26,6 +26,8 @@
 #define MENU_NOTHING -1 // inside the menu: the search box, a heading, empty space
 #define MENU_OUTSIDE -2
 #define MENU_LOGOUT -3
+#define MENU_SHUTDOWN -4 // runs poweroff
+#define MENU_RESTART -5  // runs reboot
 
 // cursor shapes of the server's own, after the ones clients can ask for
 enum { CURSOR_RESIZE_H = CURSOR_COUNT, CURSOR_RESIZE_V, CURSOR_RESIZE_NWSE, CURSOR_RESIZE_NESW, CURSOR_MOVE, CURSOR_ALL };
@@ -142,7 +144,7 @@ void draw_logo(struct gfx *g, int x, int y, int size);
 void menu_load(void);                 // reads the entries; empty search, first app highlighted
 struct gfx_rect menu_rect(void);
 void menu_damage(void);               // the menu and its shadow
-int menu_item_at(int x, int y);       // a row, or MENU_NOTHING, MENU_OUTSIDE, MENU_LOGOUT
+int menu_item_at(int x, int y);       // a row, or MENU_NOTHING, MENU_OUTSIDE, or a footer button (MENU_LOGOUT...)
 void menu_point(int row);             // the pointer moved onto a row: highlight it
 int menu_selected(void);              // the highlighted row, -1 if none
 const char *menu_activate(int row);   // the command a row starts (0: none), noted as recent

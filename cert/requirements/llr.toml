@@ -787,3 +787,17 @@ pixel covers when it is shrunk, blended over what is there by its alpha with the
 opaque; an empty picture or screen shall draw nothing."""
 code = ["desktop/exsd/image.c:image_draw", "desktop/exsd/image.c:axis_map", "desktop/exsd/image.c:over",
         "desktop/exsd/image.c:lerp"]
+
+# --- kernel: power (kernel/arch/acpi_s5.c) ------------------------------------
+
+[[req]]
+id = "LLR-KARCH-S5-001"
+parents = ["HLR-BOOT-008"]
+text = """acpi_s5_parse shall find Name(_S5) or Name(\\_S5) declared as a package in an AML
+definition block (searching after its 36-byte header and never reading past its length)
+and give its first two elements masked to 3 bits as SLP_TYPa and SLP_TYPb, the first for
+both when the package has one element. Elements shall be read as ZeroOp, OneOp, OnesOp or
+a Byte, Word or DWord prefixed integer. A method, a reference that is not a NameOp, an
+empty package, an unknown element or a package cut short shall not be taken: it shall
+go on searching and return false if no package is found, leaving the outputs unchanged."""
+code = ["kernel/arch/acpi_s5.c:acpi_s5_parse", "kernel/arch/acpi_s5.c:aml_int"]

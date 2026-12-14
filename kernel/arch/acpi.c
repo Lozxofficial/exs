@@ -51,13 +51,15 @@ static bool checksum_ok(const void *p, uint64_t len) {
     return sum == 0;
 }
 
-void *acpi_find_table(const char *sig) {
+void *acpi_find_table(const char *sig) { return acpi_find_table_nth(sig, 0); }
+
+void *acpi_find_table_nth(const char *sig, int nth) {
     if (!root) return 0;
     uint64_t n = (root->length - sizeof(*root)) / (use_xsdt ? 8 : 4);
     for (uint64_t i = 0; i < n; i++) {
         uint64_t phys = use_xsdt ? ((uint64_t *)(root + 1))[i] : ((uint32_t *)(root + 1))[i];
         struct sdt_header *h = P2V(phys);
-        if (!memcmp(h->sig, sig, 4) && checksum_ok(h, h->length)) return h;
+        if (!memcmp(h->sig, sig, 4) && checksum_ok(h, h->length) && nth-- == 0) return h;
     }
     return 0;
 }

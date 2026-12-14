@@ -29,7 +29,9 @@ processes, from the initrd or from disk.
 - More commands: `tail`, `tac`, `sort`, `uniq`, `tr`, `cut`, `nl`, `rev`,
   `tee`, `seq`, `yes`, `printf`, `expr`, `test`, `xargs`, `find`, `which`,
   `du`, `stat`, `cmp`, `diff`, `sha256sum`, `base64`, `basename`, `dirname`,
-  `realpath`, `hostname`, `whoami`, `lsblk`, `clone` (see below).
+  `realpath`, `hostname`, `whoami`, `lsblk`, `clone`, `sync` (see below).
+- Power: `shutdown`, `poweroff`, `reboot`, `halt`, and Restart / Shut down in
+  the launcher (see Turning off and restarting).
 
 **Step 3 done:** exs has its own C library and a package manager.
 
@@ -111,6 +113,32 @@ source, and then asks for `yes` (`-y` skips the question). It shows the
 progress and speed as it goes. The kernel finds partitions when it starts, so
 the partitions of a disk made by `clone` show up, and are mounted, after a
 reboot.
+
+### Turning off and restarting
+
+```
+poweroff                  # turn the computer off now (also: shutdown now)
+reboot                    # restart it now (also: shutdown -r now)
+halt                      # stop the CPU, leaving the power on
+shutdown                  # turn off in a minute, as on Linux
+shutdown +10 "back soon"  # in 10 minutes (shutdown -r +10 to restart)
+shutdown 23:30            # at 23:30
+shutdown -c               # cancel what is scheduled
+cat /proc/power           # how this computer gets turned off and restarted
+```
+
+The launcher has Restart and Shut down next to Log out. All of them ask the
+other programs to end (SIGTERM, half a second; `-f` skips this), have every
+disk write out its own cache (`sync`: SATA FLUSH CACHE and STANDBY IMMEDIATE,
+NVMe Flush and its shutdown notification), then the kernel turns the computer
+off with ACPI sleep state S5 (from the FADT and the `\_S5` package in the
+DSDT/SSDTs) or restarts it with the ACPI reset register. When that does not
+work it tries UEFI `ResetSystem`, then for a restart the keyboard controller,
+the PCI reset register (0xCF9) and a triple fault; under a hypervisor also
+the QEMU, Bochs and VirtualBox power-off ports. If nothing turns the computer
+off, the console says it is safe to press the power button. `reboot(2)` takes
+Linux's numbers, so Linux programs can call it too. There is no sleep
+(suspend to RAM) yet: waking up needs every driver to restore its device.
 
 ### Safe mode
 
