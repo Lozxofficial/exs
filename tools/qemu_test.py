@@ -365,7 +365,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(9 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(10 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -390,6 +390,21 @@ PACKAGES = [
     ("pkg remove fortune-data\n", "needed by fortune", "pkg refuses to break dependencies"),
     ("pkg -y remove fortune; pkg autoremove\n", "removing fortune-data 1.0... done", "pkg autoremove"),
     ("ls /usr/bin\n", "hexdump", None),
+]
+
+# stress (a package): every test runs briefly and passes; the write test
+# leaves no scratch file behind; it refuses to write to a device. QEMU sets
+# CPUID's hypervisor bit, so /proc/sensors reads no temperature here.
+STRESS = [
+    ("pkg -y install stress grep\n", None, None),
+    ("cat /proc/sensors\n", "source: none\ncpus: 1\n", "/proc/sensors reports the CPU temperature source"),
+    ("stress -s\n", "cpus: 1 listed, 1 used by exs", "stress -s prints the sensors"),
+    ("stress -t 2\n", "stress: PASS: ", "stress runs the CPU, memory and disk tests", 240),
+    ("stress -t 2 -c -j 2 -M 32 -D /dev/sata1 -w /mnt/sata1p1 -W 4\n", "stress: PASS: 4 tests, 0 failed",
+     "stress runs threads, a sized memory test, one disk and a scratch-file write test", 120),
+    ("ls -a /mnt/sata1p1 | grep -c stress\n", "\n0\n", "stress removes its scratch file"),
+    ("stress -w /dev\n", "not a device", "stress never writes to a device"),
+    ("stress -x\n", "usage: stress", "stress explains its options"),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -1290,7 +1305,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(10 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(11 packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1390,7 +1405,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
         compat(m, args.out, passed, args.windows, args.linux)
