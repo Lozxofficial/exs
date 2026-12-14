@@ -13,6 +13,7 @@
 #   make img      disk image for a USB stick, bootable on UEFI and BIOS PCs: build/exs.img
 #   make run-bios boot build/exs.img in QEMU on a BIOS (SeaBIOS), with the exs BIOS loader
 #   make test-bios the boot test on a BIOS: boots build/exs.img through the BIOS loader
+#   make test-usb USB mice and keyboards behind a hub and plugged in while exs runs
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /apps or /bin
 #   make win-test run the Windows test programs (tests/windows) on exwin built for the host
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
@@ -616,6 +617,14 @@ run-bios: img $(BUILD)/disks/data.img
 
 # The boot test's basic and safe mode checks, and the boot to the desktop,
 # with exs started by the BIOS loader (USB keyboard, no PS/2, as in make test)
+# USB input on hardware like a real PC's: a hub with a mouse and a keyboard on
+# it, mice plugged in and out while exs runs, and the PS/2 mouse next to them.
+TEST_USB_HUB_FLAGS := -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 \
+    -device usb-mouse,bus=xhci.0,port=1.1 -device usb-kbd,bus=xhci.0,port=1.2
+.PHONY: test-usb
+test-usb: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_HUB_FLAGS)" --out $(BUILD)/test-usb --only usb
+
 test-bios: img $(TEST_DISKS) test-data-disk
 	python3 tools/qemu_test.py --qemu "$(QEMU) $(BIOS_QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img) $(TEST_USB_FLAGS)" \
 	    --out $(BUILD)/test-bios --only bios

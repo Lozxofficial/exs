@@ -21,7 +21,8 @@ processes, from the initrd or from disk.
   FAT16/FAT32 on disk with long names, read and write. Every FAT partition is
   mounted at `/mnt/<device>` on boot.
 - Hardware: ACPI, local APIC + IOAPIC, PCI, AHCI (SATA) and NVMe disks with
-  GPT/MBR partitions, USB 3 (xHCI) keyboards, PS/2 keyboard, serial console.
+  GPT/MBR partitions, USB (xHCI) keyboards and mice, also behind hubs and
+  plugged in while running, PS/2 keyboard, mouse and touchpad, serial console.
 - User space: `init`, `sh`, and `ls`, `cat`, `cp`, `mv`, `rm`, `ln -s`, `mkdir`,
   `rmdir`, `touch`, `wc`, `head`, `echo`, `date`, `env`, `ps`, `free`,
   `uptime`, `uname`, `sleep`, `clear`, `true`, `false`, `memtest`, `crash`.
@@ -655,7 +656,9 @@ compares their output, and also compiles `Java8.java` for every release from 9
 to 25 and checks each build. The boot test runs them on exs as well.
 
 Known limits, to address as later steps need them: one CPU core; disk and USB
-I/O are polled; no USB hubs or hot-plug; no USB storage, so on real hardware
+I/O are polled; no USB 3 hubs (USB 2 hubs work, and a USB 3 hub's keyboards
+and mice are on its USB 2 half); no EHCI/UHCI/OHCI (USB 2 and 1.1 only)
+controllers; no I2C touchpads; no USB storage, so on real hardware
 the boot stick (and its repository) is not readable yet; networking is
 IPv4 on e1000-family cards only, TCP connects out but cannot listen yet, and
 IP fragments are dropped;
@@ -798,6 +801,7 @@ On CachyOS / Arch:
 sudo pacman -S --needed clang lld llvm make qemu-desktop edk2-ovmf mtools python
 make run        # QEMU window, serial log in the terminal
 make run SAFE=1 # the same, in safe mode (see "Safe mode")
+make test-usb   # USB mouse and keyboard behind a hub, mice plugged in and out, PS/2 mouse
 make test       # headless boot test: types commands over a USB keyboard, checks the output, installs packages from the package server over the network, starts the desktop and clicks in it, reboots once, then boots in safe mode
 make test-safe  # safe mode from the command line file instead of holding Shift
 make test-ps2   # the same checks typing on the PS/2 keyboard, with the e1000e network card
@@ -846,9 +850,20 @@ loader is in its boot sector, and does what the UEFI loader does (Shift for
 safe mode, Ctrl for the text console, the `cmdline` file). It needs a VESA
 graphics mode with 32-bit colour, which practically every graphics card since
 the 2000s has. A few old BIOSes only boot a disk with a partition marked
-active, which this GPT disk does not have. USB keyboards plugged directly
-into the machine work; keyboards behind a USB hub (including some internal
-hubs on motherboards) do not yet.
+active, which this GPT disk does not have.
+
+Keyboards and mice: USB keyboards and mice work on the machine's xHCI (USB 3)
+controller, plugged in directly or through USB 2 hubs, also when plugged in
+after exs has started. On Intel 7, 8 and 9 series chipsets exs moves the USB
+ports from the EHCI controller to xHCI; machines with only EHCI/UHCI/OHCI
+USB (from before about 2012) have no USB input yet. Laptop touchpads on the
+PS/2 port (Synaptics, ALPS, Elantech) work in their basic mode: pointer,
+buttons and tap-to-click as the touchpad's firmware does it, no two-finger
+scrolling. Most laptops from about 2016 on have an I2C touchpad instead,
+which exs has no driver for yet; it says so at boot, and some firmware setups
+have an option to switch the touchpad to PS/2 ("Basic" or "Legacy" mode).
+`cat /proc/input` lists the keyboards and mice exs found, with a count of
+reports from each: a quick way to see what works on a machine.
 
 `make iso` writes `build/exs.iso` for VMs and CDs (VirtualBox, VMware,
 GNOME Boxes, Ventoy). It needs `xorriso` (`libisoburn` on Arch). The VM must

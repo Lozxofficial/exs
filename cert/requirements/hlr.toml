@@ -77,6 +77,20 @@ note = "Verified by make test-bios (that check, then the basic, desktop and safe
 
 [[req]]
 id = "HLR-BOOT-007"
+title = "USB and PS/2 pointing devices on real hardware"
+text = """exs shall accept USB HID keyboards and mice attached to an xHCI controller directly
+or through USB 2 hubs, including devices plugged in or out while it runs, and a PS/2
+mouse or touchpad in its basic (mouse-compatible) mode; /proc/input shall list the
+input devices found."""
+kind = "functional"
+tests = ["a USB hub is found", "a USB keyboard behind a hub works", "a PS/2 mouse is found",
+         "a USB mouse behind a hub reports movement", "a USB mouse plugged into a root port while exs runs works",
+         "a USB mouse plugged into a hub while exs runs works", "unplugged USB devices leave /proc/input"]
+verification = ["make test-usb"]
+note = "Verified by make test-usb, which make verify does not run. Touchpad models (Synaptics, ALPS, Elantech) and endpoint stalls on real devices are not emulated by QEMU."
+
+[[req]]
+id = "HLR-BOOT-008"
 title = "Turn off and restart"
 text = """exs shall turn the computer off (ACPI sleep state S5, found in the FADT and the \\_S5
 package of the DSDT or an SSDT), restart it (the FADT's reset register) and halt it, when
@@ -98,7 +112,7 @@ hardware. make test-only GROUPS=power runs these checks on PS/2 without a pointe
 "poweroff run from the launcher" stands in for the Shut down button."""
 
 [[req]]
-id = "HLR-BOOT-008"
+id = "HLR-BOOT-009"
 title = "Scheduled shutdown"
 text = """shutdown shall take a time (now, +MINUTES or HH:MM, +1 when none is given), wait for it
 in the background, and cancel it with -c; -k shall only print the warning. A time it

@@ -1192,6 +1192,53 @@ SAFE_CMDLINE = [
 RUN = {"args": None, "machine": None, "passed": []}
 
 
+def usb_input(m, out, passed):
+    """make test-usb: a USB mouse and keyboard behind a hub, mice plugged in and
+    out while exs runs, and the PS/2 mouse, as listed in /proc/input. Typing
+    goes over the keyboard behind the hub. (qemu-xhci puts QEMU's USB port n
+    on the controller's port n + 4, after its four USB 3 ports.)"""
+    hub = re.search(r"usb: hub with \d+ ports on port (\d+)\n", read_log(m.log))
+    assert hub, "no USB hub found"
+    passed.append("a USB hub is found")
+    hub = hub.group(1)
+    start = m.pos
+    m.run([("cat /proc/input\n", f"usb mouse on port {hub}.1: 0 reports", None)], passed)
+    typed = re.search(rf"usb keyboard on port {hub}\.2: (\d+) reports", read_log(m.log)[start:])
+    assert typed and int(typed.group(1)) > 0, "typing did not go over the USB keyboard behind the hub"
+    passed.append("a USB keyboard behind a hub works")
+    assert "ps2 mouse" in read_log(m.log)[start:], "no PS/2 mouse listed"
+    passed.append("a PS/2 mouse is found")
+    for _ in range(5):
+        m.qmp.cmd("input-send-event", events=[{"type": "rel", "data": {"axis": "x", "value": 10}},
+                                               {"type": "rel", "data": {"axis": "y", "value": 5}}])
+        time.sleep(0.1)
+    start = m.pos
+    m.run([("cat /proc/input\n", f"usb mouse on port {hub}.1: ", None)], passed)
+    moved = re.search(rf"usb mouse on port {hub}\.1: (\d+) reports", read_log(m.log)[start:])
+    assert moved and int(moved.group(1)) > 0, "the mouse behind the hub sent no reports"
+    passed.append("a USB mouse behind a hub reports movement")
+
+    m.qmp.cmd("device_add", driver="usb-mouse", bus="xhci.0", port="2", id="hotmouse")
+    m.pos = wait_for(m.log, "usb: mouse on port ", m.pos)
+    root = read_log(m.log)[m.pos:].split("\n", 1)[0]
+    m.run([("cat /proc/input\n", f"usb mouse on port {root}: ", None)], passed)
+    m.qmp.cmd("device_del", id="hotmouse")
+    m.pos = wait_for(m.log, f"device on port {root} disconnected", m.pos)
+    passed.append("a USB mouse plugged into a root port while exs runs works")
+    m.qmp.cmd("device_add", driver="usb-mouse", bus="xhci.0", port="1.3", id="hubmouse")
+    m.pos = wait_for(m.log, f"usb: mouse on port {hub}.3\n", m.pos)
+    m.qmp.cmd("device_del", id="hubmouse")
+    m.pos = wait_for(m.log, f"device on port {hub}.3 disconnected", m.pos)
+    m.qmp.type("\n")
+    m.pos = wait_for(m.log, "$ ", m.pos)
+    passed.append("a USB mouse plugged into a hub while exs runs works")
+    start = m.pos
+    m.run([("cat /proc/input\n", f"usb mouse on port {hub}.1", None)], passed)
+    listing = read_log(m.log)[start:m.pos]
+    assert f"port {root}:" not in listing and f"port {hub}.3" not in listing, "an unplugged mouse is still listed"
+    passed.append("unplugged USB devices leave /proc/input")
+
+
 def write_results(failed=None):
     args = RUN["args"]
     if not args or not args.results:
@@ -1317,6 +1364,8 @@ def main():
                     linux(m, args.out, passed, args.linux)
                 elif g == "compat":
                     compat(m, args.out, passed, args.windows, args.linux)
+                elif g == "usb":
+                    usb_input(m, args.out, passed)
                 else:
                     m.run(globals()[g.upper()], passed)
         finally:

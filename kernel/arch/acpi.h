@@ -40,3 +40,6 @@ void acpi_init(uint64_t rsdp_phys);
 void *acpi_find_table(const char *sig);
 // The nth table with that signature (there can be several SSDTs), from 0.
 void *acpi_find_table_nth(const char *sig, int nth);
+// True if the DSDT or an SSDT has these bytes (a crude look for a device id
+// without interpreting AML).
+bool acpi_aml_contains(const void *needle, uint64_t n);

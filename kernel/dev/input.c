@@ -183,3 +183,45 @@ void input_init(struct vnode *dev) {
     ev_vn.ino = vfs_next_ino();
     ramfs_link(dev, "events", &ev_vn);
 }
+
+// --- the device list (/proc/input) ---------------------------------------------------
+
+#define MAX_DEVICES 32
+
+static struct {
+    bool used;
+    char desc[64];
+    uint32_t reports;
+} devices[MAX_DEVICES];
+
+int input_device_add(const char *desc) {
+    uint64_t fl = irq_save();
+    for (int i = 0; i < MAX_DEVICES; i++)
+        if (!devices[i].used) {
+            devices[i].used = true;
+            devices[i].reports = 0;
+            snprintf(devices[i].desc, sizeof(devices[i].desc), "%s", desc);
+            irq_restore(fl);
+            return i;
+        }
+    irq_restore(fl);
+    return -1;
+}
+
+void input_device_remove(int id) {
+    if (id >= 0 && id < MAX_DEVICES) devices[id].used = false;
+}
+
+void input_device_report(int id) {
+    if (id >= 0 && id < MAX_DEVICES) devices[id].reports++;
+}
+
+int input_device_list(char *buf, int size) {
+    int len = 0;
+    uint64_t fl = irq_save();
+    for (int i = 0; i < MAX_DEVICES && len < size; i++)
+        if (devices[i].used)
+            len += snprintf(buf + len, size - len, "%s: %u reports\n", devices[i].desc, devices[i].reports);
+    irq_restore(fl);
+    return len < size ? len : size;
+}

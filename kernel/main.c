@@ -82,8 +82,6 @@ void kmain(struct boot_info *bi) {
     apic_init();
     timer_init(100);
     rtc_init();
-    keyboard_init();
-    ps2_mouse_init();
     serial_enable_input();
     kprintf("timer at %u Hz (%s)\n", timer_hz(),
             apic_active() ? "local APIC" : "PIT");
@@ -91,7 +89,13 @@ void kmain(struct boot_info *bi) {
     pci_init();
     ahci_init();
     nvme_init();
+    // xHCI first: taking it from the firmware ends the firmware's PS/2
+    // emulation of USB keyboards and mice, so the PS/2 set-up after it talks
+    // to the real controller (or finds there is none).
     xhci_init();
+    keyboard_init();
+    ps2_mouse_init();
+    i2c_hid_notice();
     net_init();
     vfs_automount();
     kprintf("\n");
