@@ -171,6 +171,8 @@ int acpi_i2c_hid_scan(const uint8_t *block, uint32_t len, struct acpi_i2c_dev *o
         int found = 0;
         for (const uint8_t *q = s; q < e && n < max; q++) {
             if (*q != 0x8E || !i2c_desc_at(q, e, &d) || !directly_in(s, e, q)) continue;
+            // a template that firmware fills in at run time (address 0, controller "NULL")
+            if (d.addr == 0 || !strcmp(d.controller, "NULL")) continue;
             bool dup = false;
             for (int i = 0; i < n; i++)
                 if (!strcmp(out[i].device, d.device) && out[i].addr == d.addr && !strcmp(out[i].controller, d.controller))

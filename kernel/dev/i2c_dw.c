@@ -149,11 +149,18 @@ int i2c_find_pci(struct i2c_bus *out, int max) {
         memset(b, 0, sizeof(*b));
         b->pci = d;
         b->phys = phys;
+        int power = -1;
         if (known) {
             uint8_t pm = pci_find_cap(d, 0x01);
-            if (pm && (pci_read16(d, pm + 4) & 3)) { // in D3: to D0
+            if (pm) power = pci_read16(d, pm + 4) & 3;
+            if (power > 0) {
+                // In D3: to D0. Coming out of D3 may reset the function and
+                // with it the BAR, so the BAR is written back afterwards.
+                uint32_t bar_lo = pci_read32(d, 0x10), bar_hi = pci_read32(d, 0x14);
                 pci_write16(d, pm + 4, pci_read16(d, pm + 4) & ~3);
                 pit_wait_us(10000);
+                pci_write32(d, 0x10, bar_lo);
+                pci_write32(d, 0x14, bar_hi);
             }
             pci_enable(d);
         } else if (!(pci_read16(d, 0x04) & 2)) {
@@ -162,12 +169,23 @@ int i2c_find_pci(struct i2c_bus *out, int max) {
         b->regs = vmm_map_mmio(phys, size < 0x1000 ? 0x1000 : size, CACHE_UC);
         if (!b->regs) continue;
         if (known && size >= 0x248) {
+            wr(b, LPSS_RESETS, 0); // through a reset, as Linux does
+            pit_wait_us(1000);
             wr(b, LPSS_RESETS, LPSS_RESETS_OUT);
+            pit_wait_us(1000);
             wr(b, LPSS_REMAP_LO, (uint32_t)phys);
             wr(b, LPSS_REMAP_HI, (uint32_t)(phys >> 32));
         }
         snprintf(b->name, sizeof(b->name), "%02x:%02x.%x", d->bus, d->slot, d->func);
-        if (!setup(b)) continue; // not an I2C controller (or one still in reset)
+        if (!setup(b)) { // not an I2C controller (or one still in reset)
+            if (known)
+                kprintf("i2c: %s (%04x:%04x) not usable: BAR 0x%llx size 0x%llx, D%d, command 0x%04x, "
+                        "type 0x%08x, LPSS caps 0x%08x, resets 0x%08x\n",
+                        b->name, d->vendor, d->device, (unsigned long long)phys, (unsigned long long)size, power,
+                        pci_read16(d, 0x04), rd(b, IC_COMP_TYPE), size >= 0x300 ? rd(b, 0x2FC) : 0,
+                        size >= 0x248 ? rd(b, LPSS_RESETS) : 0);
+            continue;
+        }
         if (!known) pci_enable(d); // bus mastering too, now that it is known to be one
         kprintf("i2c: controller %s (%04x:%04x), FIFOs %d/%d\n", b->name, d->vendor, d->device, b->tx_depth,
                 b->rx_depth);
