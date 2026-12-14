@@ -77,5 +77,16 @@ void input_pointer_rel(int dx, int dy, int wheel, int buttons);
 void input_pointer_abs(int x, int y, int wheel, int buttons);
 struct vnode;
 void input_init(struct vnode *dev);
-// PS/2 mouse on the controller's second port (keyboard.c).
+
+// The list of input devices in /proc/input, for seeing what exs found on a
+// real machine. input_device_add returns an id (-1 if the list is full).
+int input_device_add(const char *desc);
+void input_device_remove(int id);
+void input_device_report(int id); // counts a report the device sent
+// Writes the list into buf; returns its length.
+int input_device_list(char *buf, int size);
+// PS/2 mouse or touchpad on the controller's second port (keyboard.c).
 void ps2_mouse_init(void);
+// Says so when ACPI describes an I2C HID touchpad or touchscreen, which exs
+// has no driver for (keyboard.c).
+void i2c_hid_notice(void);

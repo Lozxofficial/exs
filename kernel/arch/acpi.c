@@ -101,6 +101,31 @@ static void parse_mcfg(void) {
         }
 }
 
+static bool table_contains(const struct sdt_header *h, const void *needle, uint64_t n) {
+    const uint8_t *p = (const uint8_t *)h;
+    for (uint64_t i = sizeof(*h); i + n <= h->length; i++)
+        if (!memcmp(p + i, needle, n)) return true;
+    return false;
+}
+
+bool acpi_aml_contains(const void *needle, uint64_t n) {
+    if (!root) return false;
+    const uint8_t *fadt = acpi_find_table("FACP");
+    if (fadt) {
+        uint32_t len = ((const struct sdt_header *)fadt)->length;
+        uint64_t dsdt = len >= 148 ? *(const uint64_t *)(fadt + 140) : 0; // X_DSDT
+        if (!dsdt) dsdt = *(const uint32_t *)(fadt + 40);
+        if (dsdt && table_contains(P2V(dsdt), needle, n)) return true;
+    }
+    uint64_t count = (root->length - sizeof(*root)) / (use_xsdt ? 8 : 4);
+    for (uint64_t i = 0; i < count; i++) {
+        uint64_t phys = use_xsdt ? ((uint64_t *)(root + 1))[i] : ((uint32_t *)(root + 1))[i];
+        struct sdt_header *h = P2V(phys);
+        if (!memcmp(h->sig, "SSDT", 4) && table_contains(h, needle, n)) return true;
+    }
+    return false;
+}
+
 void acpi_init(uint64_t rsdp_phys) {
     if (!rsdp_phys) {
         kprintf("acpi: no RSDP from firmware\n");
