@@ -41,9 +41,12 @@ USER = ["-target", "x86_64-unknown-none-elf", "-std=gnu11", "-nostdlibinc", "-is
         "-I", "ui/include", "-I", "ui/fonts", "-I", "desktop/exsd", "-I", "user/pkg", "-I", "java/vm"]
 BOOT = ["-target", "x86_64-unknown-windows", "-std=c11", "-ffreestanding", "-fshort-wchar",
         "-fno-builtin", "-I", "include"]
+BIOS = ["-target", "i386-unknown-none-elf", "-std=c11", "-ffreestanding", "-fno-builtin", "-mno-sse",
+        "-mno-mmx", "-I", "include"]
 
 GROUPS = [
     ("boot", BOOT, ["boot/*.c"]),
+    ("bios", BIOS, ["boot/bios/*.c"]),
     ("kernel", KERNEL, ["kernel/**/*.c"]),
     ("libc", LIBC, ["libc/src/*.c"]),
     ("programs", USER, ["user/bin/*.c", "user/pkg/*.c"]),

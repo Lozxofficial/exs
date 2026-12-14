@@ -1,4 +1,4 @@
-# exs build. Needs: clang, lld (ld.lld + lld-link), llvm-ar, make, qemu-system-x86_64,
+# exs build. Needs: clang, lld (ld.lld + lld-link), llvm-ar, llvm-objcopy, make, qemu-system-x86_64,
 # OVMF firmware, python3 and mtools.
 #
 #   make          build build/esp (EFI/BOOT/BOOTX64.EFI + kernel.elf)
@@ -10,7 +10,9 @@
 #                 exs starts to work at the shell, and boots once more to the desktop
 #   make verify   unit tests, boot test with coverage, static analysis, traceability report (cert/)
 #   make test-ps2 the same test typing on the PS/2 keyboard
-#   make img      FAT disk image for a USB stick: build/exs.img
+#   make img      disk image for a USB stick, bootable on UEFI and BIOS PCs: build/exs.img
+#   make run-bios boot build/exs.img in QEMU on a BIOS (SeaBIOS), with the exs BIOS loader
+#   make test-bios the boot test on a BIOS: boots build/exs.img through the BIOS loader
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /apps or /bin
 #   make win-test run the Windows test programs (tests/windows) on exwin built for the host
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
@@ -39,6 +41,7 @@ CONFIG_ARGS  = $(foreach v,$(CONFIG_VARS),'$(v)=$(subst ','\'',$($(v)))')
 CC      := clang
 LD      := ld.lld
 AR      := llvm-ar
+OBJCOPY := llvm-objcopy
 EFILD   := lld-link
 QEMU    := qemu-system-x86_64
 # COVERAGE=1 builds everything except the UEFI loader with coverage
@@ -64,6 +67,14 @@ WARN := -Wall -Wextra -Werror=implicit-function-declaration -Wno-unused-paramete
 BOOT_CFLAGS := -target x86_64-unknown-windows -std=c11 -O2 $(WARN) \
     -ffreestanding -fno-stack-protector -fshort-wchar -mno-red-zone -mno-stack-arg-probe \
     -fno-builtin -I include
+
+# The BIOS loader (boot/bios): a boot sector and a 32-bit stage 2 that calls
+# the BIOS from real mode, both flat binaries (tools/mkbios.py installs them).
+BIOS_CFLAGS := -target i386-unknown-none-elf -std=c11 -Os $(WARN) \
+    -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-builtin \
+    -mno-sse -mno-mmx -mno-80387 -fno-asynchronous-unwind-tables -I include
+BIOS     := $(BUILD)/bios
+BIOS_BIN := $(BIOS)/mbr.bin $(BIOS)/stage2.bin
 
 KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 -g $(WARN) \
     -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-builtin \
@@ -171,7 +182,7 @@ GRADLE_FLAGS  ?=
 # the boot test runs the Kotlin checks once the samples are built
 KOTLIN_TEST    = $(if $(wildcard $(BUILD)/kotlin-apps/ktest),--kotlin)
 
-all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(ESP)/kernel.elf $(ESP)/initrd.tar $(REPO_INDEX) cmdline
+all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(BIOS_BIN) $(ESP)/kernel.elf $(ESP)/initrd.tar $(REPO_INDEX) cmdline
 
 cmdline:
 	@mkdir -p $(ESP)
@@ -184,6 +195,21 @@ $(BUILD)/boot/%.o: boot/%.c boot/efi.h include/bootinfo.h include/elf.h
 $(ESP)/EFI/BOOT/BOOTX64.EFI: $(BOOT_OBJS)
 	@mkdir -p $(dir $@)
 	$(EFILD) -subsystem:efi_application -entry:efi_main -nodefaultlib -out:$@ $^
+
+$(BIOS)/%.o: boot/bios/%.c include/bootinfo.h include/elf.h
+	@mkdir -p $(dir $@)
+	$(CC) $(BIOS_CFLAGS) -c $< -o $@
+
+$(BIOS)/%.o: boot/bios/%.S
+	@mkdir -p $(dir $@)
+	$(CC) $(BIOS_CFLAGS) -c $< -o $@
+
+$(BIOS)/mbr.bin: $(BIOS)/mbr.o
+	$(LD) -Ttext=0x7C00 -e _start --oformat=binary -o $@ $<
+
+$(BIOS)/stage2.bin: $(BIOS)/entry.o $(BIOS)/main.o boot/bios/linker.ld
+	$(LD) -T boot/bios/linker.ld -nostdlib -static -o $(BIOS)/stage2.elf $(BIOS)/entry.o $(BIOS)/main.o
+	$(OBJCOPY) -O binary $(BIOS)/stage2.elf $@
 
 $(BUILD)/kernel/%.o: kernel/%.c
 	@mkdir -p $(dir $@)
@@ -556,6 +582,10 @@ test-server: $(PKG_BINS)
 	python3 tools/test_pkgserver.py
 
 # A GPT disk image with an EFI system partition, ready to dd onto a USB stick.
+# It boots on UEFI (EFI/BOOT/BOOTX64.EFI) and on BIOS (the exs BIOS loader in
+# the protective MBR and the gap before the partition, tools/mkbios.py).
+# (Some old BIOSes only boot a disk with a partition marked active; the
+# protective MBR has none, as UEFI wants it.)
 img: all
 	rm -f $(BUILD)/exs.img
 	python3 tools/mkgpt.py $(BUILD)/exs.img 128 --type esp --name "EFI system"
@@ -564,7 +594,20 @@ img: all
 	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
 	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/kernel.elf $(ESP)/initrd.tar $(wildcard $(ESP)/cmdline) ::/
 	mcopy -s -i $(BUILD)/exs.img@@1M $(ESP)/repo ::/
+	python3 tools/mkbios.py $(BUILD)/exs.img $(BIOS)/mbr.bin $(BIOS)/stage2.bin
 	@echo "wrote $(BUILD)/exs.img"
+
+# The image on a BIOS machine: QEMU's own firmware is SeaBIOS when no OVMF is given.
+BIOS_QEMU_FLAGS = -machine q35 -m 512M -no-reboot $(NET_FLAGS) -drive format=raw,file=$(BUILD)/exs.img
+.PHONY: run-bios test-bios
+run-bios: img $(BUILD)/disks/data.img
+	$(QEMU) $(BIOS_QEMU_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/data.img) -serial stdio
+
+# The boot test's basic and safe mode checks, and the boot to the desktop,
+# with exs started by the BIOS loader (USB keyboard, no PS/2, as in make test)
+test-bios: img $(TEST_DISKS) test-data-disk
+	python3 tools/qemu_test.py --qemu "$(QEMU) $(BIOS_QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img) $(TEST_USB_FLAGS)" \
+	    --out $(BUILD)/test-bios --only bios
 
 # A UEFI-bootable ISO for CDs and VMs (VirtualBox, VMware, Ventoy...). The ESP
 # is an El Torito image and also a GPT partition, so it can be dd'ed to USB too.
