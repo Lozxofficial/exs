@@ -188,7 +188,7 @@ packages/mytool/files/...     copied as-is under /usr (share/..., etc.)
 ```
 
 The sample packages are `hello`, `grep`, `hexdump`, `calc`, `exfetch`,
-`fortune` and `fortune-data`.
+`recover`, `fortune` and `fortune-data`.
 
 `exfetch` shows the exs logo beside facts about the running system: OS,
 kernel, the machine it runs on (bare metal or which hypervisor), uptime,
@@ -202,6 +202,40 @@ exfetch
 ```
 
 ![exfetch in the desktop's terminal](screenshot-exfetch.png)
+
+### Recovering deleted files
+
+The `recover` package gets deleted files back, in two ways, like
+extundelete and PhotoRec on Linux:
+
+```sh
+pkg install recover
+recover list nvme0                              # the deleted files on a FAT volume
+recover undelete nvme0 /mnt/sata1p1/rescued     # restore all of them, with their folders
+recover undelete nvme0 /mnt/sata1p1/rescued 'docs/*.txt' photo.png   # or just some
+recover carve sata1 /mnt/nvme0/carved           # find files by what they look like inside
+recover carve -F -t jpg,png nvme0p2 /mnt/sata1p1/pics   # only pictures, only in free space
+```
+
+`undelete` reads the directory entries that FAT keeps after a delete: the
+size, the first cluster and the long name are still there, only the first
+letter of the short name is lost (a `_` stands in for it when a file had no
+long name). The data is read from the clusters that are still free. `list`
+says which files can still be recovered and which were overwritten by newer
+files (`-a` recovers those anyway, as they are now), and `-d` also searches
+the free space for deleted folders whose own entries were reused.
+
+`carve` works without a filesystem at all, so it also finds files after a
+format or on a damaged disk: it reads the disk sector by sector looking for
+JPEG, PNG, GIF, BMP, PDF, ZIP (and `.jar`, `.docx`), ELF, tar, RIFF (WAV, AVI,
+WebP) and SQLite files, and works out where each ends from its own structure.
+`-F` looks only at the free space of a FAT volume, so live files are not found
+again.
+
+The source can be a disk, a partition or an image file (`clone` makes one).
+`recover` opens it read-only and refuses to write the recovered files onto the
+same disk, where they could land on the clusters of the files still to be
+recovered.
 
 ### The package server
 

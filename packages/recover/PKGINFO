@@ -1,0 +1,4 @@
+name: recover
+version: 1.0
+description: Get deleted files back: undelete on FAT volumes, and carve pictures, documents, archives and programs from any disk
+depends:
