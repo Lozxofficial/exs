@@ -256,6 +256,8 @@ class Machine:
 BASICS = [
     ("echo hello from exs\n", "hello from exs\n", "echo runs as a separate program"),
     ("ls /bin\n", "memtest\n", "ls lists /bin"),
+    ("test -f /bin/crash && test -f /bin/strace && test -f /apps/gallery && echo dev tools here\n",
+     "\ndev tools here\n", "booted with dev (make run, the boot tests), the developer tools are there"),
     ("echo saved text > /note.txt\n", None, None),
     ("cat /note.txt\n", "saved text\n", "redirect to a file and read it back"),
     ("mkdir /work\n", None, None),
@@ -1177,7 +1179,7 @@ def safe_mode(m, out, passed):
     m.pos = wait_for(m.log, "exs:/$ ", m.pos)
     passed.append("Ctrl+Alt+Backspace leaves the desktop for the shell on the text console")
     m.run([
-        ("cat /dev/cmdline\n", "\nsafe\n", "the kernel command line is in /dev/cmdline"),
+        ("cat /dev/cmdline\n", "\nsafe dev\n", "the kernel command line is in /dev/cmdline"),
         ("echo $PATH $EXS_SAFE\n", "\n/bin 1\n", None),
         ("calc 6*7\n", "command not found", "installed programs are left out in safe mode"),
         ("test ! -d /usr && ls /mnt/usr/bin\n", "calc", "safe mode puts the data disk at /mnt/usr instead of /usr"),
@@ -1197,11 +1199,22 @@ SAFE_DESKTOP_READY = "exsd: safe mode, wallpaper aurora"
 # A build with SAFE=1 TEXT=1 booted without a key (make test-safe): both words
 # are in \cmdline on the boot disk.
 SAFE_CMDLINE = [
-    ("cat /dev/cmdline\n", "\nsafe text\n", "safe in the command line file starts safe mode"),
+    ("cat /dev/cmdline\n", "\nsafe text dev\n", "safe in the command line file starts safe mode"),
     ("echo $PATH $EXS_SAFE\n", "\n/bin 1\n", "text in the command line file starts on the text console"),
     ("test -d /mnt/usr && test ! -d /usr && cat /dev/net\n", "\noff in safe mode\n", None),
 ]
 
+
+# QEMU booted without the "dev" word, as a real PC boots (make test-native):
+# the developer tools are left out of /bin and /apps, and so of the launcher.
+NATIVE = [
+    ("cat /dev/cmdline\n", "\ntext\n", "QEMU without DEV passes nothing more on the command line"),
+    ("test ! -e /bin/crash && test ! -e /bin/memtest && test ! -e /bin/strace && test ! -e /bin/ipctest"
+     " && echo none in bin\n", "\nnone in bin\n", "booted without dev, the developer programs are not in /bin"),
+    ("test ! -e /apps/gallery && test -f /apps/pkgmaker && echo no gallery\n", "\nno gallery\n",
+     "booted without dev, the Widget Gallery is not in /apps or the launcher"),
+    ("ls /bin\n", "uname\n", None),
+]
 
 # what main() is doing, for the results file when a check fails
 RUN = {"args": None, "machine": None, "passed": []}

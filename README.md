@@ -442,6 +442,7 @@ Tests:
 | `make test-bios` | the boot test through the BIOS loader, from `exs.img` |
 | `make test-usb` | a USB hub with a mouse and keyboard, and mice hot plugged |
 | `make test-safe` | safe mode and the text console from the `cmdline` file |
+| `make test-native` | a boot without the developer tools, as on a real PC |
 | `make test-config` | the configuration generator, and a boot with a static address |
 | `make test-server` | the package server, without QEMU |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
@@ -466,6 +467,14 @@ or UEFI in legacy/CSM mode. The BIOS loader needs a VESA mode with 32-bit
 colour, which practically every graphics card since the 2000s has. A few old
 BIOSes only boot disks with an active partition, which this GPT disk does not
 have.
+
+The developer tools (the test programs `crash`, `ipctest`, `memtest`,
+`protecttest` and `threadtest`, `strace`, and the Widget Gallery app) are only
+there when exs is started by `make run` or a boot test: QEMU passes the word
+`dev` to the kernel through its fw_cfg device, not on the boot disk, so a
+stick or ISO boots on a real PC without them. Put `dev` in the stick's
+`cmdline` file to have them there too; `make run DEV=0` shows exs in QEMU as a
+real PC does.
 
 - **Keyboard and mouse:** USB on xHCI controllers, directly or through USB 2
   hubs, and PS/2. On Intel 7, 8 and 9 series chipsets exs moves the ports from
