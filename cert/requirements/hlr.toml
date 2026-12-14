@@ -553,6 +553,20 @@ colours or headings."""
 kind = "functional"
 tests = ["pkg -p lists packages for programs", "Software installs a package"]
 
+[[req]]
+id = "HLR-PKG-010"
+title = "Recovering deleted files"
+text = """The recover package shall list the deleted files of a FAT volume on a disk, partition or
+image file, restore them with their long names and folders into a folder on another disk,
+and find files by their signatures in the whole disk or only its free space. It shall only
+read the disk it recovers, and refuse a destination on that disk."""
+kind = "functional"
+tests = ["recover lists the deleted files of a FAT volume", "recover keeps the long names of deleted files",
+         "recover refuses to write onto the disk it recovers", "recover undeletes files onto another disk",
+         "an undeleted file keeps its folder and contents", "an undeleted program matches the original byte for byte",
+         "recover carve finds a deleted program in the free space", "a carved program matches the original",
+         "recover reads a disk image and finds its FAT partition"]
+
 # --- network -----------------------------------------------------------------
 
 [[req]]

@@ -350,7 +350,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(8 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(9 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -375,6 +375,33 @@ PACKAGES = [
     ("pkg remove fortune-data\n", "needed by fortune", "pkg refuses to break dependencies"),
     ("pkg -y remove fortune; pkg autoremove\n", "removing fortune-data 1.0... done", "pkg autoremove"),
     ("ls /usr/bin\n", "hexdump", None),
+]
+
+# recover (a package): files deleted on the NVMe disk (FAT32) are listed,
+# restored onto the SATA disk and found again by carving the free space. The
+# test disks are kept between runs, so the outputs of an earlier run go first.
+DISK_RECOVER = [
+    ("pkg -y install recover grep\n", None, None),
+    ("rm -r /mnt/sata1p1/rescued /mnt/sata1p1/carved; mkdir -p /mnt/nvme0/docs\n", None, None),
+    ("echo dear diary > /mnt/nvme0/docs/letter.txt; cp /bin/sh '/mnt/nvme0/Old Shell Program'\n", None, None),
+    ("rm /mnt/nvme0/docs/letter.txt '/mnt/nvme0/Old Shell Program'\n", None, None),
+    ("recover list nvme0 | grep letter\n", f"\n{'ok':<11} {'11':>10}  ", "recover lists the deleted files of a FAT volume"),
+    ("recover list nvme0 | grep Shell\n", "  /Old Shell Program\n", "recover keeps the long names of deleted files"),
+    ("recover undelete nvme0 /mnt/nvme0/rescued\n", "\nrecover: /mnt/nvme0/rescued is on nvme0, the disk being recovered",
+     "recover refuses to write onto the disk it recovers"),
+    ("recover undelete nvme0 /mnt/sata1p1/rescued letter.txt 'Old Shell*'\n",
+     "\nrecover: 2 recovered into /mnt/sata1p1/rescued\n", "recover undeletes files onto another disk"),
+    ("cat /mnt/sata1p1/rescued/docs/letter.txt\n", "\ndear diary\n", "an undeleted file keeps its folder and contents"),
+    ("cmp /bin/sh '/mnt/sata1p1/rescued/Old Shell Program' && echo same\n", "\nsame\n",
+     "an undeleted program matches the original byte for byte"),
+    ("recover carve -F -t elf nvme0 /mnt/sata1p1/carved\n", "\nrecover: 1 file carved into /mnt/sata1p1/carved: 1 elf\n",
+     "recover carve finds a deleted program in the free space", 120),
+    ("find /mnt/sata1p1/carved -type f | xargs cmp /bin/sh && echo same\n", "\nsame\n",
+     "a carved program matches the original"),
+    # a whole-disk image with a GPT: recover finds the FAT partition in it
+    ("clone -y sata1 /sata1.img > /dev/null; recover list /sata1.img | head -n 1\n",
+     "\nrecover: using partition 1 of /sata1.img\n", "recover reads a disk image and finds its FAT partition", 120),
+    ("rm /sata1.img\n", None, None),
 ]
 
 # Abnormal inputs (DO-178C robustness tests, cert/requirements/hlr.toml): each
@@ -1078,7 +1105,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(9 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(10 packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1170,7 +1197,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
         compat(m, args.out, passed, args.windows, args.linux)
