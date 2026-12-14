@@ -459,6 +459,21 @@ text = "A program writing to a pipe whose reader has exited shall stop instead o
 kind = "robustness"
 tests = ["yes stops when the pipe closes"]
 
+[[req]]
+id = "HLR-CMD-007"
+title = "Cloning disks"
+text = """exs shall provide clone, which copies a whole disk or partition, or an image file, onto
+another disk, partition or image file block for block, showing its progress, and can read both
+back to compare them. Before writing to a disk it shall refuse a target that is mounted, that is
+or contains the source or lies inside it, or that is smaller than the source, and ask for yes
+unless given -y; it shall refuse an image file stored on the disk it copies."""
+kind = "functional"
+tests = ["clone -l lists the disks and their sizes", "clone -l shows where a disk is mounted",
+         "clone refuses a mounted target", "clone refuses a target inside the source",
+         "clone refuses an image file on the disk it copies", "clone asks before overwriting a disk",
+         "clone copies a whole disk block for block and verifies the copy",
+         "clone copies to and from image files", "a disk made by clone has its partition mounted after a reboot"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

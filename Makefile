@@ -113,13 +113,15 @@ QEMU_FLAGS := -machine q35 -m 512M -no-reboot $(NET_FLAGS) \
 DATA_DISK_FLAGS = -drive file=$(1),format=raw,if=none,id=data -device ide-hd,drive=data,bus=ide.2
 
 # Extra hardware for `make test`: an NVMe disk formatted FAT32 without a
-# partition table, a SATA disk with GPT and one FAT32 partition, and a USB
+# partition table, a SATA disk with GPT and one FAT32 partition, a blank SATA
+# disk for clone to copy the GPT disk onto (made with the data disk), and a USB
 # keyboard. `make test` also removes the PS/2 controller, so typing has to go
 # over USB; `make test-ps2` runs the same checks typing on PS/2 instead.
 TEST_DISKS := $(BUILD)/disks/nvme.img $(BUILD)/disks/sata.img
 TEST_DISK_FLAGS := \
     -drive file=$(BUILD)/disks/nvme.img,format=raw,if=none,id=nv -device nvme,serial=exs1,drive=nv \
-    -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1
+    -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1 \
+    -drive file=$(BUILD)/disks/clone.img,format=raw,if=none,id=cl -device ide-hd,drive=cl,bus=ide.3
 TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
 
 # The kernel command line (include/bootinfo.h), which the loader reads from
@@ -459,12 +461,14 @@ $(BUILD)/disks/sata.img: tools/mkgpt.py
 	printf 'a file on a GPT partition\n' > $(BUILD)/disks/notes.txt
 	mcopy -i $@@@1M $(BUILD)/disks/notes.txt ::/notes.txt
 
-# A blank /usr disk for each test run (the test reboots once to check persistence).
+# A blank /usr disk for each test run (the test reboots once to check persistence),
+# and a blank disk (sata3) for clone to write to.
 .PHONY: test-data-disk
 test-data-disk:
 	@mkdir -p $(BUILD)/disks
 	dd if=/dev/zero of=$(BUILD)/disks/test-data.img bs=1M count=64 status=none
 	mformat -i $(BUILD)/disks/test-data.img -F -v EXSDATA ::
+	dd if=/dev/zero of=$(BUILD)/disks/clone.img bs=1M count=64 status=none
 
 TEST_QEMU = $(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img)
 
