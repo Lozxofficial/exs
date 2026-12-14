@@ -28,7 +28,7 @@ processes, from the initrd or from disk.
 - More commands: `tail`, `tac`, `sort`, `uniq`, `tr`, `cut`, `nl`, `rev`,
   `tee`, `seq`, `yes`, `printf`, `expr`, `test`, `xargs`, `find`, `which`,
   `du`, `stat`, `cmp`, `diff`, `sha256sum`, `base64`, `basename`, `dirname`,
-  `realpath`, `hostname`, `whoami`.
+  `realpath`, `hostname`, `whoami`, `clone` (see below).
 
 **Step 3 done:** exs has its own C library and a package manager.
 
@@ -71,6 +71,27 @@ restarting but not a reboot until there is a disk to keep it on.
 The terminal supports this with a raw mode (`termios`: `ICANON`/`ECHO` off)
 and sends the usual VT100 sequences for arrow and editing keys, on both USB
 and PS/2 keyboards.
+
+### Cloning a disk
+
+`clone` copies a whole disk or partition onto another, block for block, like
+`dd` or Clonezilla's disk-to-disk mode. Either side can also be an image file,
+to save a disk to a file or write one back.
+
+```
+clone -l                        # the disks and partitions, sizes, mount points
+clone sata1 sata3               # copy disk sata1 onto sata3 (asks first)
+clone -v nvme0p2 sata1p1        # a partition, then read both back and compare
+clone /dev/sata1 /mnt/nvme0/sata1.img   # save a disk to an image file
+clone -y /mnt/nvme0/sata1.img sata1     # write it back without asking
+```
+
+Before writing to a disk, `clone` refuses one that is mounted (or has a mounted
+partition), that is the source or overlaps it, or that is smaller than the
+source, and then asks for `yes` (`-y` skips the question). It shows the
+progress and speed as it goes. The kernel finds partitions when it starts, so
+the partitions of a disk made by `clone` show up, and are mounted, after a
+reboot.
 
 ### Safe mode
 

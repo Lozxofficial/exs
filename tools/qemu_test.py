@@ -278,6 +278,22 @@ BASICS = [
     ("ls /mnt/sata1p1\n", "A_Long_Directory_Name/", "SATA disk: directory with a long name created"),
 ]
 
+# clone copies the GPT disk (sata1) onto the blank one (sata3) and checks the
+# copy; after the reboot of the whole test sata3's partition is mounted too.
+DISK_CLONE = [
+    ("clone -l\n", "\nsata3            64 MiB  \n", "clone -l lists the disks and their sizes"),
+    ("clone -l\n", "\nnvme0            64 MiB  /mnt/nvme0\n", "clone -l shows where a disk is mounted"),
+    ("clone sata1 nvme0\n", "\nclone: nvme0 is mounted at /mnt/nvme0", "clone refuses a mounted target"),
+    ("clone sata1 sata1p1\n", "\nclone: sata1p1 is a partition of sata1\n", "clone refuses a target inside the source"),
+    ("clone /dev/sata1 /mnt/sata1p1/disk.img\n", "\nclone: /mnt/sata1p1/disk.img is on sata1 itself",
+     "clone refuses an image file on the disk it copies"),
+    ("echo no | clone sata1 sata3\n", "\nclone: cancelled, nothing was written\n", "clone asks before overwriting a disk"),
+    ("echo yes | clone -v sata1 sata3\n", "\nclone: verified, /dev/sata3 matches /dev/sata1\n",
+     "clone copies a whole disk block for block and verifies the copy", 300),
+    ("clone -y /mnt/nvme0/hello-1.0.pkg /hello.img && cmp /mnt/nvme0/hello-1.0.pkg /hello.img && echo same\n",
+     "\nsame\n", "clone copies to and from image files"),
+]
+
 HISTORY = [
     ("echo fish style\n", "\nfish style\n", None),
     ("uname\n", "\nexs\n", None),
@@ -924,6 +940,7 @@ AFTER_REBOOT = [
     ("cat /usr/etc/desktop/settings\n", "wallpaper = aurora", "the settings are kept across a reboot"),
     ("pkg list\n", "hexdump", "installed packages are still there after a reboot"),
     ("calc 6*7\n", "\n42\n", "installed programs still run after a reboot"),
+    ("cat /mnt/sata3p1/notes.txt\n", "a file on a GPT partition", "a disk made by clone has its partition mounted after a reboot"),
 ]
 
 # What safe mode has to leave out: installed programs, and settings of the
@@ -1153,7 +1170,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + CONFIG + IPC + THREADS + PACKAGES + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
         compat(m, args.out, passed, args.windows, args.linux)

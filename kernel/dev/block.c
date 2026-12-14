@@ -162,24 +162,48 @@ static void scan_partitions(struct blockdev *disk) {
 
 // --- device nodes: /dev/<name>, byte-addressed reads and writes ---------------------
 
+// Whole sectors move in runs of up to DEV_RUN bytes, so reading or writing a
+// disk from start to end (clone, or a program copying an image) costs one
+// driver request per run instead of one per sector, and a write of whole
+// sectors does not read them first. Only a partial sector at either end is
+// read, changed and written back.
+#define DEV_RUN (64 * 1024)
+
 static int64_t dev_rw(struct vnode *vn, void *buf, uint64_t len, uint64_t off, bool write) {
     struct blockdev *bd = vn->data;
-    uint64_t total = bd->sectors * bd->sector_size;
+    uint32_t ss = bd->sector_size;
+    uint64_t total = bd->sectors * ss;
     if (off >= total) return 0;
     if (len > total - off) len = total - off;
-    uint8_t *tmp = kmalloc(bd->sector_size);
+    uint32_t run = DEV_RUN / ss ? DEV_RUN / ss : 1; // sectors per request
+    uint8_t *tmp = kmalloc((uint64_t)run * ss);
     if (!tmp) return -ENOMEM;
     uint64_t done = 0;
     while (done < len) {
-        uint64_t pos = off + done, lba = pos / bd->sector_size, in = pos % bd->sector_size;
-        uint64_t chunk = bd->sector_size - in;
-        if (chunk > len - done) chunk = len - done;
-        int err = block_read(bd, lba, 1, tmp);
-        if (!err && write) {
-            memcpy(tmp + in, (const uint8_t *)buf + done, chunk);
-            err = block_write(bd, lba, 1, tmp);
-        } else if (!err) {
-            memcpy((uint8_t *)buf + done, tmp + in, chunk);
+        uint64_t pos = off + done, lba = pos / ss, in = pos % ss;
+        uint64_t chunk;
+        int err;
+        if (in == 0 && len - done >= ss) {
+            uint64_t n = (len - done) / ss;
+            if (n > run) n = run;
+            chunk = n * ss;
+            if (write) {
+                memcpy(tmp, (const uint8_t *)buf + done, chunk);
+                err = block_write(bd, lba, n, tmp);
+            } else {
+                err = block_read(bd, lba, n, tmp);
+                if (!err) memcpy((uint8_t *)buf + done, tmp, chunk);
+            }
+        } else {
+            chunk = ss - in;
+            if (chunk > len - done) chunk = len - done;
+            err = block_read(bd, lba, 1, tmp);
+            if (!err && write) {
+                memcpy(tmp + in, (const uint8_t *)buf + done, chunk);
+                err = block_write(bd, lba, 1, tmp);
+            } else if (!err) {
+                memcpy((uint8_t *)buf + done, tmp + in, chunk);
+            }
         }
         if (err) {
             kfree(tmp);
