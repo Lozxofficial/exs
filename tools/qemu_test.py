@@ -1043,7 +1043,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", help="run just these check groups (comma separated), one boot "
                     "(safe: a boot to prepare the data disk, then one in safe mode; "
-                    "autostart: a boot to the desktop)")
+                    "autostart: a boot to the desktop; bios: the boots of make test-bios)")
     ap.add_argument("--kotlin", action="store_true", help="also run the Kotlin samples (make kotlin)")
     ap.add_argument("--java", action="store_true",
                     help="the repository has the java package; run the Java checks (java-tests on the boot disk)")
@@ -1080,6 +1080,35 @@ def main():
             m.stop()
         for p in passed:
             print(f"PASS  {p}")
+        write_results()
+        return passed
+    if args.only == "bios":
+        # make test-bios: exs started from the disk image by the BIOS loader
+        # (boot/bios): a boot to the shell with Ctrl held, one to the desktop
+        # with no key held, and one in safe mode with Shift held
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
+        try:
+            assert "exs-boot: BIOS loader" in read_log(m.log), "exs was not started by the BIOS loader"
+            passed.append("the BIOS loader boots exs from the disk image")
+            passed.append("boots to the shell prompt")
+            m.run(BASICS + SAFE_INSTALL + SAFE_PREPARE, passed)
+        finally:
+            m.stop()
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial-autostart", args.coverage, boot_hold=(),
+                                     ready=DESKTOP_READY)
+        try:
+            autostart(m, args.out, passed)
+        finally:
+            m.stop()
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial-safe", args.coverage, boot_hold=("shift",),
+                                     ready=SAFE_DESKTOP_READY)
+        try:
+            safe_mode(m, args.out, passed)
+        finally:
+            m.stop()
+        for p in passed:
+            print(f"PASS  {p}")
+        print(f"all {len(passed)} checks passed")
         write_results()
         return passed
     if args.only == "autostart":

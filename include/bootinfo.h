@@ -1,4 +1,4 @@
-// Contract between the UEFI loader and the kernel.
+// Contract between the loaders (UEFI: boot/main.c, BIOS: boot/bios/main.c) and the kernel.
 //
 // The loader hands the kernel a pointer to struct boot_info (via %rdi) with
 // paging already set up:

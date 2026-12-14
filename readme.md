@@ -1,6 +1,6 @@
 # exs
 
-A from-scratch x86_64 operating system: our own UEFI bootloader, kernel, C
+A from-scratch x86_64 operating system: our own UEFI and BIOS bootloaders, kernel, C
 library, package manager and desktop in C, with apps in C, Kotlin or Java.
 
 ![The exs desktop](screenshot-desktop.png)
@@ -676,6 +676,8 @@ make run SAFE=1 # the same, in safe mode (see "Safe mode")
 make test       # headless boot test: types commands over a USB keyboard, checks the output, installs packages from the package server over the network, starts the desktop and clicks in it, reboots once, then boots in safe mode
 make test-safe  # safe mode from the command line file instead of holding Shift
 make test-ps2   # the same checks typing on the PS/2 keyboard, with the e1000e network card
+make run-bios   # boot build/exs.img on a BIOS (QEMU's SeaBIOS) with the exs BIOS loader
+make test-bios  # boot test on a BIOS: the shell, the desktop and safe mode, from build/exs.img
 make serve      # the package server for `make run` (see "The package server")
 make config     # the settings from exs.conf (see "Configuration")
 ```
@@ -713,7 +715,13 @@ certified, and the gap analysis says what that would still take.
 
 `make img` writes `build/exs.img`: a GPT disk with an EFI system partition.
 Write it to a USB stick (`sudo dd if=build/exs.img of=/dev/sdX bs=4M
-conv=fsync`), turn Secure Boot off and boot it. USB keyboards plugged directly
+conv=fsync`), turn Secure Boot off and boot it. The same stick boots on PCs
+that start the old way (BIOS, or UEFI in legacy/CSM mode): the exs BIOS
+loader is in its boot sector, and does what the UEFI loader does (Shift for
+safe mode, Ctrl for the text console, the `cmdline` file). It needs a VESA
+graphics mode with 32-bit colour, which practically every graphics card since
+the 2000s has. A few old BIOSes only boot a disk with a partition marked
+active, which this GPT disk does not have. USB keyboards plugged directly
 into the machine work; keyboards behind a USB hub (including some internal
 hubs on motherboards) do not yet.
 
@@ -727,6 +735,7 @@ way as `exs.img`.
 | Path | What |
 | --- | --- |
 | `boot/` | UEFI loader: reads `\kernel.elf`, `\initrd.tar` and the command line (`\cmdline`, Shift held for safe mode), sets up the framebuffer and page tables |
+| `boot/bios/` | BIOS loader: a boot sector and a stage 2 that reads the same files from the FAT partition through the BIOS, sets a VESA mode and starts the kernel with the same `boot_info` (`tools/mkbios.py` installs it on `exs.img`) |
 | `include/` | headers shared by loader and kernel (`bootinfo.h`, `elf.h`) |
 | `kernel/arch/` | GDT/IDT, interrupt and syscall entry, ACPI, APIC, PIC/PIT, timer |
 | `kernel/mm/` | physical pages, page tables, heap |
