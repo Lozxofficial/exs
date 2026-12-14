@@ -206,11 +206,11 @@ $(BIOS)/%.o: boot/bios/%.S
 	@mkdir -p $(dir $@)
 	$(CC) $(BIOS_CFLAGS) -c $< -o $@
 
-$(BIOS)/mbr.bin: $(BIOS)/mbr.o
-	$(LD) -Ttext=0x7C00 -e _start --oformat=binary -o $@ $<
+$(BIOS)/mbr.bin: $(BIOS)/mbr.o boot/bios/mbr.ld
+	$(LD) -T boot/bios/mbr.ld --image-base=0 -nostdlib -static --oformat=binary -o $@ $<
 
 $(BIOS)/stage2.bin: $(BIOS)/entry.o $(BIOS)/main.o boot/bios/linker.ld
-	$(LD) -T boot/bios/linker.ld -nostdlib -static -o $(BIOS)/stage2.elf $(BIOS)/entry.o $(BIOS)/main.o
+	$(LD) -T boot/bios/linker.ld --image-base=0 -nostdlib -static -o $(BIOS)/stage2.elf $(BIOS)/entry.o $(BIOS)/main.o
 	$(OBJCOPY) -O binary $(BIOS)/stage2.elf $@
 
 $(BUILD)/kernel/%.o: kernel/%.c
