@@ -27,6 +27,8 @@ bool safe_mode(void);
 // printk.c: writes to the serial port and the framebuffer console.
 int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
 int snprintf(char *buf, size_t size, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+// Copies the kernel log (what kprintf wrote, the last 64 KiB) from offset off.
+uint64_t klog_read(char *buf, uint64_t off, uint64_t len);
 void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 noreturn void panic(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 

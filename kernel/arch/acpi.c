@@ -110,6 +110,25 @@ static bool table_contains(const struct sdt_header *h, const void *needle, uint6
     return false;
 }
 
+const uint8_t *acpi_aml_block(int i, uint32_t *len) {
+    if (!root) return 0;
+    struct sdt_header *h = 0;
+    if (i == 0) {
+        const uint8_t *fadt = acpi_find_table("FACP");
+        if (!fadt) return 0;
+        uint32_t flen = ((const struct sdt_header *)fadt)->length;
+        uint64_t dsdt = flen >= 148 ? *(const uint64_t *)(fadt + 140) : 0; // X_DSDT
+        if (!dsdt) dsdt = *(const uint32_t *)(fadt + 40);
+        if (!dsdt) return 0;
+        h = P2V(dsdt);
+    } else {
+        h = acpi_find_table_nth("SSDT", i - 1);
+    }
+    if (!h) return 0;
+    *len = h->length;
+    return (const uint8_t *)h;
+}
+
 bool acpi_aml_contains(const void *needle, uint64_t n) {
     if (!root) return false;
     const uint8_t *fadt = acpi_find_table("FACP");

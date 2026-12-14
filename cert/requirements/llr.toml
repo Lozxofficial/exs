@@ -801,3 +801,27 @@ a Byte, Word or DWord prefixed integer. A method, a reference that is not a Name
 empty package, an unknown element or a package cut short shall not be taken: it shall
 go on searching and return false if no package is found, leaving the outputs unchanged."""
 code = ["kernel/arch/acpi_s5.c:acpi_s5_parse", "kernel/arch/acpi_s5.c:aml_int"]
+
+# --- kernel: I2C HID devices in ACPI (kernel/arch/acpi_i2c.c) -------------------
+
+[[req]]
+id = "LLR-KARCH-I2CHID-001"
+parents = ["HLR-BOOT-010"]
+text = """acpi_i2c_hid_scan shall find each Device in an AML definition block whose own _HID or _CID
+(not a nested device's) is "PNP0C50", "ACPI0C50" or EisaId ("PNP0C50"), and give for each
+I2cSerialBus descriptor directly in it the address, 10-bit flag, speed and the last name
+segment of its controller path, with the device's name, its _HID string and the constant
+_DSM returns for function 1 (-1 if none); a device without a descriptor shall be given
+once with address 0xFFFF. It shall never read past the block's length nor give more
+entries than asked for."""
+code = ["kernel/arch/acpi_i2c.c:acpi_i2c_hid_scan", "kernel/arch/acpi_i2c.c:device_at",
+        "kernel/arch/acpi_i2c.c:is_i2c_hid", "kernel/arch/acpi_i2c.c:i2c_desc_at",
+        "kernel/arch/acpi_i2c.c:dsm_hid_register", "kernel/arch/acpi_i2c.c:pkg_length"]
+
+[[req]]
+id = "LLR-KARCH-I2CHID-002"
+parents = ["HLR-BOOT-010"]
+text = """acpi_device_adr shall give the _ADR integer declared directly in the Device of the given
+name, and acpi_device_mmio the non-zero base of the first Memory32Fixed descriptor directly
+in it; both shall return false when there is none."""
+code = ["kernel/arch/acpi_i2c.c:acpi_device_adr", "kernel/arch/acpi_i2c.c:acpi_device_mmio"]

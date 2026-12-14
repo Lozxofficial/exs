@@ -1239,6 +1239,17 @@ def usb_input(m, out, passed):
     passed.append("unplugged USB devices leave /proc/input")
 
 
+def i2c_hid(m, out, passed):
+    """make test-usb: I2C HID touchpads in an extra SSDT (tests/acpi/touchpad.asl).
+    QEMU has no I2C controller, so exs finds them in ACPI and says, in dmesg and
+    /proc/input, that it cannot reach them."""
+    m.run([("dmesg\n", "acpi: I2C HID device TPD0 (SYNA2393) at 0x2c on I2C1, 400 kHz, HID descriptor register 32",
+            "the kernel log names an I2C touchpad found in ACPI"),
+           ("dmesg\n", "acpi: I2C HID device TPL1 (ELAN0501) at 0x15 on I2C0, 400 kHz, HID descriptor register -1", None),
+           ("cat /proc/input\n", "SYNA2393 (ACPI TPD0) at 0x2c: not found on any I2C controller\n",
+            "/proc/input says why an I2C touchpad does not work")], passed)
+
+
 def write_results(failed=None):
     args = RUN["args"]
     if not args or not args.results:
@@ -1366,6 +1377,8 @@ def main():
                     compat(m, args.out, passed, args.windows, args.linux)
                 elif g == "usb":
                     usb_input(m, args.out, passed)
+                elif g == "i2c_hid":
+                    i2c_hid(m, args.out, passed)
                 else:
                     m.run(globals()[g.upper()], passed)
         finally:

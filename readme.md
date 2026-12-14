@@ -658,7 +658,7 @@ to 25 and checks each build. The boot test runs them on exs as well.
 Known limits, to address as later steps need them: one CPU core; disk and USB
 I/O are polled; no USB 3 hubs (USB 2 hubs work, and a USB 3 hub's keyboards
 and mice are on its USB 2 half); no EHCI/UHCI/OHCI (USB 2 and 1.1 only)
-controllers; no I2C touchpads; no USB storage, so on real hardware
+controllers; I2C touchpads polled and without multi-touch; no USB storage, so on real hardware
 the boot stick (and its repository) is not readable yet; networking is
 IPv4 on e1000-family cards only, TCP connects out but cannot listen yet, and
 IP fragments are dropped;
@@ -859,11 +859,16 @@ ports from the EHCI controller to xHCI; machines with only EHCI/UHCI/OHCI
 USB (from before about 2012) have no USB input yet. Laptop touchpads on the
 PS/2 port (Synaptics, ALPS, Elantech) work in their basic mode: pointer,
 buttons and tap-to-click as the touchpad's firmware does it, no two-finger
-scrolling. Most laptops from about 2016 on have an I2C touchpad instead,
-which exs has no driver for yet; it says so at boot, and some firmware setups
-have an option to switch the touchpad to PS/2 ("Basic" or "Legacy" mode).
-`cat /proc/input` lists the keyboards and mice exs found, with a count of
-reports from each: a quick way to see what works on a machine.
+scrolling. Most laptops from about 2016 on have an I2C touchpad instead
+(HID over I2C): exs finds it in ACPI and talks to it through the Intel LPSS
+(or AMD) DesignWare I2C controller, as a mouse with buttons and the
+touchpad's own tap-to-click (no multi-touch gestures yet). It reads the
+touchpad 100 times a second rather than waiting for its interrupt line.
+This is new and only tested against QEMU so far; on a laptop where the
+touchpad does nothing, `dmesg` and `cat /proc/input` say what exs found and
+where it stopped. `cat /proc/input` lists the keyboards and mice exs found,
+with a count of reports from each: a quick way to see what works on a
+machine. `dmesg` prints the kernel's messages since boot.
 
 `make iso` writes `build/exs.iso` for VMs and CDs (VirtualBox, VMware,
 GNOME Boxes, Ventoy). It needs `xorriso` (`libisoburn` on Arch). The VM must

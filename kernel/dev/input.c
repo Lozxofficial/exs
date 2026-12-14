@@ -190,7 +190,7 @@ void input_init(struct vnode *dev) {
 
 static struct {
     bool used;
-    char desc[64];
+    char desc[96];
     uint32_t reports;
 } devices[MAX_DEVICES];
 
@@ -212,15 +212,24 @@ void input_device_remove(int id) {
     if (id >= 0 && id < MAX_DEVICES) devices[id].used = false;
 }
 
+#define NOTE 0xFFFFFFFFu // a line about a device that does not work, without a count
+
 void input_device_report(int id) {
-    if (id >= 0 && id < MAX_DEVICES) devices[id].reports++;
+    if (id >= 0 && id < MAX_DEVICES && devices[id].reports != NOTE) devices[id].reports++;
+}
+
+void input_device_note(const char *text) {
+    int id = input_device_add(text);
+    if (id >= 0) devices[id].reports = NOTE;
 }
 
 int input_device_list(char *buf, int size) {
     int len = 0;
     uint64_t fl = irq_save();
     for (int i = 0; i < MAX_DEVICES && len < size; i++)
-        if (devices[i].used)
+        if (devices[i].used && devices[i].reports == NOTE)
+            len += snprintf(buf + len, size - len, "%s\n", devices[i].desc);
+        else if (devices[i].used)
             len += snprintf(buf + len, size - len, "%s: %u reports\n", devices[i].desc, devices[i].reports);
     irq_restore(fl);
     return len < size ? len : size;

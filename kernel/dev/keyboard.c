@@ -8,7 +8,6 @@
 #include "dev/keyboard.h"
 #include "dev/devices.h"
 #include "dev/input.h"
-#include "arch/acpi.h"
 
 #define PS2_DATA 0x60
 #define PS2_STATUS 0x64
@@ -253,14 +252,4 @@ void ps2_mouse_init(void) {
     snprintf(desc, sizeof(desc), "ps2 %s%s", what, packet_len == 4 ? " with wheel" : "");
     mouse_input_id = input_device_add(desc);
     kprintf("ps2: %s%s\n", what, packet_len == 4 ? " with wheel" : "");
-}
-
-// Most laptops from about 2016 on have their touchpad on I2C (ACPI id
-// PNP0C50, "HID over I2C"), often with no PS/2 fallback. exs has no I2C
-// driver yet; this at least tells the user why the touchpad does nothing.
-void i2c_hid_notice(void) {
-    static const uint8_t eisa_id[] = {0x0C, 0x41, 0xD0, 0x0C, 0x50}; // DWord EisaId("PNP0C50")
-    if (!acpi_aml_contains("PNP0C50", 7) && !acpi_aml_contains(eisa_id, sizeof(eisa_id))) return;
-    kprintf("acpi: I2C HID touchpad or touchscreen present (PNP0C50); exs has no I2C HID driver yet\n");
-    input_device_add("i2c hid touchpad or touchscreen (PNP0C50): no driver yet");
 }
