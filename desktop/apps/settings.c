@@ -31,6 +31,7 @@ static ui_widget *sections, *pages[NPAGES], *first_control[NPAGES];
 static int page = -1;
 static ui_widget *time_label, *date_label, *zone_label, *about_labels[8];
 static int nabout;
+static ui_widget *wallpaper_picker, *picture_box, *picture_status;
 
 static void save(const char *what, const char *value) {
     if (settings_save(&set) < 0) {
@@ -104,6 +105,67 @@ static void zone_changed(void) {
 
 }
 
+// --- the wallpaper picture -------------------------------------------------------------------------
+
+// The chosen picture, decoded once, and its thumbnail as the picker's Picture swatch shows it.
+static struct image picture;
+static char picture_path[SETTINGS_PATH_MAX];
+static uint32_t *thumb;
+static int thumb_w, thumb_h, thumb_fit = -1;
+
+static void picture_message(const char *text) {
+    ui_label_set_text(picture_status, text);
+    printf("settings: %s\n", text);
+    fflush(stdout);
+}
+
+// Reads set.wallpaper_picture if it isn't the picture already read. False (with why) if it can't.
+static bool load_picture(const char **err) {
+    if (picture.px && !strcmp(picture_path, set.wallpaper_picture)) return true;
+    image_free(&picture);
+    free(thumb);
+    thumb = 0;
+    snprintf(picture_path, sizeof(picture_path), "%s", set.wallpaper_picture);
+    if (!picture_path[0]) {
+        *err = "no picture chosen";
+        return false;
+    }
+    return image_load(picture_path, &picture, err) == 0;
+}
+
+// The Picture swatch: the picture as the screen would show it, shrunk to w x h.
+static const uint32_t *picture_thumb(int w, int h) {
+    const char *err;
+    if (w <= 0 || h <= 0 || !set.wallpaper_picture[0] || !load_picture(&err)) return 0;
+    if (thumb && thumb_w == w && thumb_h == h && thumb_fit == set.wallpaper_fit) return thumb;
+    free(thumb);
+    thumb = malloc((size_t)w * h * 4);
+    if (!thumb) return 0;
+    thumb_w = w, thumb_h = h, thumb_fit = set.wallpaper_fit;
+    uint32_t from, to;
+    settings_wallpaper_colors(WALLPAPER_PICTURE, &from, &to);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) thumb[y * w + x] = gfx_mix(from, to, (x * 160 / w + y * 95 / h) & 255);
+    // shrunk as the screen is, so FIT, CENTER and TILE look as they will
+    int sw = ui_screen_width(), sh = ui_screen_height();
+    if (set.wallpaper_fit == IMAGE_CENTER || set.wallpaper_fit == IMAGE_TILE) {
+        struct image small = {0, 0, 0};
+        small.w = (int)((long)picture.w * w / (sw > 0 ? sw : w)), small.h = (int)((long)picture.h * h / (sh > 0 ? sh : h));
+        if (small.w < 1) small.w = 1;
+        if (small.h < 1) small.h = 1;
+        small.px = malloc((size_t)small.w * small.h * 4);
+        if (small.px) {
+            memset(small.px, 0, (size_t)small.w * small.h * 4);
+            image_draw(&picture, small.px, small.w, small.h, small.w, IMAGE_STRETCH);
+            image_draw(&small, thumb, w, h, w, set.wallpaper_fit);
+            image_free(&small);
+        }
+    } else {
+        image_draw(&picture, thumb, w, h, w, set.wallpaper_fit);
+    }
+    return thumb;
+}
+
 // --- pickers: canvases that choose one of a few values ---------------------------------------------
 
 enum picker_kind { PICK_WALLPAPER, PICK_ACCENT, PICK_ZONE, PICK_SPEED };
@@ -122,6 +184,11 @@ static void picker_set(struct picker *p, int v) {
     if (v < p->min) v = p->min;
     if (v > p->max) v = p->max;
     if (v == *p->value) return;
+    if (p->kind == PICK_WALLPAPER && v == WALLPAPER_PICTURE && !set.wallpaper_picture[0]) {
+        picture_message("Type the file name of a picture below and press Enter.");
+        ui_widget_focus(picture_box);
+        return;
+    }
     *p->value = v;
     ui_widget_redraw(p->w);
     char num[8];
@@ -155,6 +222,14 @@ static void draw_picker(ui_widget *w, struct gfx *g, int width, int height, void
                 settings_wallpaper_colors(i, &a, &b);
                 if (sel) gfx_round_fill(g, x, 0, sw, height - 22, 10, accent);
                 gfx_round_gradient(g, x + 3, 3, sw - 6, height - 28, 8, a, b);
+                const uint32_t *t = i == WALLPAPER_PICTURE ? picture_thumb(sw - 10, height - 32) : 0;
+                if (t) gfx_blit(g, x + 5, 5, t, sw - 10, height - 32, sw - 10, false);
+                else if (i == WALLPAPER_PICTURE) { // no picture yet: a frame with a "+"
+                    int cx = x + sw / 2, cy = (height - 28) / 2;
+                    gfx_round_outline(g, cx - 14, cy - 14, 28, 28, 6, RGBA(255, 255, 255, 140));
+                    gfx_fill(g, cx - 7, cy - 1, 14, 2, RGBA(255, 255, 255, 200));
+                    gfx_fill(g, cx - 1, cy - 7, 2, 14, RGBA(255, 255, 255, 200));
+                }
                 gfx_fill(g, x + 3, height - 35, sw - 6, 7, RGBA(18, 22, 32, 200)); // a taskbar
                 label = settings_wallpaper_label(i);
             } else {
@@ -279,7 +354,7 @@ static ui_widget *toggle(const char *text, bool *value, const char *key) {
     return ui_checkbox(text, *value, toggled, t);
 }
 
-#define CHOICES_MAX 4
+#define CHOICES_MAX 5
 
 struct choice {
     int *value;
@@ -299,6 +374,7 @@ static void chosen(ui_widget *w, void *data) {
     for (int i = 0; i < c->count; i++) ui_button_set_primary(c->buttons[i], i == o->i);
     if (*c->value == o->i) return;
     *c->value = o->i;
+    if (c->value == &set.wallpaper_fit) ui_widget_redraw(wallpaper_picker); // its thumbnail
     save(c->key, c->name(o->i));
 }
 
@@ -350,11 +426,71 @@ static ui_widget *new_page(int i, const char *intro) {
     return pg;
 }
 
+// The picture in the box becomes the wallpaper, if it can be read.
+static void use_picture(ui_widget *w, void *data) {
+    const char *typed = ui_textbox_text(picture_box);
+    char path[SETTINGS_PATH_MAX + 1], msg[200];
+    while (*typed == ' ') typed++;
+    if (!*typed) {
+        picture_message("Type the file name of a picture first.");
+        return;
+    }
+    if (typed[0] != '/' && getenv("HOME")) { // relative to the home folder, as Files shows it
+        char full[512];
+        snprintf(full, sizeof(full), "%s/%s", getenv("HOME"), typed);
+        if (!realpath(full, path)) snprintf(path, sizeof(path), "%s", typed);
+    } else if (!realpath(typed, path)) {
+        snprintf(path, sizeof(path), "%s", typed);
+    }
+    if (strlen(path) >= SETTINGS_PATH_MAX) {
+        picture_message("That file name is too long for the settings (127 characters at most).");
+        return;
+    }
+    struct desk_settings old = set;
+    snprintf(set.wallpaper_picture, sizeof(set.wallpaper_picture), "%s", path);
+    const char *err;
+    if (!load_picture(&err)) {
+        snprintf(msg, sizeof(msg), "Can't use %s: %s.", path, err);
+        set = old;
+        picture_message(msg);
+        return;
+    }
+    ui_textbox_set_text(picture_box, path);
+    snprintf(msg, sizeof(msg), "%s, %d x %d pixels.", path, picture.w, picture.h);
+    ui_label_set_text(picture_status, msg);
+    set.wallpaper = WALLPAPER_PICTURE;
+    free(thumb); // the same file may have changed
+    thumb = 0;
+    ui_widget_redraw(wallpaper_picker);
+    save("wallpaper_picture", path);
+}
+
 static void appearance_page(void) {
     ui_widget *pg = new_page(APPEARANCE, "How the desktop looks.");
     heading(pg, "Wallpaper", 0);
-    first_control[APPEARANCE] = picker(PICK_WALLPAPER, &set.wallpaper, 0, WALLPAPER_COUNT - 1, 104);
+    first_control[APPEARANCE] = wallpaper_picker = picker(PICK_WALLPAPER, &set.wallpaper, 0, WALLPAPER_COUNT - 1, 104);
     ui_box_add(pg, first_control[APPEARANCE], false);
+    ui_widget *row = ui_hbox(8, 0);
+    picture_box = ui_textbox("Picture file (BMP, PNG or PPM), e.g. /usr/photo.png");
+    ui_textbox_set_text(picture_box, set.wallpaper_picture);
+    ui_textbox_on_enter(picture_box, use_picture, 0);
+    ui_box_add(row, picture_box, true);
+    ui_box_add(row, ui_button("Use picture", use_picture, 0), false);
+    ui_box_add(pg, row, false);
+    static const char *const fits[] = {"Fill", "Fit", "Stretch", "Center", "Tile"};
+    ui_widget *fit_row = choice(&set.wallpaper_fit, "wallpaper_fit", settings_fit_name, IMAGE_FIT_COUNT, fits);
+    ui_box_add(pg, fit_row, false);
+    picture_status = ui_label("");
+    ui_label_set_color(picture_status, UI_COLOR_TEXT_SECONDARY);
+    ui_label_set_wrap(picture_status, true);
+    ui_box_add(pg, picture_status, false);
+    if (set.wallpaper_picture[0]) {
+        const char *err;
+        char msg[200];
+        if (load_picture(&err)) snprintf(msg, sizeof(msg), "%d x %d pixels", picture.w, picture.h);
+        else snprintf(msg, sizeof(msg), "Can't read the picture: %s.", err);
+        ui_label_set_text(picture_status, msg);
+    }
     heading(pg, "Accent colour", "The taskbar, the launcher, the snap preview and the window switcher use it.");
     ui_box_add(pg, picker(PICK_ACCENT, &set.accent, 0, ACCENT_COUNT - 1, 64), false);
     ui_box_add(pg, toggle("Show the exs mark on the wallpaper", &set.wallpaper_mark, "wallpaper_mark"), false);
@@ -563,7 +699,7 @@ int main(int argc, char **argv) {
     for (int i = 0; argc > 1 && i < NPAGES; i++)
         if (!strcmp(argv[1], page_args[i])) start = i;
 
-    win = ui_window_new("Settings", 780, 540, UI_RESIZABLE);
+    win = ui_window_new("Settings", 780, 600, UI_RESIZABLE);
     ui_widget *root = ui_hbox(0, 0);
     sections = ui_list();
     for (int i = 0; i < NPAGES; i++) {

@@ -8,13 +8,26 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "image.h" // IMAGE_FILL ..., the ways a picture covers the screen
 
 #define SETTINGS_SYSTEM "/etc/desktop/settings"
 #define SETTINGS_USER "/usr/etc/desktop/settings"
 #define SETTINGS_USER_DIR "/usr/etc/desktop"
 #define SETTINGS_MAX_TEXT 1024 // what settings_format writes, its terminating zero included
+#define SETTINGS_PATH_MAX 128  // the wallpaper picture's file name, its terminating zero included
 
-enum { WALLPAPER_AURORA, WALLPAPER_SUNSET, WALLPAPER_FOREST, WALLPAPER_OCEAN, WALLPAPER_GRAPHITE, WALLPAPER_COUNT };
+// WALLPAPER_PICTURE shows the picture file wallpaper_picture names, drawn as
+// wallpaper_fit says over its own dark gradient (what FIT and CENTER leave
+// uncovered, and what shows when the picture can't be read).
+enum {
+    WALLPAPER_AURORA,
+    WALLPAPER_SUNSET,
+    WALLPAPER_FOREST,
+    WALLPAPER_OCEAN,
+    WALLPAPER_GRAPHITE,
+    WALLPAPER_PICTURE,
+    WALLPAPER_COUNT
+};
 enum { ACCENT_BLUE, ACCENT_VIOLET, ACCENT_GREEN, ACCENT_ORANGE, ACCENT_RED, ACCENT_PINK, ACCENT_COUNT };
 enum { TITLE_CLICK_MAXIMIZE, TITLE_CLICK_MINIMIZE, TITLE_CLICK_NOTHING, TITLE_CLICK_COUNT };
 enum { PLACE_CASCADE, PLACE_CENTER, PLACE_COUNT };
@@ -25,6 +38,8 @@ enum { PLACE_CASCADE, PLACE_CENTER, PLACE_COUNT };
 struct desk_settings {
     // appearance
     int wallpaper;        // WALLPAPER_*
+    char wallpaper_picture[SETTINGS_PATH_MAX]; // the picture file for WALLPAPER_PICTURE ("" none)
+    int wallpaper_fit;    // how the picture covers the screen: IMAGE_FILL ...
     int accent;           // ACCENT_*
     bool wallpaper_mark;  // the "exs" mark in the corner of the wallpaper
     // windows
@@ -43,7 +58,8 @@ struct desk_settings {
     bool clock_date;
 };
 
-// The settings exs starts with: the Aurora wallpaper, the blue accent, the
+// The settings exs starts with: the Aurora wallpaper (no picture, which would
+// fill the screen), the blue accent, the
 // mark shown, snapping on, a title double click maximizing, cascaded windows,
 // key repeat on, Super opening the launcher, pointer speed 5, right-handed,
 // classic scrolling, and a 24-hour clock without seconds, with the date.
@@ -52,8 +68,9 @@ void settings_defaults(struct desk_settings *s);
 // Applies one "key = value" line (its line break, if any, is ignored; spaces
 // around the key and the value are trimmed). Values: on/off (also yes/no,
 // true/false, 1/0) for switches, a name from the tables below for choices, a
-// number for pointer_speed (kept within its range). False, leaving s as it
-// was, for comments (#), blank lines, unknown keys and values that don't fit.
+// number for pointer_speed (kept within its range), any text that fits for
+// wallpaper_picture (empty for none). False, leaving s as it was, for
+// comments (#), blank lines, unknown keys and values that don't fit.
 bool settings_parse_line(struct desk_settings *s, const char *line);
 
 // Applies every line of text. Returns how many were applied.
@@ -71,6 +88,8 @@ const char *settings_accent_name(int accent);
 const char *settings_accent_label(int accent);
 const char *settings_title_click_name(int action);
 const char *settings_placement_name(int placement);
+const char *settings_fit_name(int fit);  // "fill", "fit", "stretch", "center", "tile"
+const char *settings_fit_label(int fit); // "Fill" ...
 
 // A wallpaper's two gradient colours (0xFFRRGGBB), top left to bottom right.
 void settings_wallpaper_colors(int wallpaper, uint32_t *from, uint32_t *to);

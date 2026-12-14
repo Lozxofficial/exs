@@ -189,6 +189,14 @@ bool kexs_str_has_word(const char *s, const char *word);
 #define settings_pointer_delta exs_settings_pointer_delta
 #define settings_clock_format exs_settings_clock_format
 #define settings_timezone_name exs_settings_timezone_name
+#define settings_fit_name exs_settings_fit_name
+#define settings_fit_label exs_settings_fit_label
+/* desktop/exsd/image.c (settings.h includes image.h) */
+#define image_decode exs_image_decode
+#define image_free exs_image_free
+#define image_place_rect exs_image_place_rect
+#define image_draw exs_image_draw
+#define image_load exs_image_load
 #include "settings.h"
 #include "exs_wire.h"
 

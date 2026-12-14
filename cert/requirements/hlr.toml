@@ -846,7 +846,7 @@ id = "HLR-DESK-017"
 title = "Desktop settings"
 text = """The desktop shall read its settings from /etc/desktop/settings and then
 /usr/etc/desktop/settings when it starts and whenever a program tells it they changed, and
-follow them: the wallpaper (five), the accent colour (six), the exs mark on the wallpaper,
+follow them: the wallpaper (five gradients or a picture), the accent colour (six), the exs mark on the wallpaper,
 snapping windows dragged to a screen edge, what a double click on a title bar does
 (maximize, minimize, nothing), where new windows open (cascaded, centered), key repeat,
 the Super key opening the launcher, the pointer speed of mice, left-handed buttons,
@@ -856,6 +856,22 @@ tests = ["Settings changes the wallpaper and the desktop redraws with it",
          "dragging a window to a screen edge snaps it and dragging it away restores it",
          "the launcher finds an app by typing and starts it with Enter"]
 note = "The settings' model is verified through LLR-DESK-SET-*; the boot test covers the defaults and the wallpaper."
+
+[[req]]
+id = "HLR-DESK-018"
+title = "A picture as the wallpaper"
+text = """The desktop shall show a BMP, PNG or PPM picture file as its wallpaper, filling the
+screen, fitting inside it, stretched to it, centred at its own size or tiled, as the
+settings say (wallpaper = picture, wallpaper_picture, wallpaper_fit), over a dark gradient
+where it does not cover the screen, and Aurora's gradient when the file can't be read.
+Settings > Appearance shall offer the picture beside the gradients, with its file name
+and fit, and the wallpaper command shall show and set the same from the shell; both shall
+check that the picture can be read before saving it, and tell a running desktop."""
+kind = "functional"
+tests = ["the wallpaper command sets a picture and the desktop shows it",
+         "a picture that can't be read leaves the default wallpaper",
+         "Settings shows the picture wallpaper and changes its fit"]
+note = "The decoders and the scaling are verified through LLR-DESK-IMG-*."
 
 # --- built-in apps (/apps) -----------------------------------------------------
 

@@ -171,7 +171,7 @@ EXSD_OBJS     := $(patsubst %.c,$(BUILD)/%.o,$(wildcard desktop/exsd/*.c))
 # be changed or removed. rootfs/apps/.list is the launcher's list of them.
 DESKTOP_APPS  := $(patsubst desktop/apps/%.c,$(BUILD)/rootfs/apps/%,$(wildcard desktop/apps/*.c))
 APP_COMMANDS  := $(shell sed -n 's/^[^\#|]*|[ 	]*\([^| 	]*\).*/\1/p' rootfs/apps/.list)
-DESKTOP_PROGS := $(BUILD)/rootfs/bin/exsd $(DESKTOP_APPS)
+DESKTOP_PROGS := $(BUILD)/rootfs/bin/exsd $(BUILD)/rootfs/bin/wallpaper $(DESKTOP_APPS)
 ROOTFS_FILES  := $(patsubst rootfs/%,$(BUILD)/rootfs/%,$(shell find rootfs -type f))
 # /etc files written from the settings; the stamp changes only when they do
 CONFIG_STAMP  := $(BUILD)/config.stamp
@@ -275,9 +275,10 @@ $(BUILD)/desktop/%.o: desktop/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(UI_CFLAGS) -c $< -o $@
 
-$(BUILD)/rootfs/bin/exsd: $(EXSD_OBJS) $(CRT0) $(UI_LIB) $(LIBC)
+# exsd decodes PNG wallpapers with pkg's inflate
+$(BUILD)/rootfs/bin/exsd: $(EXSD_OBJS) $(BUILD)/user/pkg/inflate.o $(CRT0) $(UI_LIB) $(LIBC)
 	@mkdir -p $(dir $@)
-	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(EXSD_OBJS) $(UI_LIB) $(LIBC)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(EXSD_OBJS) $(BUILD)/user/pkg/inflate.o $(UI_LIB) $(LIBC)
 
 $(DESKTOP_APPS): $(BUILD)/rootfs/apps/%: $(BUILD)/desktop/apps/%.o $(CRT0) $(UI_LIB) $(LIBC)
 	@mkdir -p $(dir $@)
@@ -286,9 +287,15 @@ $(DESKTOP_APPS): $(BUILD)/rootfs/apps/%: $(BUILD)/desktop/apps/%.o $(CRT0) $(UI_
 # Package Maker builds and uploads packages with pkg's own code
 $(BUILD)/rootfs/apps/pkgmaker: $(PKG_LIB_OBJS)
 $(BUILD)/desktop/apps/pkgmaker.o: user/pkg/pkg.h
-# Settings reads and writes the settings files with exsd's own code
-SETTINGS_OBJS := $(BUILD)/desktop/exsd/settings.o $(BUILD)/desktop/exsd/settings_file.o
+# Settings reads and writes the settings files with exsd's own code, and
+# shows the wallpaper picture with its decoders
+SETTINGS_OBJS := $(BUILD)/desktop/exsd/settings.o $(BUILD)/desktop/exsd/settings_file.o \
+                 $(BUILD)/desktop/exsd/image.o $(BUILD)/desktop/exsd/image_file.o $(BUILD)/user/pkg/inflate.o
 $(BUILD)/rootfs/apps/settings: $(SETTINGS_OBJS)
+# wallpaper (in /bin, so the shell finds it) sets the picture from the command line the same way
+$(BUILD)/rootfs/bin/wallpaper: $(BUILD)/desktop/bin/wallpaper.o $(SETTINGS_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(SETTINGS_OBJS) $(LIBC)
 
 # --- packages and the repository ---
 
@@ -631,7 +638,7 @@ iso: all
 	    $(BUILD)/iso/root
 	@echo "wrote $(BUILD)/exs.iso"
 
--include $(JVM_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(UI_OBJS:.o=.d) $(EXSD_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/apps/%,$(BUILD)/desktop/apps/%.d,$(DESKTOP_APPS)) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS)) \
+-include $(BUILD)/desktop/bin/wallpaper.d $(JVM_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(UI_OBJS:.o=.d) $(EXSD_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/apps/%,$(BUILD)/desktop/apps/%.d,$(DESKTOP_APPS)) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS)) \
     $(patsubst $(BUILD)/pkgbin/%,$(BUILD)/pkgobj/%.d,$(PKG_BINS))
 
 clean:

@@ -24,7 +24,7 @@ LIBC_UNITS := libc/src/string.c libc/src/stdlib.c libc/src/printf.c libc/src/sca
               libc/src/malloc.c libc/src/math.c libc/src/time.c
 PKG_UNITS  := user/pkg/sha256.c user/pkg/inflate.c user/pkg/tar.c user/pkg/deflate.c user/pkg/pack.c
 KERN_UNITS := kernel/lib/lib.c kernel/net/netconf.c
-DESK_UNITS := desktop/exsd/layout.c desktop/exsd/launcher.c desktop/exsd/settings.c
+DESK_UNITS := desktop/exsd/layout.c desktop/exsd/launcher.c desktop/exsd/settings.c desktop/exsd/image.c
 
 EXS_OBJS  := $(patsubst %.c,$(OUT)/obj/%.o,$(LIBC_UNITS) $(PKG_UNITS) $(DESK_UNITS))
 KERN_OBJS := $(patsubst %.c,$(OUT)/obj/%.o,$(KERN_UNITS))
@@ -56,7 +56,11 @@ $(OUT)/vectors.h: tests/unit/gen_vectors.py
 	@mkdir -p $(OUT)
 	python3 tests/unit/gen_vectors.py $@
 
-$(OUT)/obj/tests/%.o: tests/%.c tests/unit/check.h tests/unit/exs.h $(OUT)/vectors.h
+$(OUT)/image_vectors.h: tests/unit/gen_image_vectors.py
+	@mkdir -p $(OUT)
+	python3 tests/unit/gen_image_vectors.py $@
+
+$(OUT)/obj/tests/%.o: tests/%.c tests/unit/check.h tests/unit/exs.h $(OUT)/vectors.h $(OUT)/image_vectors.h
 	@mkdir -p $(dir $@)
 	$(CC) $(TEST_CF) -c $< -o $@
 

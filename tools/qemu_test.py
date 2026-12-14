@@ -753,6 +753,7 @@ def launcher_and_apps(m, out, passed):
     m.pos = wait_for(m.log, "ko-nur-rehcnual", m.pos)
     passed.append("the launcher runs a typed command")
     settings(m, out, passed, launcher)
+    picture_wallpaper(m, out, passed, launcher)
     launcher("hello pack\n")
     m.pos = wait_for(m.log, "\napps.d-entry-works", m.pos)
     passed.append("the launcher lists apps that packages add")
@@ -792,6 +793,48 @@ def settings(m, out, passed, launcher):
     m.pos = wait_for(m.log, "settings: timezone UTC+01:00", m.pos)
     time.sleep(0.3)
     m.keys("alt", "f4")
+    time.sleep(0.5)
+
+
+def picture_wallpaper(m, out, passed, launcher):
+    """The picture Paint saved (/picture.ppm, 640x420) as the wallpaper: set
+    with the wallpaper command, refused or left out when it can't be read,
+    and its fit changed in Settings. Back to Aurora at the end."""
+    launcher("wallpaper /picture.ppm fit\n")
+    m.pos = wait_for(m.log, "exsd: wallpaper: /picture.ppm (640x420, fit)", m.pos)
+    passed.append("the wallpaper command sets a picture and the desktop shows it")
+    time.sleep(1)
+    m.screenshot(out, "wallpaper-picture")
+    launcher("echo not a picture > /bad.png; wallpaper /bad.png\n")
+    m.pos = wait_for(m.log, "wallpaper: /bad.png: not a BMP, PNG or PPM picture", m.pos)
+    launcher("echo wallpaper_picture = /gone.png >> /usr/etc/desktop/settings\n")  # the launcher's 63 characters
+    time.sleep(1)
+    launcher("wallpaper picture\n")
+    m.pos = wait_for(m.log, "exsd: wallpaper: /gone.png: the file can't be opened", m.pos)
+    passed.append("a picture that can't be read leaves the default wallpaper")
+    launcher("wallpaper /picture.ppm\n")
+    m.pos = wait_for(m.log, "exsd: wallpaper: /picture.ppm (640x420, fit)", m.pos)
+    launcher("settings\n")
+    m.pos = wait_for(m.log, "settings: ready", m.pos)
+    time.sleep(0.5)
+    m.keys("tab")  # the picker -> the picture's file name
+    time.sleep(0.3)
+    m.keys("ctrl", "a")
+    m.qmp.type("/nope.png\n")
+    m.pos = wait_for(m.log, "settings: Can't use /nope.png: the file can't be opened.", m.pos)
+    for _ in range(4):  # Use picture, Fill, Fit, Stretch
+        m.keys("tab")
+        time.sleep(0.2)
+    m.keys("spc")
+    m.pos = wait_for(m.log, "settings: wallpaper_fit stretch", m.pos)
+    m.pos = wait_for(m.log, "exsd: wallpaper: /picture.ppm (640x420, stretch)", m.pos)
+    passed.append("Settings shows the picture wallpaper and changes its fit")
+    time.sleep(1)
+    m.screenshot(out, "settings-picture")
+    m.keys("alt", "f4")
+    time.sleep(0.5)
+    launcher("wallpaper aurora\n")
+    m.pos = wait_for(m.log, "exsd: settings: wallpaper aurora", m.pos)
     time.sleep(0.5)
 
 

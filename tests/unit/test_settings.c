@@ -5,7 +5,8 @@
 
 /* field by field: the padding between them may differ */
 static int same(const struct desk_settings *a, const struct desk_settings *b) {
-    return a->wallpaper == b->wallpaper && a->accent == b->accent && a->wallpaper_mark == b->wallpaper_mark &&
+    return a->wallpaper == b->wallpaper && !strcmp(a->wallpaper_picture, b->wallpaper_picture) &&
+           a->wallpaper_fit == b->wallpaper_fit && a->accent == b->accent && a->wallpaper_mark == b->wallpaper_mark &&
            a->snap == b->snap && a->title_click == b->title_click && a->placement == b->placement &&
            a->key_repeat == b->key_repeat && a->meta_launcher == b->meta_launcher &&
            a->pointer_speed == b->pointer_speed && a->left_handed == b->left_handed &&
@@ -18,6 +19,8 @@ TEST(settings_defaults_values, "LLR-DESK-SET-001") {
     memset(&s, 0x55, sizeof s);
     settings_defaults(&s);
     CHECK_EQ(s.wallpaper, WALLPAPER_AURORA);
+    CHECK_STR(s.wallpaper_picture, "");
+    CHECK_EQ(s.wallpaper_fit, IMAGE_FILL);
     CHECK_EQ(s.accent, ACCENT_BLUE);
     CHECK(s.wallpaper_mark && s.snap && s.key_repeat && s.meta_launcher);
     CHECK_EQ(s.title_click, TITLE_CLICK_MAXIMIZE);
@@ -59,6 +62,16 @@ TEST(settings_parse_values, "LLR-DESK-SET-002") {
     CHECK(!s.key_repeat && !s.meta_launcher && !s.wallpaper_mark);
     CHECK(settings_parse_line(&s, "pointer_speed = 8"));
     CHECK_EQ(s.pointer_speed, 8);
+    CHECK(settings_parse_line(&s, "wallpaper = Picture"));
+    CHECK_EQ(s.wallpaper, WALLPAPER_PICTURE);
+    CHECK(settings_parse_line(&s, "wallpaper_picture =  /usr/home/My Photos/sea.png \n")); /* inner spaces kept */
+    CHECK_STR(s.wallpaper_picture, "/usr/home/My Photos/sea.png");
+    CHECK(settings_parse_line(&s, "wallpaper_picture ="));
+    CHECK_STR(s.wallpaper_picture, "");
+    CHECK(settings_parse_line(&s, "wallpaper_fit = tile"));
+    CHECK_EQ(s.wallpaper_fit, IMAGE_TILE);
+    CHECK(settings_parse_line(&s, "wallpaper_fit = CENTER"));
+    CHECK_EQ(s.wallpaper_fit, IMAGE_CENTER);
     CHECK(settings_parse_line(&s, "pointer_speed = 0")); /* kept within 1..10 */
     CHECK_EQ(s.pointer_speed, 1);
     CHECK(settings_parse_line(&s, "pointer_speed = 250"));
@@ -79,6 +92,16 @@ TEST(settings_parse_rejects, "LLR-DESK-SET-002") {
     CHECK(!settings_parse_line(&s, "wallpaper = "));
     CHECK(!settings_parse_line(&s, "snap = maybe"));
     CHECK(!settings_parse_line(&s, "snap = o"));
+    CHECK(!settings_parse_line(&s, "wallpaper_fit = zoom"));
+    {
+        char line[200] = "wallpaper_picture = /";
+        memset(line + 21, 'x', 127); /* 128 characters: no room for the terminating zero */
+        CHECK(!settings_parse_line(&s, line));
+        line[21 + 126] = 0; /* 127 fit */
+        CHECK(settings_parse_line(&s, line));
+        CHECK_EQ(strlen(s.wallpaper_picture), 127);
+        settings_parse_line(&s, "wallpaper_picture =");
+    }
     CHECK(!settings_parse_line(&s, "pointer_speed = fast"));
     CHECK(!settings_parse_line(&s, "pointer_speed = -3"));
     CHECK(!settings_parse_line(&s, "pointer_speed = 1000"));
@@ -95,17 +118,19 @@ TEST(settings_text_round_trip, "LLR-DESK-SET-003") {
     settings_defaults(&s);
     int n = settings_format(&s, buf, sizeof buf);
     CHECK_EQ(n, (int)strlen(buf));
-    CHECK(!strncmp(buf, "wallpaper = aurora\naccent = blue\nwallpaper_mark = on\nsnap = on\n", 61));
+    CHECK(!strncmp(buf, "wallpaper = aurora\nwallpaper_picture = \nwallpaper_fit = fill\naccent = blue\n", 75));
+    CHECK(strstr(buf, "\nwallpaper_mark = on\nsnap = on\n") != 0);
     CHECK(strstr(buf, "\npointer_speed = 5\n") != 0);
     CHECK(strstr(buf, "\nclock_date = on\n") != 0);
     /* every value, changed, reads back the same */
-    s.wallpaper = WALLPAPER_GRAPHITE, s.accent = ACCENT_ORANGE, s.wallpaper_mark = false, s.snap = false;
+    s.wallpaper = WALLPAPER_PICTURE, s.accent = ACCENT_ORANGE, s.wallpaper_mark = false, s.snap = false;
+    strcpy(s.wallpaper_picture, "/usr/home/a b.bmp"), s.wallpaper_fit = IMAGE_STRETCH;
     s.title_click = TITLE_CLICK_NOTHING, s.placement = PLACE_CENTER, s.key_repeat = false;
     s.meta_launcher = false, s.pointer_speed = 9, s.left_handed = true, s.natural_scroll = true;
     s.clock_24h = false, s.clock_seconds = true, s.clock_date = false;
     n = settings_format(&s, buf, sizeof buf);
     settings_defaults(&back);
-    CHECK_EQ(settings_parse(&back, buf), 14);
+    CHECK_EQ(settings_parse(&back, buf), 16);
     CHECK(same(&s, &back));
     /* too small a buffer: cut and terminated, the length it needs returned */
     char small[20];
@@ -134,6 +159,12 @@ TEST(settings_names_and_colors, "LLR-DESK-SET-004") {
     CHECK(settings_title_click_name(TITLE_CLICK_COUNT) == 0);
     CHECK_STR(settings_placement_name(PLACE_CENTER), "center");
     CHECK(settings_placement_name(-1) == 0);
+    CHECK_STR(settings_wallpaper_name(WALLPAPER_PICTURE), "picture");
+    CHECK_STR(settings_wallpaper_label(WALLPAPER_PICTURE), "Picture");
+    CHECK_STR(settings_fit_name(IMAGE_FILL), "fill");
+    CHECK_STR(settings_fit_name(IMAGE_TILE), "tile");
+    CHECK_STR(settings_fit_label(IMAGE_STRETCH), "Stretch");
+    CHECK(settings_fit_name(IMAGE_FIT_COUNT) == 0 && settings_fit_label(-1) == 0);
     uint32_t a, b;
     settings_wallpaper_colors(WALLPAPER_AURORA, &a, &b); /* the wallpaper exs always had */
     CHECK(a == 0xFF17357A && b == 0xFF4B2A86);

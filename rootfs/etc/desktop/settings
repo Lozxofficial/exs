@@ -2,7 +2,9 @@
 # defaults; the Settings app writes what you choose to /usr/etc/desktop/settings,
 # which is read after this file and kept across reboots.
 #
-#   wallpaper       aurora, sunset, forest, ocean or graphite
+#   wallpaper       aurora, sunset, forest, ocean, graphite or picture
+#   wallpaper_picture  for picture: a BMP, PNG or PPM file (e.g. /usr/home/photo.png)
+#   wallpaper_fit   how the picture covers the screen: fill, fit, stretch, center or tile
 #   accent          blue, violet, green, orange, red or pink
 #   wallpaper_mark  the "exs" mark on the wallpaper: on or off
 #   snap            dragging a window to a screen edge tiles it: on or off
@@ -17,6 +19,8 @@
 #
 # The time zone is in /usr/etc/timezone (or /etc/timezone), e.g. UTC+02:00.
 wallpaper = aurora
+wallpaper_picture =
+wallpaper_fit = fill
 accent = blue
 wallpaper_mark = on
 snap = on

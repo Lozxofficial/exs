@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 // --- theme ----------------------------------------------------------------------------
@@ -66,13 +67,56 @@ enum hit hit_test(struct window *w, int x, int y) {
 
 // --- wallpaper ------------------------------------------------------------------------
 
-static void make_wallpaper(void) {
-    if (!S.wallpaper) S.wallpaper = malloc((size_t)S.width * S.height * 4);
-    struct gfx g;
-    gfx_init(&g, S.wallpaper, S.width, S.height, S.width);
+// The picture file the wallpaper was last made from, so that choosing the same
+// file again redraws it only when it changed.
+static struct {
+    char path[SETTINGS_PATH_MAX];
+    int fit;
+    long long mtime, size;
+} shown;
+
+static void picture_stamp(const char *path, long long *mtime, long long *size) {
+    struct stat st;
+    if (stat(path, &st) < 0) *mtime = *size = -1;
+    else *mtime = st.st_mtime, *size = st.st_size;
+}
+
+// Whether the wallpaper has to be made again for the settings now in S.set.
+static bool wallpaper_changed(const struct desk_settings *old) {
+    if (old->wallpaper != S.set.wallpaper || old->wallpaper_mark != S.set.wallpaper_mark) return true;
+    if (S.set.wallpaper != WALLPAPER_PICTURE) return false;
+    long long mtime, size;
+    picture_stamp(S.set.wallpaper_picture, &mtime, &size);
+    return strcmp(shown.path, S.set.wallpaper_picture) || shown.fit != S.set.wallpaper_fit || shown.mtime != mtime ||
+           shown.size != size;
+}
+
+// Draws the picture of the settings over the wallpaper's gradient. False if it can't be read.
+static bool draw_picture(void) {
+    snprintf(shown.path, sizeof(shown.path), "%s", S.set.wallpaper_picture);
+    shown.fit = S.set.wallpaper_fit;
+    picture_stamp(shown.path, &shown.mtime, &shown.size);
+    if (!shown.path[0]) {
+        fprintf(stderr, "exsd: wallpaper: no picture chosen\n");
+        return false;
+    }
+    struct image img;
+    const char *err;
+    if (image_load(shown.path, &img, &err) < 0) {
+        fprintf(stderr, "exsd: wallpaper: %s: %s\n", shown.path, err);
+        return false;
+    }
+    image_draw(&img, S.wallpaper, S.width, S.height, S.width, S.set.wallpaper_fit);
+    fprintf(stderr, "exsd: wallpaper: %s (%dx%d, %s)\n", shown.path, img.w, img.h,
+            settings_fit_name(S.set.wallpaper_fit));
+    image_free(&img);
+    return true;
+}
+
+// A diagonal blend between a wallpaper's two colours, lit from the upper left.
+static void draw_gradient(int wallpaper) {
     uint32_t from, to;
-    settings_wallpaper_colors(S.set.wallpaper, &from, &to);
-    // a diagonal blend between the wallpaper's two colours, lit from the upper left
+    settings_wallpaper_colors(wallpaper, &from, &to);
     for (int y = 0; y < S.height; y++) {
         uint32_t *row = &S.wallpaper[(long)y * S.width];
         for (int x = 0; x < S.width; x++) {
@@ -84,9 +128,21 @@ static void make_wallpaper(void) {
             row[x] = gfx_lighten(c, glow);
         }
     }
-    // soft translucent rings
+}
+
+static void make_wallpaper(void) {
+    if (!S.wallpaper) S.wallpaper = malloc((size_t)S.width * S.height * 4);
+    struct gfx g;
+    gfx_init(&g, S.wallpaper, S.width, S.height, S.width);
+    bool picture = S.set.wallpaper == WALLPAPER_PICTURE;
+    draw_gradient(S.set.wallpaper);
+    if (picture && !draw_picture()) { // a picture that can't be read: the default wallpaper
+        draw_gradient(WALLPAPER_AURORA);
+        picture = false;
+    }
+    // soft translucent rings, on the gradients
     int cx = S.width * 3 / 4, cy = S.height * 2 / 3;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 4 && !picture; i++) {
         int r = S.height / 5 + i * S.height / 9;
         gfx_round_outline(&g, cx - r, cy - r, 2 * r, 2 * r, r, RGBA(255, 255, 255, 18 - i * 3));
         gfx_round_outline(&g, cx - r + 1, cy - r + 1, 2 * r - 2, 2 * r - 2, r - 1, RGBA(255, 255, 255, 10 - i * 2));
@@ -296,7 +352,7 @@ void settings_reload(void) {
     settings_load(&S.set);
     fprintf(stderr, "exsd: settings: wallpaper %s, accent %s, snap %s\n", settings_wallpaper_name(S.set.wallpaper),
             settings_accent_name(S.set.accent), S.set.snap ? "on" : "off");
-    if (old.wallpaper != S.set.wallpaper || old.wallpaper_mark != S.set.wallpaper_mark) make_wallpaper();
+    if (wallpaper_changed(&old)) make_wallpaper();
     settings_clock_format(&S.set, S.clock_format, sizeof(S.clock_format));
     S.clock[0] = 0;
     update_clock();
