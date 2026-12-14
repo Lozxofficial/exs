@@ -4,6 +4,7 @@
 #include "arch.h"
 #include "arch/cpu.h"
 #include "arch/acpi.h"
+#include "arch/power.h"
 #include "arch/apic.h"
 #include "dev/block.h"
 #include "dev/console.h"
@@ -61,6 +62,7 @@ void kmain(struct boot_info *bi) {
 
     uint64_t rsdp = bi->rsdp_phys;
     acpi_init(rsdp);
+    power_init(bi->efi_runtime, bi->phys_top);
 
     vfs_init();
     int files = tar_unpack(vfs_root(), P2V(bi->initrd_phys), bi->initrd_size);

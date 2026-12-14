@@ -75,6 +75,39 @@ tests = ["the BIOS loader boots exs from the disk image"]
 verification = ["make test-bios"]
 note = "Verified by make test-bios (that check, then the basic, desktop and safe mode checks on SeaBIOS), which make verify does not run."
 
+[[req]]
+id = "HLR-BOOT-007"
+title = "Turn off and restart"
+text = """exs shall turn the computer off (ACPI sleep state S5, found in the FADT and the \\_S5
+package of the DSDT or an SSDT), restart it (the FADT's reset register) and halt it, when
+poweroff, reboot, halt or shutdown is run or Restart or Shut down is chosen in the
+launcher, after asking the other programs to end and having every disk write out its
+own cache. When the ACPI way does not work it shall fall back to UEFI ResetSystem, and
+for a restart to the keyboard controller, the PCI reset control register and a triple
+fault; if nothing turns the computer off it shall halt and say it is safe to turn it off."""
+kind = "functional"
+tests = ["the kernel finds the ACPI sleep state S5 to turn the computer off",
+         "the kernel finds the ACPI reset register to restart",
+         "reboot restarts the computer",
+         "Shut down in the launcher turns the computer off", "poweroff run from the launcher",
+         "sync writes out the disks' caches"]
+note = """QEMU runs with -no-reboot, so both a restart and turning off end it; the kernel's log says
+which way it went. Only the ACPI ways are exercised in QEMU: the fallbacks, \\_S5 in
+real firmware's tables, AHCI STANDBY IMMEDIATE and NVMe shutdown notification need real
+hardware. make test-only GROUPS=power runs these checks on PS/2 without a pointer, where
+"poweroff run from the launcher" stands in for the Shut down button."""
+
+[[req]]
+id = "HLR-BOOT-008"
+title = "Scheduled shutdown"
+text = """shutdown shall take a time (now, +MINUTES or HH:MM, +1 when none is given), wait for it
+in the background, and cancel it with -c; -k shall only print the warning. A time it
+cannot read shall be refused without scheduling anything."""
+kind = "functional"
+tests = ["shutdown -k only prints the warning", "shutdown schedules turning off for later",
+         "shutdown -c cancels a scheduled shutdown", "shutdown -c says when nothing is scheduled",
+         "shutdown refuses a bad time"]
+
 # --- safe mode ---------------------------------------------------------------
 
 [[req]]

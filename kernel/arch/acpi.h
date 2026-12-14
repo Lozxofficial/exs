@@ -38,3 +38,5 @@ extern struct acpi_info acpi;
 void acpi_init(uint64_t rsdp_phys);
 // Find a table by signature ("APIC", "MCFG", "FACP", ...); returns its HHDM address.
 void *acpi_find_table(const char *sig);
+// The nth table with that signature (there can be several SSDTs), from 0.
+void *acpi_find_table_nth(const char *sig, int nth);

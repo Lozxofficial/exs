@@ -35,6 +35,8 @@
 #define ATA_IDENTIFY 0xEC
 #define ATA_READ_DMA_EXT 0x25
 #define ATA_WRITE_DMA_EXT 0x35
+#define ATA_FLUSH_CACHE_EXT 0xEA
+#define ATA_STANDBY_IMMEDIATE 0xE0
 
 #define MAX_SECTORS 128 // per command: one 64 KiB bounce buffer
 
@@ -99,11 +101,11 @@ static int issue(struct ahci_port *p, uint8_t cmd, uint64_t lba, uint32_t count,
 
     struct cmd_header *h = &p->clist[0];
     h->flags = 5 | (write ? (1 << 6) : 0); // 5 dwords = 20-byte host-to-device FIS
-    h->prdtl = 1;
+    h->prdtl = bytes ? 1 : 0; // no data: FLUSH CACHE, STANDBY IMMEDIATE
     h->prdbc = 0;
     memset(p->table, 0, sizeof(*p->table));
     p->table->prdt[0].dba = p->bounce_phys;
-    p->table->prdt[0].dbc = bytes - 1;
+    p->table->prdt[0].dbc = bytes ? bytes - 1 : 0;
 
     uint8_t *fis = p->table->cfis;
     fis[0] = 0x27;  // register FIS, host to device
@@ -151,6 +153,18 @@ static int ahci_write(struct blockdev *bd, uint64_t lba, uint32_t count, const v
     return 0;
 }
 
+// The drive's write cache to the media; before power goes, also spin down and
+// park the heads (a hard disk counts losing power while spinning as an
+// emergency retract).
+static int ahci_flush(struct blockdev *bd, int stop) {
+    struct ahci_port *p = bd->priv;
+    uint64_t f = spin_lock(&p->lock);
+    int err = issue(p, ATA_FLUSH_CACHE_EXT, 0, 0, 0, false);
+    if (!err && stop == BLOCK_POWER_OFF) err = issue(p, ATA_STANDBY_IMMEDIATE, 0, 0, 0, false);
+    spin_unlock(&p->lock, f);
+    return err;
+}
+
 static void init_port(volatile uint8_t *abar, int n) {
     struct ahci_port *p = kzalloc(sizeof(*p));
     if (!p) return;
@@ -195,6 +209,7 @@ static void init_port(volatile uint8_t *abar, int n) {
     p->bd.sectors = sectors;
     p->bd.read = ahci_read;
     p->bd.write = ahci_write;
+    p->bd.flush = ahci_flush;
     p->bd.priv = p;
     kprintf("ahci: port %d: %s\n", n, model);
     block_register(&p->bd);

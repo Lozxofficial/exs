@@ -8,12 +8,13 @@
 #include "lib/errno.h"
 #include "mm/mm.h"
 #include "proc/sched.h"
+#include "arch/power.h"
 
 #define GEN_MAX 4096
 
-enum pkind { K_MEMINFO, K_UPTIME, K_MOUNTS, K_CPUINFO, K_STAT, K_LOADAVG, K_VERSION, K_FILESYSTEMS, NTOP };
+enum pkind { K_MEMINFO, K_UPTIME, K_MOUNTS, K_CPUINFO, K_STAT, K_LOADAVG, K_VERSION, K_FILESYSTEMS, K_POWER, NTOP };
 static const char *const top_names[NTOP] = {"meminfo", "uptime", "mounts", "cpuinfo", "stat", "loadavg", "version",
-                                            "filesystems"};
+                                            "filesystems", "power"};
 
 enum pidkind { P_STAT, P_STATUS, P_CMDLINE, P_COMM, P_STATM, NPID };
 static const char *const pid_names[NPID] = {"stat", "status", "cmdline", "comm", "statm"};
@@ -109,6 +110,10 @@ static void gen_top(struct out *o, int kind) {
         break;
     case K_VERSION: put(o, "exs version 0.3.0 (Linux system call interface)\n"); break;
     case K_FILESYSTEMS: put(o, "nodev\tramfs\nnodev\ttmpfs\nnodev\tproc\n\tvfat\n"); break;
+    case K_POWER: // how this machine is turned off and restarted (arch/power.c)
+        o->len += power_describe(o->buf + o->len, GEN_MAX - o->len);
+        if (o->len > GEN_MAX) o->len = GEN_MAX;
+        break;
     }
 }
 

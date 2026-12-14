@@ -66,4 +66,5 @@ struct boot_info {
     uint64_t initrd_phys; // \initrd.tar from the boot volume (bootloader-reclaimable memory)
     uint64_t initrd_size;
     char cmdline[BOOT_CMDLINE_MAX];
+    uint64_t efi_runtime; // UEFI runtime services table (physical), 0 on BIOS: used to restart and turn off
 };

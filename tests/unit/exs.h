@@ -147,6 +147,7 @@ int kexs_strcmp(const char *a, const char *b);
 int kexs_strncmp(const char *a, const char *b, size_t n);
 char *kexs_strchr(const char *s, int c);
 bool kexs_str_has_word(const char *s, const char *word);
+bool kexs_acpi_s5_parse(const uint8_t *block, uint32_t len, uint8_t *slp_typa, uint8_t *slp_typb);
 
 /* desktop/exsd/layout.c: its own header, with the functions' renamed names */
 #define layout_work_area exs_layout_work_area

@@ -15,7 +15,7 @@
 
 #define MENU_W 380
 #define MENU_HEAD 60 // the search box
-#define MENU_FOOT 48 // host name and Log out
+#define MENU_FOOT 48 // host name, Restart, Shut down and Log out
 
 static struct launcher_app apps[LAUNCHER_MAX_APPS];
 static int napps;
@@ -97,15 +97,25 @@ void menu_damage(void) {
     damage(m.x - SHADOW, m.y - SHADOW, m.w + 2 * SHADOW, m.h + 2 * SHADOW);
 }
 
-static struct gfx_rect logout_rect(void) {
+// The footer's buttons, from the right.
+static const struct {
+    int id, w;
+    const char *label;
+} foot_buttons[] = {{MENU_LOGOUT, 74, "Log out"}, {MENU_SHUTDOWN, 86, "Shut down"}, {MENU_RESTART, 70, "Restart"}};
+#define NFOOT (int)(sizeof(foot_buttons) / sizeof(foot_buttons[0]))
+
+static struct gfx_rect foot_rect(int i) {
     struct gfx_rect m = menu_rect();
-    return (struct gfx_rect){m.x + m.w - 104, m.y + m.h - MENU_FOOT + 8, 92, MENU_FOOT - 16};
+    int x = m.x + m.w - 12;
+    for (int j = 0; j <= i; j++) x -= foot_buttons[j].w + (j ? 4 : 0);
+    return (struct gfx_rect){x, m.y + m.h - MENU_FOOT + 8, foot_buttons[i].w, MENU_FOOT - 16};
 }
 
 int menu_item_at(int x, int y) {
     struct gfx_rect m = menu_rect();
     if (!gfx_rect_contains(m, x, y)) return MENU_OUTSIDE;
-    if (gfx_rect_contains(logout_rect(), x, y)) return MENU_LOGOUT;
+    for (int i = 0; i < NFOOT; i++)
+        if (gfx_rect_contains(foot_rect(i), x, y)) return foot_buttons[i].id;
     int ry = m.y + MENU_HEAD;
     if (y < ry || y >= ry + list_h) return MENU_NOTHING;
     for (int i = top; i < nrows; i++) {
@@ -270,15 +280,17 @@ void menu_draw(struct gfx *g) {
     gfx_round_outline(g, m.x, m.y, m.w, m.h, 12, RGBA(0, 0, 0, 30));
     draw_search(g, m);
     draw_rows(g, m);
-    // footer: the computer's name and Log out
+    // footer: the computer's name, then Restart, Shut down and Log out
     int fy = m.y + m.h - MENU_FOOT;
     gfx_round_fill(g, m.x + 1, fy, m.w - 2, MENU_FOOT - 1, 11, HEX(0xF6F7F9));
     gfx_fill(g, m.x + 1, fy, m.w - 2, 12, HEX(0xF6F7F9));
     gfx_hline(g, m.x + 1, fy, m.w - 2, RGBA(0, 0, 0, 22));
     draw_logo(g, m.x + 16, fy + 13, 22);
-    gfx_text_fit(g, m.x + 46, fy + 29, &ui_font_bold, host, m.w - 170, HEX(0x1F2430));
-    struct gfx_rect lo = logout_rect();
-    if (S.menu_hover == MENU_LOGOUT) gfx_round_fill(g, lo.x, lo.y, lo.w, lo.h, 7, RGBA(0, 0, 0, 18));
-    int lw = gfx_text_width(&ui_font_regular, "Log out");
-    gfx_text(g, lo.x + (lo.w - lw) / 2, lo.y + 21, &ui_font_regular, "Log out", HEX(0x1F2430));
+    gfx_text_fit(g, m.x + 46, fy + 29, &ui_font_bold, host, foot_rect(NFOOT - 1).x - m.x - 50, HEX(0x1F2430));
+    for (int i = 0; i < NFOOT; i++) {
+        struct gfx_rect b = foot_rect(i);
+        if (S.menu_hover == foot_buttons[i].id) gfx_round_fill(g, b.x, b.y, b.w, b.h, 7, RGBA(0, 0, 0, 18));
+        int lw = gfx_text_width(&ui_font_regular, foot_buttons[i].label);
+        gfx_text(g, b.x + (b.w - lw) / 2, b.y + 21, &ui_font_regular, foot_buttons[i].label, HEX(0x1F2430));
+    }
 }
