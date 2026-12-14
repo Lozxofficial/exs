@@ -593,6 +593,21 @@ tests = ["recover lists the deleted files of a FAT volume", "recover keeps the l
          "recover carve finds a deleted program in the free space", "a carved program matches the original",
          "recover reads a disk image and finds its FAT partition"]
 
+[[req]]
+id = "HLR-PKG-011"
+title = "Stress testing the hardware"
+text = """The stress package shall load the CPU with work whose answers are known, write and check
+memory patterns, read each disk sequentially and at random, and write, check and remove a
+scratch file in a folder it is given, then report a pass or fail for each test. It shall open
+disk devices only for reading and refuse a device as the folder for the write test. /proc/sensors
+shall report the CPU temperature where the processor offers it, and nothing inside a virtual
+machine."""
+kind = "functional"
+tests = ["/proc/sensors reports the CPU temperature source", "stress -s prints the sensors",
+         "stress runs the CPU, memory and disk tests",
+         "stress runs threads, a sized memory test, one disk and a scratch-file write test",
+         "stress removes its scratch file", "stress never writes to a device", "stress explains its options"]
+
 # --- network -----------------------------------------------------------------
 
 [[req]]

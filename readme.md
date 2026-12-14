@@ -189,7 +189,7 @@ packages/mytool/files/...     copied as-is under /usr (share/..., etc.)
 ```
 
 The sample packages are `hello`, `grep`, `hexdump`, `calc`, `exfetch`,
-`recover`, `fortune` and `fortune-data`.
+`recover`, `stress`, `fortune` and `fortune-data`.
 
 `exfetch` shows the exs logo beside facts about the running system: OS,
 kernel, the machine it runs on (bare metal or which hypervisor), uptime,
@@ -203,6 +203,35 @@ exfetch
 ```
 
 ![exfetch in the desktop's terminal](screenshot-exfetch.png)
+
+### Stress testing the hardware
+
+The `stress` package burns in the machine exs runs on, like stress-ng plus a
+small memtest, and ends with a pass or fail for each test:
+
+```sh
+pkg install stress
+stress                            # CPU, memory and every disk, 30 s each
+stress -t 600 -c                  # ten minutes of CPU load
+stress -m -M 4096                 # 4 GiB of memory patterns
+stress -D nvme0 -w /mnt/nvme0p1   # read one disk, and write a scratch file on it
+stress -s                         # just the temperature
+```
+
+The CPU test runs integer and floating point work whose answers are worked
+out first, so a wrong answer under load (an unstable overclock, a failing
+CPU) is an error; it also measures the core clock under load, which drops when
+the CPU throttles. The memory test writes and checks address, random,
+checkerboard and walking-ones patterns over the free memory. The disk test
+reads each whole disk from the start and at random offsets, and is read only:
+stress never writes to a disk device. `-w DIR` adds a write test with a
+scratch file in DIR that is read back, checked and removed.
+
+The temperature comes from `/proc/sensors`: the digital thermal sensor on
+Intel CPUs and Tctl on AMD (family 10h and later). A test stops early when the
+CPU reaches 5 C below TjMax (or 90 C, or `-l LIMIT`). Inside a virtual
+machine there is no reading. exs runs on one CPU core for now, so the CPU test
+loads one core; the summary says how many the firmware lists.
 
 ### Recovering deleted files
 
