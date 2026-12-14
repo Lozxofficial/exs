@@ -38,3 +38,6 @@ extern struct acpi_info acpi;
 void acpi_init(uint64_t rsdp_phys);
 // Find a table by signature ("APIC", "MCFG", "FACP", ...); returns its HHDM address.
 void *acpi_find_table(const char *sig);
+// True if the DSDT or an SSDT has these bytes (a crude look for a device id
+// without interpreting AML).
+bool acpi_aml_contains(const void *needle, uint64_t n);

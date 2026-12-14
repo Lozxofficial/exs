@@ -1,19 +1,21 @@
 // /proc, in the format Linux programs read: meminfo, uptime, mounts, cpuinfo,
-// stat, loadavg and version at the top, and a directory per process (and
-// "self") with stat, status, cmdline, comm and statm. Files are generated
-// when they are read and report size 0, as on Linux. readlink of
-// /proc/<pid>/exe and cwd is answered by the system call.
+// stat, loadavg and version at the top (plus exs's own "input": the keyboards
+// and mice found), and a directory per process (and "self") with stat,
+// status, cmdline, comm and statm. Files are generated when they are read and
+// report size 0, as on Linux. readlink of /proc/<pid>/exe and cwd is answered
+// by the system call.
 #include "fs/vfs.h"
 #include "arch.h"
 #include "lib/errno.h"
 #include "mm/mm.h"
 #include "proc/sched.h"
+#include "dev/input.h"
 
 #define GEN_MAX 4096
 
-enum pkind { K_MEMINFO, K_UPTIME, K_MOUNTS, K_CPUINFO, K_STAT, K_LOADAVG, K_VERSION, K_FILESYSTEMS, NTOP };
+enum pkind { K_MEMINFO, K_UPTIME, K_MOUNTS, K_CPUINFO, K_STAT, K_LOADAVG, K_VERSION, K_FILESYSTEMS, K_INPUT, NTOP };
 static const char *const top_names[NTOP] = {"meminfo", "uptime", "mounts", "cpuinfo", "stat", "loadavg", "version",
-                                            "filesystems"};
+                                            "filesystems", "input"};
 
 enum pidkind { P_STAT, P_STATUS, P_CMDLINE, P_COMM, P_STATM, NPID };
 static const char *const pid_names[NPID] = {"stat", "status", "cmdline", "comm", "statm"};
@@ -109,6 +111,7 @@ static void gen_top(struct out *o, int kind) {
         break;
     case K_VERSION: put(o, "exs version 0.3.0 (Linux system call interface)\n"); break;
     case K_FILESYSTEMS: put(o, "nodev\tramfs\nnodev\ttmpfs\nnodev\tproc\n\tvfat\n"); break;
+    case K_INPUT: o->len += input_device_list(o->buf + o->len, (int)(GEN_MAX - o->len)); break;
     }
 }
 
