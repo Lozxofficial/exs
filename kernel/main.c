@@ -30,10 +30,26 @@ static void entry_mark(const struct framebuffer *fb) {
 }
 
 static char cmdline[BOOT_CMDLINE_MAX];
-static bool safe;
+static bool safe, dev;
 
 const char *boot_cmdline(void) { return cmdline; }
 bool safe_mode(void) { return safe; }
+bool dev_mode(void) { return dev; }
+
+// Adds the words QEMU passes in fw_cfg's opt/exs/cmdline (make run and the
+// boot tests give "dev") to the end of the command line.
+static void add_qemu_cmdline(void) {
+    char extra[BOOT_CMDLINE_MAX];
+    int n = fwcfg_read_file("opt/exs/cmdline", extra, sizeof(extra) - 1);
+    if (n <= 0) return;
+    extra[n] = 0;
+    for (int i = 0; i < n; i++)
+        if (extra[i] == '\n' || extra[i] == '\r' || extra[i] == '\t') extra[i] = ' ';
+    size_t len = strlen(cmdline);
+    snprintf(cmdline + len, sizeof(cmdline) - len, "%s%s", len ? " " : "", extra);
+    len = strlen(cmdline);
+    while (len && cmdline[len - 1] == ' ') cmdline[--len] = 0;
+}
 
 void kmain(struct boot_info *bi) {
     entry_mark(&bi->fb);
@@ -46,7 +62,9 @@ void kmain(struct boot_info *bi) {
     kprintf("\033[94mexs %s\033[0m\n", EXS_VERSION);
     kprintf("framebuffer: %ux%u at %p\n", bi->fb.width, bi->fb.height, (void *)bi->fb.phys);
     memcpy(cmdline, bi->cmdline, sizeof(cmdline) - 1);
+    add_qemu_cmdline();
     safe = str_has_word(cmdline, "safe");
+    dev = str_has_word(cmdline, "dev");
     if (cmdline[0]) kprintf("command line: %s\n", cmdline);
     if (safe) kprintf("\033[93msafe mode\033[0m: the EXSDATA disk goes to /mnt/usr, not /usr, and the network is off\n");
 
@@ -65,9 +83,11 @@ void kmain(struct boot_info *bi) {
     power_init(bi->efi_runtime, bi->phys_top);
 
     vfs_init();
-    int files = tar_unpack(vfs_root(), P2V(bi->initrd_phys), bi->initrd_size);
+    // the developer tools (the initrd's devtools/) only when booted with "dev"
+    int files = tar_unpack(vfs_root(), P2V(bi->initrd_phys), bi->initrd_size, dev);
     if (files < 0) panic("initrd is not a valid tar archive");
-    kprintf("initrd: %d files, %lu KiB\n", files, bi->initrd_size / 1024);
+    kprintf("initrd: %d files, %lu KiB%s\n", files, bi->initrd_size / 1024,
+            dev ? ", developer tools" : "");
     // the built-in apps: there to use, not to change or remove
     int kept = vfs_protect("/apps");
     if (kept >= 0) kprintf("protected /apps: %d files\n", kept);

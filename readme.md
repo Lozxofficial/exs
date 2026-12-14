@@ -804,6 +804,7 @@ make run SAFE=1 # the same, in safe mode (see "Safe mode")
 make test-usb   # USB mouse and keyboard behind a hub, mice plugged in and out, PS/2 mouse
 make test       # headless boot test: types commands over a USB keyboard, checks the output, installs packages from the package server over the network, starts the desktop and clicks in it, reboots once, then boots in safe mode
 make test-safe  # safe mode from the command line file instead of holding Shift
+make test-native # a boot without the developer tools, as on a real PC
 make test-ps2   # the same checks typing on the PS/2 keyboard, with the e1000e network card
 make run-bios   # boot build/exs.img on a BIOS (QEMU's SeaBIOS) with the exs BIOS loader
 make test-bios  # boot test on a BIOS: the shell, the desktop and safe mode, from build/exs.img
@@ -841,6 +842,14 @@ reports are in `cert/` ([cert/README.md](cert/README.md)); exs is not
 certified, and the gap analysis says what that would still take.
 
 ## Real hardware (experimental)
+
+The developer tools (the test programs `crash`, `ipctest`, `memtest`,
+`protecttest` and `threadtest`, `strace`, and the Widget Gallery app) are only
+there when exs is started by `make run` or a boot test: QEMU passes the word
+`dev` to the kernel (through its fw_cfg device, not on the boot disk), so a
+stick or ISO boots on a real PC without them. To have them there too, put
+`dev` in the stick's `cmdline` file; to see exs in QEMU as a real PC shows it,
+`make run DEV=0`.
 
 `make img` writes `build/exs.img`: a GPT disk with an EFI system partition.
 Write it to a USB stick (`sudo dd if=build/exs.img of=/dev/sdX bs=4M

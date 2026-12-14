@@ -45,7 +45,7 @@ static struct vnode *mkdirs(struct vnode *root, const char *path) {
     return vn;
 }
 
-int tar_unpack(struct vnode *root, const uint8_t *data, uint64_t size) {
+int tar_unpack(struct vnode *root, const uint8_t *data, uint64_t size, bool dev) {
     int files = 0;
     for (uint64_t off = 0; off + 512 <= size;) {
         const struct ustar *h = (const struct ustar *)(data + off);
@@ -57,6 +57,15 @@ int tar_unpack(struct vnode *root, const uint8_t *data, uint64_t size) {
         else snprintf(path, sizeof(path), "%.100s", h->name);
         uint64_t fsize = octal(h->size, sizeof(h->size));
         uint32_t mode = octal(h->mode, sizeof(h->mode)) & 07777;
+        const char *dt = path;
+        if (dt[0] == '.' && dt[1] == '/') dt += 2;
+        if (!strncmp(dt, "devtools", 8) && (!dt[8] || dt[8] == '/')) {
+            if (!dev || h->type == '5') { // left out, or a directory made on the way anyway
+                off += 512 + (h->type == '2' ? 0 : (fsize + 511) / 512 * 512);
+                continue;
+            }
+            memmove(path, dt + 8, strlen(dt + 8) + 1);
+        }
 
         if (h->type == '5') {
             struct vnode *d = mkdirs(root, path);

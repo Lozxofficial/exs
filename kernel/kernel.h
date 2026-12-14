@@ -20,9 +20,15 @@ char *strchr(const char *s, int c);
 bool str_has_word(const char *s, const char *word);
 
 // main.c: the command line the loader passed (include/bootinfo.h), and
-// whether it asks for safe mode.
+// whether it asks for safe mode, and whether it asks for the developer
+// tools (the word "dev", which `make run` and the boot tests pass).
 const char *boot_cmdline(void);
 bool safe_mode(void);
+bool dev_mode(void);
+
+// arch/fwcfg.c: reads a named file of QEMU's fw_cfg device into buf (at most
+// max bytes) and returns its length, or -1 when not under QEMU or no such file.
+int fwcfg_read_file(const char *name, char *buf, uint32_t max);
 
 // printk.c: writes to the serial port and the framebuffer console.
 int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
