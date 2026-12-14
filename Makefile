@@ -23,6 +23,7 @@
 #   make config   show the /etc files the settings in exs.conf produce
 #   make test-config  tests of the build configuration, and a boot with non-default settings
 #   make test-safe    a boot in safe mode on the text console, from the command line file
+#   make test-native  a boot without the developer tools, as on a real PC (make run DEV=0 to look)
 #
 # Settings (host name, package repositories, network) are in exs.conf; put your
 # own in local.conf or on the command line: make run PKG_REPOS=http://192.168.1.20:8080
@@ -107,7 +108,20 @@ KERNEL_OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(KERNEL_SRCS)))
 # at 10.0.2.2, where `make serve` listens.
 NET_FLAGS ?= -nic user,model=e1000
 
-QEMU_FLAGS := -machine q35 -m 512M -no-reboot $(NET_FLAGS) \
+# Developer tools: test programs and debugging aids that only `make run` and
+# the boot tests should see. They go into the initrd under devtools/, and the
+# kernel unpacks them (to /bin and /apps) only when its command line has the
+# word "dev". QEMU passes it in fw_cfg (kernel/arch/fwcfg.c), not on the boot
+# disk, so a USB stick or ISO made from the same build boots without them on a
+# real PC (write "dev" into its cmdline file to get them there too).
+# DEV=0 boots QEMU like a real PC: make run DEV=0.
+DEV_BINS  := crash ipctest memtest protecttest threadtest strace
+DEV_APPS  := gallery
+DEV_FILES := $(addprefix ./bin/,$(DEV_BINS)) $(addprefix ./apps/,$(DEV_APPS))
+DEV ?= 1
+DEV_FLAGS := $(if $(filter 0,$(DEV)),,-fw_cfg name=opt/exs/cmdline,string=dev)
+
+QEMU_FLAGS := -machine q35 -m 512M -no-reboot $(NET_FLAGS) $(DEV_FLAGS) \
     -drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
     -drive if=pflash,format=raw,file=$(BUILD)/ovmf_vars.fd \
     -drive format=raw,file=fat:rw:$(ESP)
@@ -424,8 +438,9 @@ $(ESP)/initrd.tar: $(USER_PROGS) $(DESKTOP_PROGS) $(ROOTFS_FILES) $(CONFIG_STAMP
 	@mkdir -p $(dir $@)
 	@rm -f $(addprefix $(BUILD)/rootfs/bin/,$(notdir $(filter $(BUILD)/rootfs/apps/%,$(DESKTOP_APPS) $(KOTLIN_APPS)))) # from builds before /apps
 	tar --format=ustar --owner=0 --group=0 -cf $@ -C $(BUILD)/rootfs --exclude=./bin --exclude='./apps/[!.]*' .
-	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs ./bin
-	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs --exclude='./apps/.*' ./apps
+	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs $(addprefix --exclude=,$(DEV_FILES)) ./bin
+	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs --exclude='./apps/.*' $(addprefix --exclude=,$(DEV_FILES)) ./apps
+	tar --format=ustar --owner=0 --group=0 --mode=0755 -rf $@ -C $(BUILD)/rootfs --transform='s,^\./,./devtools/,S' $(DEV_FILES)
 
 check-ovmf:
 	@test -n "$(OVMF_CODE)" || { echo "OVMF not found: install edk2-ovmf (Arch/CachyOS) or ovmf (Debian/Ubuntu), or pass OVMF_CODE=... OVMF_VARS=..."; exit 1; }
@@ -588,6 +603,12 @@ test-config:
 test-safe:
 	$(MAKE) BUILD=build/safe-test SAFE=1 TEXT=1 TEST_KEYS= test-only GROUPS=safe_cmdline
 
+# A boot in QEMU without the "dev" word, as on a real PC: the developer tools
+# (DEV_BINS, DEV_APPS) are left out.
+.PHONY: test-native
+test-native:
+	$(MAKE) DEV=0 test-only GROUPS=native
+
 # Tests for the repository server (no QEMU needed).
 .PHONY: test-server
 test-server: $(PKG_BINS)
@@ -610,7 +631,7 @@ img: all
 	@echo "wrote $(BUILD)/exs.img"
 
 # The image on a BIOS machine: QEMU's own firmware is SeaBIOS when no OVMF is given.
-BIOS_QEMU_FLAGS = -machine q35 -m 512M -no-reboot $(NET_FLAGS) -drive format=raw,file=$(BUILD)/exs.img
+BIOS_QEMU_FLAGS = -machine q35 -m 512M -no-reboot $(NET_FLAGS) $(DEV_FLAGS) -drive format=raw,file=$(BUILD)/exs.img
 .PHONY: run-bios test-bios
 run-bios: img $(BUILD)/disks/data.img
 	$(QEMU) $(BIOS_QEMU_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/data.img) -serial stdio
@@ -635,7 +656,7 @@ test-bios: img $(TEST_DISKS) test-data-disk
 # is an El Torito image and also a GPT partition, so it can be dd'ed to USB too.
 iso: all
 	rm -rf $(BUILD)/iso && mkdir -p $(BUILD)/iso/root
-	cp readme.md $(BUILD)/iso/root/README.md
+	cp README.md $(BUILD)/iso/root/README.md
 	mb=$$(( $$(du -sm $(ESP) | cut -f1) + 4 )); \
 	mformat -C -i $(BUILD)/iso/efiboot.img -T $$((mb * 2048)) -h 64 -s 32 -v EXS ::
 	mmd -i $(BUILD)/iso/efiboot.img ::/EFI ::/EFI/BOOT

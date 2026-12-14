@@ -136,6 +136,24 @@ note = """QEMU has no I2C controller: make test-usb adds touchpads to ACPI (test
 and checks that exs finds them and says it cannot reach them. The I2C transfers, the
 HID-over-I2C protocol and real firmware's tables need a laptop."""
 
+# --- developer tools ---------------------------------------------------------
+
+[[req]]
+id = "HLR-DEV-001"
+title = "Developer tools only on developer boots"
+text = """The developer tools (the test programs crash, ipctest, memtest, protecttest and
+threadtest, strace, and the Widget Gallery app) shall be in /bin and /apps only when the
+kernel command line holds the word dev. make run and the boot tests shall pass that word
+through QEMU's fw_cfg device, not on the boot disk, so a disk image built at the same time
+boots on a real PC without them. The kernel shall only read fw_cfg under QEMU."""
+kind = "functional"
+tests = ["booted with dev (make run, the boot tests), the developer tools are there",
+         "QEMU without DEV passes nothing more on the command line",
+         "booted without dev, the developer programs are not in /bin",
+         "booted without dev, the Widget Gallery is not in /apps or the launcher"]
+verification = ["make test-native"]
+note = "The checks without dev are verified by make test-native, which make verify does not run."
+
 # --- safe mode ---------------------------------------------------------------
 
 [[req]]

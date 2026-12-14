@@ -152,7 +152,10 @@ int vfs_path_of(struct vnode *dir, char *out, uint64_t size);
 // Filesystems
 struct vnode *ramfs_create_root(void);
 int ramfs_link(struct vnode *dir, const char *name, struct vnode *child);
-int tar_unpack(struct vnode *root, const uint8_t *data, uint64_t size);
+// Entries under devtools/ in the archive are developer tools: with dev they
+// are unpacked without that prefix (devtools/bin/x becomes /bin/x), without it
+// they are left out.
+int tar_unpack(struct vnode *root, const uint8_t *data, uint64_t size, bool dev);
 struct blockdev;
 // Root vnode, or ERR_PTR. label (12 bytes) gets the volume label, trimmed.
 struct vnode *fat_mount(struct blockdev *bd, char *label);
