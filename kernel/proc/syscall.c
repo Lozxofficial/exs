@@ -10,6 +10,8 @@
 #include "mm/mm.h"
 #include "net/net.h"
 #include "net/netconf.h"
+#include "arch/power.h"
+#include "dev/block.h"
 
 #define SYS_read 0
 #define SYS_write 1
@@ -138,6 +140,7 @@
 #define SYS_setpriority 141
 #define SYS_setrlimit 160
 #define SYS_sync 162
+#define SYS_reboot 169
 #define SYS_time 201
 #define SYS_clock_getres 229
 #define SYS_clock_nanosleep 230
@@ -1495,6 +1498,29 @@ static int64_t put_ids(uint32_t *a, uint32_t *b, uint32_t *c) {
     return 0;
 }
 
+// reboot(2), with Linux's magic numbers and commands. Ctrl+Alt+Del on/off is
+// accepted and changes nothing (exs never reboots on it).
+#define REBOOT_MAGIC1 0xfee1deadu
+#define REBOOT_CMD_RESTART 0x01234567u
+#define REBOOT_CMD_HALT 0xCDEF0123u
+#define REBOOT_CMD_POWER_OFF 0x4321FEDCu
+#define REBOOT_CMD_CAD_ON 0x89ABCDEFu
+#define REBOOT_CMD_CAD_OFF 0x00000000u
+
+static int64_t sys_reboot(uint64_t magic1, uint64_t magic2, uint64_t cmd) {
+    uint32_t m2 = magic2;
+    if ((uint32_t)magic1 != REBOOT_MAGIC1 || (m2 != 672274793 && m2 != 85072278 && m2 != 369367448 && m2 != 537993216))
+        return -EINVAL;
+    switch ((uint32_t)cmd) {
+    case REBOOT_CMD_CAD_ON:
+    case REBOOT_CMD_CAD_OFF: return 0;
+    case REBOOT_CMD_RESTART: power_do(POWER_REBOOT);
+    case REBOOT_CMD_HALT: power_do(POWER_HALT);
+    case REBOOT_CMD_POWER_OFF: power_do(POWER_OFF);
+    }
+    return -EINVAL;
+}
+
 void syscall_dispatch(struct int_frame *f) {
     uint64_t a = f->rdi, b = f->rsi, c = f->rdx, d = f->r10, e = f->r8, g = f->r9;
     int64_t r;
@@ -1663,9 +1689,11 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_ftruncate: r = sys_ftruncate(a, b); break;
     case SYS_fsync:
     case SYS_fdatasync:
-    case SYS_syncfs:
-    case SYS_flock: r = get_fd(a) ? 0 : -EBADF; break; // the block cache writes through; nothing locks
-    case SYS_sync: r = 0; break;
+    case SYS_flock: r = get_fd(a) ? 0 : -EBADF; break; // nothing locks
+    // The block cache writes through, so sync only has the disks write out their own caches.
+    case SYS_syncfs: r = get_fd(a) ? block_sync_all() : -EBADF; break;
+    case SYS_sync: block_sync_all(); r = 0; break;
+    case SYS_reboot: r = sys_reboot(a, b, c); break;
     case SYS_chmod: r = sys_fchmodat(AT_FDCWD, (const char *)a, b); break;
     case SYS_fchmodat: r = sys_fchmodat(a, (const char *)b, c); break;
     case SYS_chown:

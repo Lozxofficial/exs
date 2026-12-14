@@ -29,6 +29,7 @@ int pipe2(int fds[2], int flags);
 int ftruncate(int fd, off_t len);
 int truncate(const char *path, off_t len);
 int fsync(int fd);
+void sync(void);
 int isatty(int fd);
 int access(const char *path, int mode);
 int unlink(const char *path);

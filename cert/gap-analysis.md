@@ -40,7 +40,7 @@ Legend: **Met** — evidence exists and is produced by `make verify`.
 |---|---|---|
 | HLRs developed | Met for present features | 82 HLRs in [requirements/hlr.toml](requirements/hlr.toml), each traced to boot-test checks. |
 | Derived HLRs to safety assessment | Outside | No safety assessment exists. |
-| Architecture developed | Partly | `readme.md` and the design comment at the top of each source file; no architecture document with data and control flows. |
+| Architecture developed | Partly | `README.md` and the design comment at the top of each source file; no architecture document with data and control flows. |
 | LLRs developed | Partly | 86 LLRs ([requirements/llr.toml](requirements/llr.toml)) for libc (string, stdlib, printf, scanf, malloc, math, time and time zones), pkg (sha256, inflate including raw DEFLATE for jars, tar), kernel/lib, kernel/net/netconf, exsd's window geometry (desktop/exsd/layout.c), the launcher's model (desktop/exsd/launcher.c) and the desktop settings (desktop/exsd/settings.c). **Missing for:** the kernel proper (memory, scheduler, processes, syscalls, VFS, FAT, drivers, network stack), the shell, pkg's command logic and HTTP client, the UI toolkit, the rest of exsd (input handling, focus, compositing, the launcher menu's drawing) and the apps, the UEFI loader, the JVM (java/vm) and the Java class library (java/lib), which are verified against the JDK by `make java-test` and the boot test. |
 | Source code developed | Met | The repository. |
 | Executable object code and parameter data | Met | `make`, `make img`, `make iso`; no parameter data items. |

@@ -270,7 +270,7 @@ static void hover_update(void) {
         damage(r.x, r.y, r.w, r.h);
     }
     if (S.menu_open && mh != S.menu_hover) { // the highlight follows the pointer when it moves to another row
-        if (mh == MENU_LOGOUT || S.menu_hover == MENU_LOGOUT) menu_damage();
+        if (mh <= MENU_LOGOUT || S.menu_hover <= MENU_LOGOUT) menu_damage(); // a footer button
         S.menu_hover = mh;
         menu_point(mh);
     }
@@ -328,6 +328,11 @@ static void left_press(void) {
         if (i == MENU_LOGOUT) {
             close_menu();
             S.quit = true;
+            return;
+        }
+        if (i == MENU_SHUTDOWN || i == MENU_RESTART) { // the programs end the desktop too
+            close_menu();
+            launch(i == MENU_SHUTDOWN ? "poweroff" : "reboot");
             return;
         }
         if (i == MENU_NOTHING) return; // the search box or a heading: the menu stays open

@@ -99,6 +99,22 @@ int block_write(struct blockdev *bd, uint64_t lba, uint32_t count, const void *b
 
 // --- partitions -----------------------------------------------------------------
 
+int block_sync_all(void) {
+    int err = 0;
+    for (struct blockdev *b = devices; b; b = b->next)
+        if (!b->parent && b->flush) {
+            int e = b->flush(b, BLOCK_SYNC);
+            if (e && !err) err = e;
+        }
+    return err;
+}
+
+void block_shutdown_all(bool power_off) {
+    for (struct blockdev *b = devices; b; b = b->next)
+        if (!b->parent && b->flush && b->flush(b, power_off ? BLOCK_POWER_OFF : BLOCK_RESTART))
+            kprintf("block: %s did not confirm its cache was written\n", b->name);
+}
+
 struct __attribute__((packed)) gpt_header {
     char sig[8];
     uint32_t revision, header_size, header_crc, _r;

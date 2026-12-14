@@ -519,6 +519,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     }
     setup_framebuffer(&bi->fb);
     bi->rsdp_phys = find_rsdp();
+    bi->efi_runtime = (uint64_t)ST->RuntimeServices;
     bi->kernel_phys = kphys;
     bi->kernel_size = kspan;
     bi->phys_top = compute_phys_top(&bi->fb);
