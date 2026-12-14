@@ -1,0 +1,4 @@
+name: stress
+version: 1.0
+description: Burn in the machine: CPU, memory and disk tests with temperature, and a pass/fail summary
+depends:

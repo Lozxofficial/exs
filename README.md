@@ -302,6 +302,7 @@ The **Package Maker** app does the same in a window.
 |---|---|
 | `exfetch` | system info beside the exs logo, in the desktop's accent colour (`-n` no logo, `-m` no colours) |
 | `recover` | get deleted files back: `undelete` on FAT volumes, and `carve` to find JPEG, PNG, PDF, ZIP, ELF and more by their contents |
+| `stress` | burn in the hardware: CPU work with known answers, memory patterns, disk reads (read only), an optional scratch-file write test, CPU temperature, and a pass/fail summary |
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
 | `grep`, `hexdump`, `calc` | small command line tools |
@@ -311,6 +312,9 @@ The **Package Maker** app does the same in a window.
 recover list nvme0                            # deleted files on a FAT volume
 recover undelete nvme0 /mnt/sata1p1/rescued   # restore them, with their folders
 recover carve -F -t jpg,png nvme0p2 /mnt/sata1p1/pics   # carve pictures from free space
+stress                                        # CPU, memory and every disk, 30 s each
+stress -t 600 -c                              # ten minutes of CPU load
+stress -D nvme0 -w /mnt/nvme0p1               # read one disk, write a scratch file on it
 ```
 
 ![exfetch in the desktop's terminal](docs/screenshots/exfetch.png)
@@ -485,8 +489,13 @@ real PC does.
 - **Network:** Intel e1000-family cards only.
 - **USB sticks** are not readable from exs yet, so the stick's own repository
   can't be used after boot.
-- `cat /proc/input` and `cat /proc/power` show what exs found; `dmesg` prints
-  the kernel's messages, including why a touchpad it found does not work.
+- `cat /proc/input` and `cat /proc/power` show what exs found, and
+  `cat /proc/sensors` the CPU temperature (Intel DTS, AMD Tctl). `dmesg`
+  prints the kernel's messages, including why a touchpad it found does not
+  work.
+- **Burn-in:** `pkg install stress`, then `stress` (or `stress -t 600` for
+  ten minutes a test). The CPU test loads one core, as exs doesn't start the
+  others yet; disks are only read, and a test stops if the CPU nears TjMax.
 
 For VirtualBox, VMware, GNOME Boxes or Ventoy, `make iso` writes
 `build/exs.iso`; the VM must use UEFI firmware.
