@@ -35,6 +35,13 @@ DefinitionBlock ("", "SSDT", 2, "EXS", "TPD", 1) {
     }
     Device (I2C0) {
       Name (_ADR, 0x00150000)
+      Device (TPD9) {
+        Name (_HID, "XXXX0000")
+        Name (_CID, "PNP0C50")
+        Name (SBFB, ResourceTemplate () {
+          I2cSerialBusV2 (0x0000, ControllerInitiated, 400000, AddressingMode7Bit, "NULL", 0x00, ResourceConsumer, , Exclusive, )
+        })
+      }
       Device (TPL1) {
         Name (_HID, "ELAN0501")
         Name (_CID, EisaId ("PNP0C50"))

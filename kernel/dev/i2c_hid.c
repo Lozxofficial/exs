@@ -238,10 +238,12 @@ void i2c_hid_init(void) {
     }
     if (!started && mentioned) {
         // Addresses ACPI did not give away: the usual touchpad ones.
-        static const uint16_t usual[] = {0x2C, 0x15, 0x20, 0x2A, 0x38, 0x14, 0x10};
-        for (int k = 0; k < nbuses && !started; k++)
+        static const uint16_t usual[] = {0x15, 0x2C, 0x20, 0x2A, 0x38, 0x14, 0x10};
+        for (int k = 0; k < nbuses && !started; k++) {
+            kprintf("i2c-hid: trying the usual touchpad addresses on %s\n", buses[k].name);
             for (unsigned j = 0; j < sizeof(usual) / sizeof(usual[0]) && !started; j++)
                 started = start_device(&buses[k], usual[j], -1, "touchpad");
+        }
         if (!started && nbuses) note("I2C HID device in ACPI, but none answered on %d I2C controllers", nbuses);
         if (!nbuses) note("I2C HID device in ACPI, but no I2C controller found");
     }
