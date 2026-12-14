@@ -654,7 +654,7 @@ test-bios: img $(TEST_DISKS) test-data-disk
 # is an El Torito image and also a GPT partition, so it can be dd'ed to USB too.
 iso: all
 	rm -rf $(BUILD)/iso && mkdir -p $(BUILD)/iso/root
-	cp readme.md $(BUILD)/iso/root/README.md
+	cp README.md $(BUILD)/iso/root/README.md
 	mb=$$(( $$(du -sm $(ESP) | cut -f1) + 4 )); \
 	mformat -C -i $(BUILD)/iso/efiboot.img -T $$((mb * 2048)) -h 64 -s 32 -v EXS ::
 	mmd -i $(BUILD)/iso/efiboot.img ::/EFI ::/EFI/BOOT
