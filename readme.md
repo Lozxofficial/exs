@@ -28,7 +28,7 @@ processes, from the initrd or from disk.
 - More commands: `tail`, `tac`, `sort`, `uniq`, `tr`, `cut`, `nl`, `rev`,
   `tee`, `seq`, `yes`, `printf`, `expr`, `test`, `xargs`, `find`, `which`,
   `du`, `stat`, `cmp`, `diff`, `sha256sum`, `base64`, `basename`, `dirname`,
-  `realpath`, `hostname`, `whoami`, `clone` (see below).
+  `realpath`, `hostname`, `whoami`, `lsblk`, `clone` (see below).
 
 **Step 3 done:** exs has its own C library and a package manager.
 
@@ -71,6 +71,24 @@ restarting but not a reboot until there is a disk to keep it on.
 The terminal supports this with a raw mode (`termios`: `ICANON`/`ECHO` off)
 and sends the usual VT100 sequences for arrow and editing keys, on both USB
 and PS/2 keyboards.
+
+### Listing disks
+
+`lsblk` lists the disks with their partitions under them, like Linux's
+`lsblk`:
+
+```
+$ lsblk
+NAME              SIZE TYPE MOUNTPOINT
+nvme0              64M disk /mnt/nvme0
+sata1              64M disk
+`-sata1p1        62.9M part /mnt/sata1p1
+sata2              64M disk /usr
+```
+
+`-f` shows the filesystems instead (type, label and UUID), `-l` a plain list,
+`-d` only the disks, `-b` sizes in bytes and `-n` no header. Name devices to
+show only those: `lsblk -f sata1`.
 
 ### Cloning a disk
 
