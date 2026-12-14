@@ -13,6 +13,7 @@
 #include "kernel.h"
 #include "dev/devices.h"
 #include "dev/input.h"
+#include "dev/hid.h"
 #include "dev/pci.h"
 #include "lib/errno.h"
 #include "mm/mm.h"
@@ -127,13 +128,6 @@ struct usb_dev {
     struct usb_dev *next;
 };
 
-// One field of a HID input report.
-struct hid_field {
-    bool present, abs;
-    int off, size; // in bits
-    int32_t min, max;
-};
-
 struct usb_hid {
     struct xhci *hc;
     struct usb_dev *dev;
@@ -151,8 +145,8 @@ struct usb_hid {
     uint8_t held_key; // for key repeat
     uint64_t held_since, last_repeat;
     // mice: report layout from the report descriptor
-    int report_id, buttons_down;
-    struct hid_field buttons, x, y, wheel;
+    struct hid_mouse m;
+    int buttons_down;
     struct usb_hid *next;
 };
 
@@ -421,41 +415,9 @@ static void key_repeat(struct usb_hid *k) {
     input_key(usage_keys[k->held_key], 1); // already down: the input layer reports a repeat
 }
 
-static int32_t get_bits(const uint8_t *r, int len, int off, int size, bool sign) {
-    uint32_t v = 0;
-    for (int i = 0; i < size && i < 32; i++) {
-        int bit = off + i;
-        if (bit / 8 >= len) break;
-        v |= (uint32_t)((r[bit / 8] >> (bit % 8)) & 1) << i;
-    }
-    // size 0 (a malformed report descriptor) has no sign bit to extend
-    if (sign && size > 0 && size < 32 && (v & (1u << (size - 1)))) v |= ~0u << size;
-    return (int32_t)v;
-}
-
-static int32_t field_value(const struct hid_field *f, const uint8_t *r, int len) {
-    return f->present ? get_bits(r, len, f->off, f->size, f->min < 0) : 0;
-}
-
-static void mouse_report(struct usb_hid *m, const uint8_t *r, int len) {
-    if (m->report_id) {
-        if (len < 1 || r[0] != m->report_id) return; // another report of the device (media keys, ...)
-        r++;
-        len--;
-    }
-    int buttons = 0;
-    for (int i = 0; i < m->buttons.size && i < 3; i++)
-        if (get_bits(r, len, m->buttons.off + i, 1, false)) buttons |= 1 << i;
-    int32_t x = field_value(&m->x, r, len), y = field_value(&m->y, r, len);
-    int32_t wheel = field_value(&m->wheel, r, len);
-    m->buttons_down = buttons;
-    if (m->x.abs) {
-        int64_t rx = m->x.max > m->x.min ? m->x.max - m->x.min : 1, ry = m->y.max > m->y.min ? m->y.max - m->y.min : 1;
-        input_pointer_abs((int)((x - m->x.min) * (int64_t)ABS_MAX_VALUE / rx),
-                          (int)((y - m->y.min) * (int64_t)ABS_MAX_VALUE / ry), wheel, buttons);
-    } else {
-        input_pointer_rel(x, y, wheel, buttons);
-    }
+static void mouse_report(struct usb_hid *h, const uint8_t *r, int len) {
+    int buttons;
+    if (hid_mouse_report(&h->m, r, len, &buttons)) h->buttons_down = buttons;
 }
 
 static void hid_event(struct xhci *hc, struct trb *ev) {
@@ -493,91 +455,6 @@ static void hid_restart(struct usb_hid *h) {
     h->halted = 0;
     h->done = 0;
     for (int i = 0; i < HID_BUFS; i++) hid_queue(h, i);
-}
-
-// Finds the buttons, X, Y and wheel of a mouse in a HID report descriptor:
-// the first report with an X axis in a Mouse or Pointer application
-// collection (so not the finger positions of a touchpad's multi-touch report
-// or a touchscreen). Returns the longest input report in bytes, 0 if there is
-// no mouse.
-static int parse_report_desc(struct usb_hid *m, const uint8_t *d, int len) {
-    uint32_t page = 0, usages[16], umin = 0, umax = 0, app = 0;
-    int nusages = 0, rsize = 0, rcount = 0, id = 0, depth = 0, max_bits = 0, buttons_id = 0;
-    static uint16_t bits[256]; // input bits so far in each report (by id); the poll thread is the only user
-    memset(bits, 0, sizeof(bits));
-    int32_t lmin = 0, lmax = 0;
-    bool have_range = false, ids = false;
-    for (int i = 0; i < len;) {
-        uint8_t prefix = d[i++];
-        if (prefix == 0xFE) { // long item
-            if (i < len) i += 2 + d[i];
-            continue;
-        }
-        int size = prefix & 3;
-        if (size == 3) size = 4;
-        if (i + size > len) break;
-        uint32_t u = 0;
-        for (int k = 0; k < size; k++) u |= (uint32_t)d[i + k] << (8 * k);
-        int32_t sv = size == 1 ? (int8_t)u : size == 2 ? (int16_t)u : (int32_t)u;
-        i += size;
-        int type = (prefix >> 2) & 3, tag = prefix >> 4;
-        if (type == 1) { // global
-            switch (tag) {
-            case 0: page = u; break;
-            case 1: lmin = sv; break;
-            case 2: lmax = sv; break;
-            case 7: rsize = u; break;
-            case 8:
-                id = u & 0xFF;
-                ids = true;
-                break;
-            case 9: rcount = u; break;
-            }
-        } else if (type == 2) { // local
-            uint32_t full = size == 4 ? u : (page << 16) | u;
-            if (tag == 0 && nusages < 16) usages[nusages++] = full;
-            if (tag == 1) umin = full, have_range = true;
-            if (tag == 2) umax = full;
-        } else if (type == 0) { // main
-            if (tag == 10) { // collection
-                if (depth++ == 0) app = nusages ? usages[0] : have_range ? umin : 0;
-            } else if (tag == 12) { // end collection
-                if (depth > 0 && --depth == 0) app = 0;
-            } else if (tag == 8) { // input
-                bool constant = u & 1, rel = u & 4;
-                bool pointer = app == 0x10001 || app == 0x10002;
-                int32_t mn = lmin, mx = lmax;
-                if (mn >= 0 && mx < mn) mx = (int32_t)(mx & ((1u << (8 * size)) - 1)); // unsigned max
-                for (int k = 0; k < rcount && !constant && pointer; k++) {
-                    uint32_t usage = k < nusages ? usages[k] : have_range ? umin + k : nusages ? usages[nusages - 1] : 0;
-                    if (have_range && usage > umax) usage = umax;
-                    struct hid_field f = {true, !rel, bits[id] + k * rsize, rsize, mn, mx};
-                    if ((usage >> 16) == 9 && !m->buttons.present) {
-                        f.size = rcount; // all the buttons, one bit each
-                        if (rsize == 1 && (!m->x.present || m->report_id == id)) {
-                            m->buttons = f;
-                            buttons_id = id;
-                        }
-                    } else if (usage == 0x10030 && !m->x.present) {
-                        m->x = f;
-                        m->report_id = id;
-                    } else if (usage == 0x10031 && !m->y.present && m->report_id == id) {
-                        m->y = f;
-                    } else if (usage == 0x10038 && !m->wheel.present && m->report_id == id) {
-                        m->wheel = f;
-                    }
-                }
-                int total = bits[id] + rsize * rcount;
-                bits[id] = (uint16_t)(total < 0xFFFF ? total : 0xFFFF);
-                if (bits[id] > max_bits) max_bits = bits[id];
-            }
-            nusages = 0;
-            have_range = false;
-        }
-    }
-    if (!m->x.present || !m->y.present) return 0;
-    if (buttons_id != m->report_id) m->buttons.present = false; // buttons of some other report
-    return (max_bits + 7) / 8 + (ids ? 1 : 0);
 }
 
 struct hid_iface {
@@ -642,18 +519,14 @@ static void setup_hid(struct xhci *hc, struct usb_dev *d, const struct hid_iface
         control(hc, d, 0x21, 0x0B, 0, hi->iface, 0); // SET_PROTOCOL: boot
     } else {
         int rl = hi->report_len > 0 && hi->report_len <= (int)PAGE_SIZE ? hi->report_len : 0;
-        int bytes = rl && !control(hc, d, 0x81, 6, 0x2200, hi->iface, rl) ? parse_report_desc(h, d->buf, rl) : 0;
+        int bytes = rl && !control(hc, d, 0x81, 6, 0x2200, hi->iface, rl) ? hid_parse_mouse(&h->m, d->buf, rl) : 0;
         if (bytes) {
             // The transfer is as long as the longest report: a shorter one ends
             // it with a short packet, and two reports never share a transfer.
             h->len = bytes < 64 ? bytes : 64;
         } else if (hi->subclass == 1) { // fall back to the boot mouse report
             control(hc, d, 0x21, 0x0B, 0, hi->iface, 0);
-            h->report_id = 0;
-            h->buttons = (struct hid_field){true, false, 0, 3, 0, 1};
-            h->x = (struct hid_field){true, false, 8, 8, -127, 127};
-            h->y = (struct hid_field){true, false, 16, 8, -127, 127};
-            h->wheel = (struct hid_field){0};
+            hid_boot_mouse(&h->m);
             h->len = hi->mps < 8 ? hi->mps : 8;
         } else {
             hid_free(h); // not a pointing device we understand
@@ -678,7 +551,7 @@ static void setup_hid(struct xhci *hc, struct usb_dev *d, const struct hid_iface
         hid_free(h);
         return;
     }
-    const char *kind = keyboard ? "keyboard" : h->x.abs ? "tablet" : "mouse";
+    const char *kind = keyboard ? "keyboard" : h->m.x.abs ? "tablet" : "mouse";
     char desc[64];
     snprintf(desc, sizeof(desc), "usb %s on port %s", kind, d->where);
     h->input_id = input_device_add(desc);

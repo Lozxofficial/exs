@@ -148,6 +148,18 @@ int kexs_strncmp(const char *a, const char *b, size_t n);
 char *kexs_strchr(const char *s, int c);
 bool kexs_str_has_word(const char *s, const char *word);
 bool kexs_acpi_s5_parse(const uint8_t *block, uint32_t len, uint8_t *slp_typa, uint8_t *slp_typb);
+struct kexs_acpi_i2c_dev { /* kernel/arch/acpi.h: struct acpi_i2c_dev */
+    char device[5];
+    char hid[10];
+    char controller[5];
+    uint16_t addr;
+    bool ten_bit;
+    uint32_t speed;
+    int hid_register;
+};
+int kexs_acpi_i2c_hid_scan(const uint8_t *block, uint32_t len, struct kexs_acpi_i2c_dev *out, int max);
+bool kexs_acpi_device_adr(const uint8_t *block, uint32_t len, const char *name, uint32_t *adr);
+bool kexs_acpi_device_mmio(const uint8_t *block, uint32_t len, const char *name, uint64_t *base);
 
 /* desktop/exsd/layout.c: its own header, with the functions' renamed names */
 #define layout_work_area exs_layout_work_area

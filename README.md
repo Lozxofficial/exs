@@ -27,7 +27,7 @@ hardware.
 | **Boot** | Its own UEFI loader and BIOS loader, both in the one `exs.img`. Hold Shift for safe mode, Ctrl for the text console. |
 | **Kernel** | Preemptive scheduler, threads, virtual memory with NX, Linux x86-64 system call numbers, signals, `/proc`, ACPI power off and reset. |
 | **Storage** | AHCI (SATA) and NVMe, GPT and MBR partitions, FAT16/FAT32 with long names, read and write. |
-| **Input** | USB keyboards and mice on xHCI, also behind USB 2 hubs and hot plugged; PS/2 keyboard, mouse and touchpad. |
+| **Input** | USB keyboards and mice on xHCI, also behind USB 2 hubs and hot plugged; PS/2 keyboard, mouse and touchpad; I2C (HID over I2C) laptop touchpads. |
 | **Network** | IPv4 on Intel e1000-family cards: DHCP or a static address, DNS, TCP and UDP sockets. |
 | **Userland** | Its own libc with pthreads, a fish-style shell, over 60 commands. |
 | **Desktop** | `exsd`, a compositing window server and window manager, the `exsui` toolkit and a dozen built-in apps. |
@@ -104,7 +104,7 @@ The base system in `/bin` has:
 Every FAT partition is mounted at `/mnt/<device>` when exs starts, and the disk
 labelled `EXSDATA` is mounted as `/usr`, where packages and settings are kept.
 `cat /proc/input`, `cat /proc/power`, `cat /dev/net` and `cat /dev/cmdline`
-show what exs found on the machine.
+show what exs found on the machine, and `dmesg` the kernel's messages.
 
 ### Disks: `lsblk` and `clone`
 
@@ -440,7 +440,7 @@ Tests:
 | `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `disk_clone`, `lsblk`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.img` |
-| `make test-usb` | a USB hub with a mouse and keyboard, and mice hot plugged |
+| `make test-usb` | a USB hub with a mouse and keyboard, mice hot plugged, and I2C touchpads in ACPI |
 | `make test-safe` | safe mode and the text console from the `cmdline` file |
 | `make test-native` | a boot without the developer tools, as on a real PC |
 | `make test-config` | the configuration generator, and a boot with a static address |
@@ -482,13 +482,17 @@ real PC does.
   USB input yet.
 - **Touchpads:** PS/2 touchpads (Synaptics, ALPS, Elantech) work in basic
   mode: pointer, buttons and tap-to-click. Most laptops from about 2016 have
-  I2C touchpads, which exs cannot drive yet; some firmware setups can switch
-  the touchpad to PS/2 ("Basic" or "Legacy").
+  I2C touchpads: exs finds them in ACPI and drives them through the Intel
+  LPSS (or AMD) DesignWare I2C controller as a mouse (pointer, buttons,
+  tap-to-click; no multi-touch gestures), reading them 100 times a second.
+  This is new and untested on real laptops so far.
 - **Network:** Intel e1000-family cards only.
 - **USB sticks** are not readable from exs yet, so the stick's own repository
   can't be used after boot.
 - `cat /proc/input` and `cat /proc/power` show what exs found, and
-  `cat /proc/sensors` the CPU temperature (Intel DTS, AMD Tctl).
+  `cat /proc/sensors` the CPU temperature (Intel DTS, AMD Tctl). `dmesg`
+  prints the kernel's messages, including why a touchpad it found does not
+  work.
 - **Burn-in:** `pkg install stress`, then `stress` (or `stress -t 600` for
   ten minutes a test). The CPU test loads one core, as exs doesn't start the
   others yet; disks are only read, and a test stops if the CPU nears TjMax.
@@ -551,7 +555,7 @@ below `0x0000800000000000`.
 ## Limits and plans
 
 Not there yet: more than one CPU core, suspend, USB storage, EHCI/UHCI/OHCI
-and USB 3 hubs, I2C touchpads, network cards other than e1000, listening TCP
+and USB 3 hubs, multi-touch gestures, network cards other than e1000, listening TCP
 sockets, file permissions and users, and stopping and continuing processes.
 
 1. ~~Boot to a kernel in QEMU~~

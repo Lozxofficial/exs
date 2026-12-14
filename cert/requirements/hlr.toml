@@ -122,6 +122,20 @@ tests = ["shutdown -k only prints the warning", "shutdown schedules turning off 
          "shutdown -c cancels a scheduled shutdown", "shutdown -c says when nothing is scheduled",
          "shutdown refuses a bad time"]
 
+[[req]]
+id = "HLR-BOOT-010"
+title = "I2C touchpads"
+text = """exs shall find HID-over-I2C devices (PNP0C50, ACPI0C50) described in ACPI, reach them
+through a DesignWare I2C controller (Intel LPSS on PCI, or one in ACPI mode) and use one
+that has a mouse collection as a pointer. It shall write what it found, and why a device
+it found does not work, to the kernel log (dmesg) and /proc/input."""
+kind = "functional"
+tests = ["the kernel log names an I2C touchpad found in ACPI", "/proc/input says why an I2C touchpad does not work"]
+verification = ["make test-usb"]
+note = """QEMU has no I2C controller: make test-usb adds touchpads to ACPI (tests/acpi/touchpad.asl)
+and checks that exs finds them and says it cannot reach them. The I2C transfers, the
+HID-over-I2C protocol and real firmware's tables need a laptop."""
+
 # --- developer tools ---------------------------------------------------------
 
 [[req]]

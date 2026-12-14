@@ -639,12 +639,14 @@ run-bios: img $(BUILD)/disks/data.img
 # The boot test's basic and safe mode checks, and the boot to the desktop,
 # with exs started by the BIOS loader (USB keyboard, no PS/2, as in make test)
 # USB input on hardware like a real PC's: a hub with a mouse and a keyboard on
-# it, mice plugged in and out while exs runs, and the PS/2 mouse next to them.
+# it, mice plugged in and out while exs runs, and the PS/2 mouse next to them;
+# and I2C touchpads described in ACPI the way laptops do (tests/acpi).
 TEST_USB_HUB_FLAGS := -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 \
-    -device usb-mouse,bus=xhci.0,port=1.1 -device usb-kbd,bus=xhci.0,port=1.2
+    -device usb-mouse,bus=xhci.0,port=1.1 -device usb-kbd,bus=xhci.0,port=1.2 \
+    -acpitable file=tests/acpi/touchpad.aml
 .PHONY: test-usb
 test-usb: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
-	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_HUB_FLAGS)" --out $(BUILD)/test-usb --only usb
+	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_HUB_FLAGS)" --out $(BUILD)/test-usb --only usb,i2c_hid
 
 test-bios: img $(TEST_DISKS) test-data-disk
 	python3 tools/qemu_test.py --qemu "$(QEMU) $(BIOS_QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img) $(TEST_USB_FLAGS)" \

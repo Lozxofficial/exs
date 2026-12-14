@@ -3,6 +3,7 @@
 #include "kernel.h"
 #include "dev/console.h"
 #include "arch.h"
+#include "lib/spinlock.h"
 
 struct out {
     char *buf;
@@ -113,6 +114,30 @@ int snprintf(char *buf, size_t size, const char *fmt, ...) {
     return n;
 }
 
+// The kernel log: the last KLOG_SIZE bytes kprintf wrote, for /proc/kmsg and
+// dmesg (the boot messages scroll away, or are under the desktop, on a real
+// machine).
+#define KLOG_SIZE 65536
+static char klog[KLOG_SIZE];
+static uint64_t klog_total; // bytes ever written
+
+static void klog_append(const char *s, int n) {
+    uint64_t fl = irq_save();
+    for (int i = 0; i < n; i++) klog[klog_total++ % KLOG_SIZE] = s[i];
+    irq_restore(fl);
+}
+
+uint64_t klog_read(char *buf, uint64_t off, uint64_t len) {
+    uint64_t fl = irq_save();
+    uint64_t start = klog_total > KLOG_SIZE ? klog_total - KLOG_SIZE : 0, size = klog_total - start, n = 0;
+    if (off < size) {
+        n = size - off < len ? size - off : len;
+        for (uint64_t i = 0; i < n; i++) buf[i] = klog[(start + off + i) % KLOG_SIZE];
+    }
+    irq_restore(fl);
+    return n;
+}
+
 void kprintf(const char *fmt, ...) {
     char buf[512];
     va_list ap;
@@ -120,6 +145,7 @@ void kprintf(const char *fmt, ...) {
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     if (n > (int)sizeof(buf) - 1) n = sizeof(buf) - 1;
+    klog_append(buf, n);
     console_write(buf, n);
 }
 

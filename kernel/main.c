@@ -115,7 +115,7 @@ void kmain(struct boot_info *bi) {
     xhci_init();
     keyboard_init();
     ps2_mouse_init();
-    i2c_hid_notice();
+    i2c_hid_init();
     net_init();
     vfs_automount();
     kprintf("\n");

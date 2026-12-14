@@ -16,9 +16,9 @@
 #define GEN_MAX 4096
 
 enum pkind { K_MEMINFO, K_UPTIME, K_MOUNTS, K_CPUINFO, K_STAT, K_LOADAVG, K_VERSION, K_FILESYSTEMS, K_INPUT, K_POWER,
-             K_SENSORS, NTOP };
+             K_KMSG, K_SENSORS, NTOP };
 static const char *const top_names[NTOP] = {"meminfo", "uptime", "mounts", "cpuinfo", "stat", "loadavg", "version",
-                                            "filesystems", "input", "power", "sensors"};
+                                            "filesystems", "input", "power", "kmsg", "sensors"};
 
 enum pidkind { P_STAT, P_STATUS, P_CMDLINE, P_COMM, P_STATM, NPID };
 static const char *const pid_names[NPID] = {"stat", "status", "cmdline", "comm", "statm"};
@@ -155,6 +155,7 @@ static int64_t proc_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off
     struct pfile *pf = vn->data;
     struct process *p = 0;
     if (pf->slot && !(p = proc_find(pf->slot->pid))) return -ESRCH; // the process is gone
+    if (!pf->slot && pf->kind == K_KMSG) return (int64_t)klog_read(buf, off, len); // bigger than GEN_MAX
     struct out o = {kmalloc(GEN_MAX), 0};
     if (!o.buf) return -ENOMEM;
     if (pf->slot) gen_pid(&o, pf->kind, p);
