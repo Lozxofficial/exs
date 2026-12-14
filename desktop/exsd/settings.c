@@ -4,10 +4,12 @@
 #include <stdio.h>
 #include <string.h>
 
-static const char *const wallpaper_names[] = {"aurora", "sunset", "forest", "ocean", "graphite"};
-static const char *const wallpaper_labels[] = {"Aurora", "Sunset", "Forest", "Ocean", "Graphite"};
-static const uint32_t wallpaper_from[] = {0xFF17357A, 0xFF7C2D52, 0xFF14532D, 0xFF0C4A6E, 0xFF1F2430};
-static const uint32_t wallpaper_to[] = {0xFF4B2A86, 0xFFE07B39, 0xFF4D7C0F, 0xFF0E7490, 0xFF4B5563};
+static const char *const wallpaper_names[] = {"aurora", "sunset", "forest", "ocean", "graphite", "picture"};
+static const char *const wallpaper_labels[] = {"Aurora", "Sunset", "Forest", "Ocean", "Graphite", "Picture"};
+static const uint32_t wallpaper_from[] = {0xFF17357A, 0xFF7C2D52, 0xFF14532D, 0xFF0C4A6E, 0xFF1F2430, 0xFF0F172A};
+static const uint32_t wallpaper_to[] = {0xFF4B2A86, 0xFFE07B39, 0xFF4D7C0F, 0xFF0E7490, 0xFF4B5563, 0xFF1E293B};
+static const char *const fit_names[] = {"fill", "fit", "stretch", "center", "tile"};
+static const char *const fit_labels[] = {"Fill", "Fit", "Stretch", "Center", "Tile"};
 static const char *const accent_names[] = {"blue", "violet", "green", "orange", "red", "pink"};
 static const char *const accent_labels[] = {"Blue", "Violet", "Green", "Orange", "Red", "Pink"};
 static const uint32_t accent_colors[] = {0xFF3B82F6, 0xFF8B5CF6, 0xFF22C55E, 0xFFF97316, 0xFFEF4444, 0xFFEC4899};
@@ -17,6 +19,8 @@ static const char *const placement_names[] = {"cascade", "center"};
 void settings_defaults(struct desk_settings *s) {
     *s = (struct desk_settings){
         .wallpaper = WALLPAPER_AURORA,
+        .wallpaper_picture = "",
+        .wallpaper_fit = IMAGE_FILL,
         .accent = ACCENT_BLUE,
         .wallpaper_mark = true,
         .snap = true,
@@ -35,14 +39,14 @@ void settings_defaults(struct desk_settings *s) {
 
 // --- the table of keys ------------------------------------------------------------------------
 
-enum kind { SWITCH, CHOICE, NUMBER };
+enum kind { SWITCH, CHOICE, NUMBER, TEXT };
 
 struct key {
     const char *name;
     enum kind kind;
     size_t offset;
     const char *const *names; // CHOICE: the values, count of them
-    int count;
+    int count;                // TEXT: the size of the field
 };
 
 #define SW(f) {#f, SWITCH, offsetof(struct desk_settings, f), 0, 0}
@@ -50,6 +54,8 @@ struct key {
 
 static const struct key keys[] = {
     CH(wallpaper, wallpaper_names, WALLPAPER_COUNT),
+    {"wallpaper_picture", TEXT, offsetof(struct desk_settings, wallpaper_picture), 0, SETTINGS_PATH_MAX},
+    CH(wallpaper_fit, fit_names, IMAGE_FIT_COUNT),
     CH(accent, accent_names, ACCENT_COUNT),
     SW(wallpaper_mark),
     SW(snap),
@@ -126,6 +132,11 @@ bool settings_parse_line(struct desk_settings *s, const char *line) {
             *(int *)field = n;
             return true;
         }
+        case TEXT:
+            if (vn >= key->count) return false;
+            memcpy(field, v, vn);
+            field[vn] = 0;
+            return true;
         }
     }
     return false;
@@ -158,6 +169,7 @@ int settings_format(const struct desk_settings *s, char *buf, int size) {
             break;
         }
         case NUMBER: snprintf(value, sizeof(value), "%d", *(const int *)field); break;
+        case TEXT: v = field; break;
         }
         int room = size - n;
         n += snprintf(buf + (room > 0 ? n : 0), room > 0 ? room : 0, "%s = %s\n", key->name, v);
@@ -173,6 +185,8 @@ const char *settings_accent_name(int a) { return a >= 0 && a < ACCENT_COUNT ? ac
 const char *settings_accent_label(int a) { return a >= 0 && a < ACCENT_COUNT ? accent_labels[a] : 0; }
 const char *settings_title_click_name(int t) { return t >= 0 && t < TITLE_CLICK_COUNT ? title_click_names[t] : 0; }
 const char *settings_placement_name(int p) { return p >= 0 && p < PLACE_COUNT ? placement_names[p] : 0; }
+const char *settings_fit_name(int f) { return f >= 0 && f < IMAGE_FIT_COUNT ? fit_names[f] : 0; }
+const char *settings_fit_label(int f) { return f >= 0 && f < IMAGE_FIT_COUNT ? fit_labels[f] : 0; }
 
 void settings_wallpaper_colors(int w, uint32_t *from, uint32_t *to) {
     if (w < 0 || w >= WALLPAPER_COUNT) w = WALLPAPER_AURORA;

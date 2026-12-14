@@ -363,6 +363,30 @@ named `cmdline` holding `text` next to `kernel.elf` does on a USB stick.
 
   ![Settings](screenshot-settings.png)
 
+- **A picture as the wallpaper:** the sixth swatch on Settings > Appearance
+  is *Picture*. Type the name of a BMP, PNG or PPM file (Paint's pictures
+  work) and press Enter, then pick how it covers the screen: *Fill* (the
+  default, cropping what sticks out), *Fit*, *Stretch*, *Center* or *Tile*.
+  The swatch shows a thumbnail, and the choice is kept across reboots like
+  every other setting (`wallpaper = picture`, `wallpaper_picture`,
+  `wallpaper_fit`). From the shell, `wallpaper` does the same:
+
+  ```
+  wallpaper                          # what it is now
+  wallpaper /usr/photo.png           # a picture, filling the screen
+  wallpaper /picture.ppm fit         # ... or fitted, stretched, centred, tiled
+  wallpaper tile                     # another fit for the same picture
+  wallpaper aurora                   # back to a gradient (picture: back again)
+  ```
+
+  The decoders are written for exs (`desktop/exsd/image.c`, PNG inflated
+  with pkg's own `inflate`): BMP at 1 to 32 bits a pixel (uncompressed or
+  bit fields, with alpha), PNG of every colour type and depth, interlaced
+  or not, with transparency, and PPM/PGM. Pictures are scaled smoothly
+  (bilinear up, averaged down) and can be up to 8192 pixels a side. A file
+  that can't be read leaves the Aurora wallpaper, and exsd says why on its
+  log.
+
 - **exsd** is the window server and window manager in one process. It takes
   over the framebuffer (`/dev/fb0`) and input (`/dev/events`), composites
   windows with drop shadows over the wallpaper, draws title bars, the
@@ -769,7 +793,8 @@ way as `exs.img`.
 | `user/pkg/` | the package manager |
 | `packages/` | sample packages, built into the repository |
 | `ui/` | the exsui toolkit (`include/exsui.h`), drawing (`exs_gfx.h`), the window protocol (`exs_wire.h`), fonts |
-| `desktop/exsd/` | the window server: compositing, window management, taskbar, menu |
+| `desktop/exsd/` | the window server: compositing, window management, taskbar, menu, settings, wallpaper pictures (`image.c`) |
+| `desktop/bin/` | desktop commands in `/bin` (`wallpaper`) |
 | `desktop/apps/` | desktop apps (one `.c` file each) |
 | `kotlin/` | Kotlin: the `exs.ui` bindings, the Gradle plugin, sample apps |
 | `java/` | Java: the JVM (`vm/`), the class library (`lib/`) and test programs (`tests/`) |
