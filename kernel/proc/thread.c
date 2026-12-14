@@ -157,6 +157,7 @@ void schedule(void) {
     if (next->proc) {
         vmm_switch(next->proc->pml4);
         wrmsr(MSR_FS_BASE, next->fs_base);
+        wrmsr(MSR_KERNEL_GS_BASE, next->gs_base); // swapped in on the way back to user mode
     }
     if (prev->state == T_DEAD && (!prev->proc || prev->reap_self)) {
         prev->next = dead; // the idle thread frees it once we're off its stack

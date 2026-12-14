@@ -26,6 +26,7 @@ struct thread {
     struct thread *next;  // run queue or wait queue link
     uint64_t wake_tick;   // for sleeping threads
     uint64_t fs_base;     // user TLS pointer
+    uint64_t gs_base;     // user GS base (Windows programs keep their TEB there)
     bool nonblock;        // the current read/write is on an O_NONBLOCK file
     struct wait_queue *wq; // the queue it is blocked on, if any
     // user threads

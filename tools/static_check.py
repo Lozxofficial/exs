@@ -7,8 +7,8 @@ bounded stack use). This runs two things over all the C code exs builds:
 
 1. The clang static analyzer (`clang --analyze`) on each file, with the flags
    its part of the build uses: the UEFI loader, the kernel, the C library,
-   the programs, pkg, the UI toolkit, the desktop and its apps, the packages
-   and the JVM.
+   the programs, pkg, the UI toolkit, the desktop and its apps, the packages,
+   the JVM and the compat launchers (exwin, exlinux).
 2. Kernel stack use: the kernel is compiled with -fstack-usage and every
    function whose frame is larger than --frame-limit bytes is reported. Kernel
    threads have KSTACK_SIZE (kernel/proc/sched.h) of stack and nothing checks
@@ -50,6 +50,7 @@ GROUPS = [
     ("desktop", USER, ["ui/src/*.c", "ui/fonts/*.c", "desktop/exsd/*.c", "desktop/apps/*.c"]),
     ("packages", USER, ["packages/*/src/*.c"]),
     ("jvm", USER, ["java/vm/*.c"]),
+    ("compat", USER, ["compat/win/*.c", "compat/linux/*.c"]),
 ]
 
 WARN_RE = re.compile(r"^(?P<file>[^:\s]+):(?P<line>\d+):(?P<col>\d+): warning: (?P<msg>.*) \[(?P<checker>[\w.-]+)\]$")

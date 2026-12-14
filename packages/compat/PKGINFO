@@ -1,0 +1,4 @@
+name: compat
+version: 1.0
+description: Run Windows and Linux programs: exwin loads Windows .exe files, exlinux runs Linux programs with their own libraries
+depends:
