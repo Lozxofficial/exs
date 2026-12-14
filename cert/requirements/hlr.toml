@@ -474,6 +474,18 @@ tests = ["clone -l lists the disks and their sizes", "clone -l shows where a dis
          "clone copies a whole disk block for block and verifies the copy",
          "clone copies to and from image files", "a disk made by clone has its partition mounted after a reboot"]
 
+[[req]]
+id = "HLR-CMD-008"
+title = "Listing block devices"
+text = """exs shall provide lsblk, which lists the disks as a tree with each disk's partitions under
+it, showing their size, type and mount point; with -f it shall show each filesystem's type, label
+and serial number instead, and it shall refuse a name that is not a block device."""
+kind = "functional"
+tests = ["lsblk shows a header with the columns", "lsblk shows each disk with its partitions under it",
+         "lsblk shows where a disk is mounted", "lsblk -f shows the filesystem type and label of a disk",
+         "lsblk -f shows the filesystem of a partition", "lsblk -b -d shows a disk alone, size in bytes",
+         "lsblk refuses a name that is not a disk"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

@@ -294,6 +294,19 @@ DISK_CLONE = [
      "\nsame\n", "clone copies to and from image files"),
 ]
 
+# lsblk lists the disks with their partitions under them. It runs before
+# DISK_CLONE, while sata3 is still blank.
+LSBLK = [
+    ("lsblk\n", "\nNAME              SIZE TYPE MOUNTPOINT\n", "lsblk shows a header with the columns"),
+    ("lsblk\n", "\nsata1              64M disk\n`-sata1p1        62.9M part /mnt/sata1p1\n",
+     "lsblk shows each disk with its partitions under it"),
+    ("lsblk\n", "\nnvme0              64M disk /mnt/nvme0\n", "lsblk shows where a disk is mounted"),
+    ("lsblk -f\n", "\nnvme0          vfat   NVMEDATA", "lsblk -f shows the filesystem type and label of a disk"),
+    ("lsblk -f sata1\n", "\n`-sata1p1      vfat   SATADATA", "lsblk -f shows the filesystem of a partition"),
+    ("lsblk -b -d -n sata1\n", "\nsata1          67108864 disk\n", "lsblk -b -d shows a disk alone, size in bytes"),
+    ("lsblk nosuch\n", "\nlsblk: nosuch: not a block device\n", "lsblk refuses a name that is not a disk"),
+]
+
 HISTORY = [
     ("echo fish style\n", "\nfish style\n", None),
     ("uname\n", "\nexs\n", None),
@@ -1197,7 +1210,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
         compat(m, args.out, passed, args.windows, args.linux)
