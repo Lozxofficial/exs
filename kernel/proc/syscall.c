@@ -830,6 +830,7 @@ static int64_t sys_select(int nfds, uint64_t *rd, uint64_t *wr, uint64_t *ex, co
 #define AF_INET 2
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
+#define IPPROTO_ICMP 1
 #define SOCK_NONBLOCK 04000
 #define MSG_DONTWAIT 0x40
 #define SOL_SOCKET 1
@@ -867,6 +868,7 @@ static int64_t sys_socket(int domain, int type, int proto) {
     struct file *f;
     int err;
     if (domain == AF_INET && (type & 0xF) == SOCK_STREAM) err = tcp_socket(&f);
+    else if (domain == AF_INET && (type & 0xF) == SOCK_DGRAM && proto == IPPROTO_ICMP) err = icmp_socket(&f);
     else if (domain == AF_INET && (type & 0xF) == SOCK_DGRAM) err = udp_socket(&f);
     else if (domain != AF_UNIX && domain != AF_INET) return -EAFNOSUPPORT;
     else if ((type & 0xF) != SOCK_STREAM) return -EPROTONOSUPPORT;
@@ -926,12 +928,36 @@ static int64_t sys_bind_connect(int fd, const void *uaddr, uint64_t len, bool co
     return connect ? unix_connect(f, name) : unix_bind(f, name);
 }
 
-static int64_t sys_accept(int fd, int flags) {
+// The peer's address of a new TCP connection, as a sockaddr_in.
+static int put_sockaddr_in(void *uaddr, uint32_t *ulen, uint32_t ip, uint16_t port) {
+    if (!uaddr || !ulen) return 0;
+    uint32_t len;
+    if (copy_from_user(&len, ulen, 4)) return -EFAULT;
+    uint8_t sa[16] = {AF_INET, 0, port >> 8, port, ip >> 24, ip >> 16, ip >> 8, ip};
+    if (copy_to_user(uaddr, sa, len < 16 ? len : 16)) return -EFAULT;
+    len = 16;
+    return copy_to_user(ulen, &len, 4);
+}
+
+static int64_t sys_accept(int fd, void *uaddr, uint32_t *ulen, int flags) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
     if (f->vn->type != VSOCK) return -ENOTSOCK;
-    if (inet_ops_of(f)) return -EOPNOTSUPP;
+    const struct inet_ops *in = inet_ops_of(f);
     struct file *nf;
+    if (in) {
+        if (!in->accept) return -EOPNOTSUPP;
+        uint32_t ip;
+        uint16_t port;
+        int err = in->accept(f, &nf, &ip, &port);
+        if (err) return err;
+        int nfd = install_flags(nf, flags);
+        if (nfd >= 0 && put_sockaddr_in(uaddr, ulen, ip, port)) {
+            sys_close(nfd);
+            return -EFAULT;
+        }
+        return nfd;
+    }
     int err = unix_accept(f, &nf);
     return err ? err : install_flags(nf, flags);
 }
@@ -1008,7 +1034,7 @@ static int64_t sys_sendto(int fd, void *buf, uint64_t len, int flags, const void
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
     const struct inet_ops *in = inet_ops_of(f);
-    if (uaddr && in && f->vn->ops == &udp_vnode_ops) {
+    if (uaddr && in && (f->vn->ops == &udp_vnode_ops || f->vn->ops == &icmp_vnode_ops)) {
         uint32_t ip, rip;
         uint16_t port, rport;
         int err = sockaddr_in(uaddr, alen, &ip, &port);
@@ -1019,11 +1045,26 @@ static int64_t sys_sendto(int fd, void *buf, uint64_t len, int flags, const void
     return sock_rw(fd, buf, len, flags, true);
 }
 
+// recvfrom: the sender is the connected peer (sockets here talk to one peer).
+static int64_t sys_recvfrom(int fd, void *buf, uint64_t len, int flags, void *uaddr, uint32_t *ulen) {
+    int64_t r = sock_rw(fd, buf, len, flags, false);
+    struct file *f = r >= 0 && uaddr ? get_fd(fd) : 0;
+    const struct inet_ops *in = f ? inet_ops_of(f) : 0;
+    if (in) {
+        uint32_t ip;
+        uint16_t port;
+        in->name(f, true, &ip, &port);
+        if (put_sockaddr_in(uaddr, ulen, ip, port)) return -EFAULT;
+    }
+    return r;
+}
+
 static int64_t sys_listen(int fd, int backlog) {
     struct file *f = get_fd(fd);
     if (!f) return -EBADF;
     if (f->vn->type != VSOCK) return -ENOTSOCK;
-    if (inet_ops_of(f)) return -EOPNOTSUPP; // TCP listening sockets come later
+    const struct inet_ops *in = inet_ops_of(f);
+    if (in) return in->listen ? in->listen(f, backlog) : -EOPNOTSUPP;
     return unix_listen(f, backlog);
 }
 
@@ -1545,10 +1586,10 @@ void syscall_dispatch(struct int_frame *f) {
     case SYS_bind: r = sys_bind_connect(a, (const void *)b, c, false); break;
     case SYS_connect: r = sys_bind_connect(a, (const void *)b, c, true); break;
     case SYS_listen: r = sys_listen(a, b); break;
-    case SYS_accept: r = sys_accept(a, 0); break;
-    case SYS_accept4: r = sys_accept(a, d); break;
+    case SYS_accept: r = sys_accept(a, (void *)b, (uint32_t *)c, 0); break;
+    case SYS_accept4: r = sys_accept(a, (void *)b, (uint32_t *)c, d); break;
     case SYS_sendto: r = sys_sendto(a, (void *)b, c, d, (const void *)e, g); break;
-    case SYS_recvfrom: r = sock_rw(a, (void *)b, c, d, false); break;
+    case SYS_recvfrom: r = sys_recvfrom(a, (void *)b, c, d, (void *)e, (uint32_t *)g); break;
     case SYS_sendmsg: r = sys_msg(a, (struct msghdr *)b, c, true); break;
     case SYS_recvmsg: r = sys_msg(a, (struct msghdr *)b, c, false); break;
     case SYS_shutdown: r = sys_shutdown(a, b); break;

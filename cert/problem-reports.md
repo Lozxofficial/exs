@@ -154,3 +154,14 @@ but nothing has shown that a malformed one cannot make the JVM read past the
 arguments. **Assessment:** the JVM runs programs the user chose to run, as that
 user; deferred until the JVM checks descriptors at link time.
 
+
+## PR-016: network drivers without a test model (open)
+
+`kernel/net/rtl8169.c` (Realtek RTL8169/8168/8111/8101) and the I217/I218/I219
+entries of `kernel/net/e1000.c` follow the chips' documented register
+interfaces, but QEMU emulates none of these cards, so no test runs them.
+The I219 in particular may need the PHY taken out of its low-power state
+(ULP) after another operating system shut it down, which exs does not do.
+**Assessment:** exs on real hardware is experimental; `ifconfig`, `/dev/net`
+and `dmesg` report the card, link and packet counts so that a failure can be
+seen. Deferred until the drivers have run on real machines.
