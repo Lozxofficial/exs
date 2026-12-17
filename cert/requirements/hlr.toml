@@ -278,6 +278,15 @@ foreground, so that Ctrl+C ends the pipeline with SIGINT and the shell carries o
 kind = "functional"
 tests = ["Ctrl+C interrupts the running program, not the shell"]
 
+[[req]]
+id = "HLR-SH-011"
+title = "Startup file"
+text = """Before its first prompt, an interactive shell shall run the first of $HOME/.shrc,
+/usr/etc/shrc and /etc/shrc that exists. The /etc/shrc exs ships with shall run exfetch
+when it is installed, so that a new terminal greets the user with it."""
+kind = "functional"
+tests = ["a new interactive shell greets with exfetch", "/usr/etc/shrc replaces the greeting"]
+
 # --- processes and memory ------------------------------------------------------
 
 [[req]]
