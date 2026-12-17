@@ -82,6 +82,15 @@ and Down step through earlier commands that contain what you typed.
 `history text` searches, `history clear` empties it, and a command starting
 with a space is not saved.
 
+Like fish's greeting, every new interactive shell (each terminal you open)
+first runs a startup file: the first of `~/.shrc`, `/usr/etc/shrc` and
+`/etc/shrc` that exists. The one exs ships runs `exfetch` when the exfetch
+package is installed (`pkg install exfetch`). Put your own commands in
+`/usr/etc/shrc`, which is kept on the data disk, or leave it empty to turn
+the greeting off.
+
+![A new terminal greets with exfetch](docs/screenshots/terminal-greeting.png)
+
 ![Shell history suggestions](docs/screenshots/shell-history.png)
 
 ### Commands
