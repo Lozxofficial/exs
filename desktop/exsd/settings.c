@@ -34,6 +34,7 @@ void settings_defaults(struct desk_settings *s) {
         .clock_24h = true,
         .clock_seconds = false,
         .clock_date = true,
+        .welcome = true,
     };
 }
 
@@ -69,6 +70,7 @@ static const struct key keys[] = {
     SW(clock_24h),
     SW(clock_seconds),
     SW(clock_date),
+    SW(welcome),
 };
 #define NKEYS (int)(sizeof(keys) / sizeof(keys[0]))
 

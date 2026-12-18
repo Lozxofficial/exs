@@ -656,12 +656,12 @@ code = ["desktop/exsd/launcher.c:launcher_edit"]
 
 [[req]]
 id = "LLR-DESK-SET-001"
-parents = ["HLR-DESK-016", "HLR-DESK-017"]
+parents = ["HLR-DESK-016", "HLR-DESK-017", "HLR-DESK-019"]
 text = """settings_defaults shall set the Aurora wallpaper (no picture, a picture filling the
 screen), the blue accent, the mark shown, snapping
 on, a title double click maximizing, cascaded windows, key repeat on, the Super key opening
-the launcher, pointer speed 5, right-handed buttons, classic scrolling and a 24-hour taskbar
-clock with the date and without seconds."""
+the launcher, pointer speed 5, right-handed buttons, classic scrolling, a 24-hour taskbar
+clock with the date and without seconds, and the Welcome app opening at startup."""
 code = ["desktop/exsd/settings.c:settings_defaults"]
 
 [[req]]
@@ -678,7 +678,7 @@ code = ["desktop/exsd/settings.c:settings_parse_line", "desktop/exsd/settings.c:
 
 [[req]]
 id = "LLR-DESK-SET-003"
-parents = ["HLR-DESK-016", "HLR-DESK-017"]
+parents = ["HLR-DESK-016", "HLR-DESK-017", "HLR-DESK-019"]
 text = """settings_format shall write every setting as a line "key = value" in a fixed order, a choice
 out of range as its first value, into a buffer it always terminates, returning the length of
 the whole text; settings_parse shall apply every line of a text, the last one with or

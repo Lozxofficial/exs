@@ -56,13 +56,16 @@ struct desk_settings {
     bool clock_24h;
     bool clock_seconds;
     bool clock_date;
+    // the Welcome app opens when the desktop starts
+    bool welcome;
 };
 
 // The settings exs starts with: the Aurora wallpaper (no picture, which would
 // fill the screen), the blue accent, the
 // mark shown, snapping on, a title double click maximizing, cascaded windows,
 // key repeat on, Super opening the launcher, pointer speed 5, right-handed,
-// classic scrolling, and a 24-hour clock without seconds, with the date.
+// classic scrolling, a 24-hour clock without seconds, with the date, and the
+// Welcome app opening when the desktop starts.
 void settings_defaults(struct desk_settings *s);
 
 // Applies one "key = value" line (its line break, if any, is ignored; spaces

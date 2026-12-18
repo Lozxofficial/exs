@@ -11,7 +11,7 @@ static int same(const struct desk_settings *a, const struct desk_settings *b) {
            a->key_repeat == b->key_repeat && a->meta_launcher == b->meta_launcher &&
            a->pointer_speed == b->pointer_speed && a->left_handed == b->left_handed &&
            a->natural_scroll == b->natural_scroll && a->clock_24h == b->clock_24h &&
-           a->clock_seconds == b->clock_seconds && a->clock_date == b->clock_date;
+           a->clock_seconds == b->clock_seconds && a->clock_date == b->clock_date && a->welcome == b->welcome;
 }
 
 TEST(settings_defaults_values, "LLR-DESK-SET-001") {
@@ -28,6 +28,7 @@ TEST(settings_defaults_values, "LLR-DESK-SET-001") {
     CHECK_EQ(s.pointer_speed, 5);
     CHECK(!s.left_handed && !s.natural_scroll);
     CHECK(s.clock_24h && !s.clock_seconds && s.clock_date);
+    CHECK(s.welcome);
 }
 
 TEST(settings_parse_values, "LLR-DESK-SET-002") {
@@ -122,15 +123,16 @@ TEST(settings_text_round_trip, "LLR-DESK-SET-003") {
     CHECK(strstr(buf, "\nwallpaper_mark = on\nsnap = on\n") != 0);
     CHECK(strstr(buf, "\npointer_speed = 5\n") != 0);
     CHECK(strstr(buf, "\nclock_date = on\n") != 0);
+    CHECK(strstr(buf, "\nwelcome = on\n") != 0);
     /* every value, changed, reads back the same */
     s.wallpaper = WALLPAPER_PICTURE, s.accent = ACCENT_ORANGE, s.wallpaper_mark = false, s.snap = false;
     strcpy(s.wallpaper_picture, "/usr/home/a b.bmp"), s.wallpaper_fit = IMAGE_STRETCH;
     s.title_click = TITLE_CLICK_NOTHING, s.placement = PLACE_CENTER, s.key_repeat = false;
     s.meta_launcher = false, s.pointer_speed = 9, s.left_handed = true, s.natural_scroll = true;
-    s.clock_24h = false, s.clock_seconds = true, s.clock_date = false;
+    s.clock_24h = false, s.clock_seconds = true, s.clock_date = false, s.welcome = false;
     n = settings_format(&s, buf, sizeof buf);
     settings_defaults(&back);
-    CHECK_EQ(settings_parse(&back, buf), 16);
+    CHECK_EQ(settings_parse(&back, buf), 17);
     CHECK(same(&s, &back));
     /* too small a buffer: cut and terminated, the length it needs returned */
     char small[20];
