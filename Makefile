@@ -10,9 +10,10 @@
 #                 exs starts to work at the shell, and boots once more to the desktop
 #   make verify   unit tests, boot test with coverage, static analysis, traceability report (cert/)
 #   make test-ps2 the same test typing on the PS/2 keyboard
-#   make img      disk image for a USB stick, bootable on UEFI and BIOS PCs: build/exs.img
-#   make run-bios boot build/exs.img in QEMU on a BIOS (SeaBIOS), with the exs BIOS loader
-#   make test-bios the boot test on a BIOS: boots build/exs.img through the BIOS loader
+#   make iso      build/exs.iso: burn it to a CD or dd it to a USB stick, boots on UEFI and BIOS PCs
+#   make run-iso  boot build/exs.iso in QEMU on UEFI as a CD (run-bios: as a USB stick on SeaBIOS)
+#   make test-bios the boot test on a BIOS: boots build/exs.iso as a disk through the BIOS loader
+#   make test-iso boot build/exs.iso the other three ways: CD on UEFI and BIOS, USB stick on UEFI
 #   make test-usb USB mice and keyboards behind a hub and plugged in while exs runs
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /apps or /bin
 #   make win-test run the Windows test programs (tests/windows) on exwin built for the host
@@ -76,7 +77,7 @@ BIOS_CFLAGS := -target i386-unknown-none-elf -std=c11 -Os $(WARN) \
     -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-builtin \
     -mno-sse -mno-mmx -mno-80387 -fno-asynchronous-unwind-tables -I include
 BIOS     := $(BUILD)/bios
-BIOS_BIN := $(BIOS)/mbr.bin $(BIOS)/stage2.bin
+BIOS_BIN := $(BIOS)/mbr.bin $(BIOS)/stage2.bin $(BIOS)/cdboot.bin
 
 KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 -g $(WARN) \
     -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-builtin \
@@ -146,7 +147,7 @@ TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-k
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only img iso clean check-ovmf kotlin java-test win-test cmdline
+.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline
 .SECONDARY:
 
 LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
@@ -223,6 +224,13 @@ $(BIOS)/%.o: boot/bios/%.S
 
 $(BIOS)/mbr.bin: $(BIOS)/mbr.o boot/bios/mbr.ld
 	$(LD) -T boot/bios/mbr.ld --image-base=0 -nostdlib -static --oformat=binary -o $@ $<
+
+# the El Torito boot file of the ISO: the CD stub, padded to one CD sector, then stage 2
+$(BIOS)/cdboot.bin: $(BIOS)/cdboot.o boot/bios/cdboot.ld $(BIOS)/stage2.bin
+	$(LD) -T boot/bios/cdboot.ld --image-base=0 -nostdlib -static --oformat=binary -o $(BIOS)/cdstub.bin $<
+	cp $(BIOS)/cdstub.bin $@
+	truncate -s 2048 $@
+	cat $(BIOS)/stage2.bin >> $@
 
 $(BIOS)/stage2.bin: $(BIOS)/entry.o $(BIOS)/main.o boot/bios/linker.ld
 	$(LD) -T boot/bios/linker.ld --image-base=0 -nostdlib -static -o $(BIOS)/stage2.elf $(BIOS)/entry.o $(BIOS)/main.o
@@ -619,25 +627,60 @@ test-server: $(PKG_BINS)
 # the protective MBR and the gap before the partition, tools/mkbios.py).
 # (Some old BIOSes only boot a disk with a partition marked active; the
 # protective MBR has none, as UEFI wants it.)
-img: all
-	rm -f $(BUILD)/exs.img
-	python3 tools/mkgpt.py $(BUILD)/exs.img 128 --type esp --name "EFI system"
-	mformat -i $(BUILD)/exs.img@@1M -T 258048 -F -v EXS ::
-	mmd -i $(BUILD)/exs.img@@1M ::/EFI ::/EFI/BOOT
-	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
-	mcopy -i $(BUILD)/exs.img@@1M $(ESP)/kernel.elf $(ESP)/initrd.tar $(wildcard $(ESP)/cmdline) ::/
-	mcopy -s -i $(BUILD)/exs.img@@1M $(ESP)/repo ::/
-	python3 tools/mkbios.py $(BUILD)/exs.img $(BIOS)/mbr.bin $(BIOS)/stage2.bin
-	@echo "wrote $(BUILD)/exs.img"
+# The ISO (make iso): one file for CDs, USB sticks and VMs, on UEFI and BIOS.
+#  - UEFI: the ESP (BOOTX64.EFI, kernel, initrd, package repository) is a FAT
+#    image that is both the El Torito EFI boot image (CDs) and a GPT partition
+#    appended to the ISO (USB sticks).
+#  - BIOS from a CD: El Torito boots boot/exs-bios.bin, the CD stub
+#    (boot/bios/cdboot.S) with stage 2 after it.
+#  - BIOS from a USB stick: tools/mkbios.py --eltorito puts the boot sector
+#    (boot/bios/mbr.S) in front of the partition table and points it at the
+#    same stage 2.
+# Stage 2 then reads the files from the ESP partition, in 2048-byte sectors on
+# a CD. Write it to a stick with dd. Once exs runs, the ESP's package
+# repository is in /mnt when the ISO is on a disk exs reads (SATA, NVMe; not
+# yet USB sticks or CDs).
+iso: all
+	rm -rf $(BUILD)/iso && mkdir -p $(BUILD)/iso/root/boot
+	cp README.md $(BUILD)/iso/root/README.md
+	cp $(BIOS)/cdboot.bin $(BUILD)/iso/root/boot/exs-bios.bin
+	# FAT16 (-c 1, one-sector clusters): the BIOS loader and the kernel do not read FAT12
+	mb=$$(( $$(du -sm $(ESP) | cut -f1) + 4 )); \
+	mformat -C -i $(BUILD)/iso/efiboot.img -T $$((mb * 2048)) -h 64 -s 32 -c 1 -v EXS ::
+	mmd -i $(BUILD)/iso/efiboot.img ::/EFI ::/EFI/BOOT
+	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
+	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/kernel.elf $(ESP)/initrd.tar $(wildcard $(ESP)/cmdline) ::/
+	mcopy -s -i $(BUILD)/iso/efiboot.img $(ESP)/repo ::/
+	rm -f $(BUILD)/exs.iso
+	xorriso -as mkisofs -quiet -o $(BUILD)/exs.iso -V EXS -R -J \
+	    -append_partition 2 0xef $(BUILD)/iso/efiboot.img -appended_part_as_gpt \
+	    -b boot/exs-bios.bin -no-emul-boot -boot-load-size 4 -boot-info-table -c boot/boot.cat \
+	    -eltorito-alt-boot -e --interval:appended_partition_2:all:: -no-emul-boot \
+	    $(BUILD)/iso/root
+	python3 tools/mkbios.py --eltorito $(BUILD)/exs.iso $(BIOS)/mbr.bin $(BIOS)/stage2.bin
+	@echo "wrote $(BUILD)/exs.iso"
 
-# The image on a BIOS machine: QEMU's own firmware is SeaBIOS when no OVMF is given.
-BIOS_QEMU_FLAGS = -machine q35 -m 512M -no-reboot $(NET_FLAGS) $(DEV_FLAGS) -drive format=raw,file=$(BUILD)/exs.img
-.PHONY: run-bios test-bios
-run-bios: img $(BUILD)/disks/data.img
+# Booting the ISO in QEMU: as a USB stick (a hard disk to the firmware and to
+# exs, which has no USB storage driver) or a CD. bootindex: OVMF otherwise
+# keeps the boot order the earlier boots in build/ovmf_vars.fd left.
+ISO_DISK_FLAGS = -drive file=$(BUILD)/exs.iso,format=raw,if=none,id=stick \
+    -device ide-hd,drive=stick,bus=ide.0,bootindex=0
+ISO_CD_FLAGS = -drive file=$(BUILD)/exs.iso,format=raw,media=cdrom,readonly=on,if=none,id=cd \
+    -device ide-cd,drive=cd,bus=ide.0,bootindex=0
+ISO_UEFI_FLAGS = -drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
+    -drive if=pflash,format=raw,file=$(BUILD)/ovmf_vars.fd
+ISO_BASE_FLAGS = -machine q35 -m 512M -no-reboot $(NET_FLAGS) $(DEV_FLAGS)
+BIOS_QEMU_FLAGS = $(ISO_BASE_FLAGS) $(ISO_DISK_FLAGS)
+.PHONY: run-bios run-iso test-bios test-iso
+
+# The ISO on a BIOS PC (SeaBIOS), as a USB stick, through the exs BIOS loader
+run-bios: iso $(BUILD)/disks/data.img
 	$(QEMU) $(BIOS_QEMU_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/data.img) -serial stdio
 
-# The boot test's basic and safe mode checks, and the boot to the desktop,
-# with exs started by the BIOS loader (USB keyboard, no PS/2, as in make test)
+# The ISO on a UEFI PC as a CD, like a VM with the ISO attached
+run-iso: iso $(BUILD)/ovmf_vars.fd $(BUILD)/disks/data.img
+	$(QEMU) $(ISO_BASE_FLAGS) $(ISO_UEFI_FLAGS) $(ISO_CD_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/data.img) -serial stdio
+
 # USB input on hardware like a real PC's: a hub with a mouse and a keyboard on
 # it, mice plugged in and out while exs runs, and the PS/2 mouse next to them;
 # and I2C touchpads described in ACPI the way laptops do (tests/acpi).
@@ -658,27 +701,20 @@ test-nics: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 test-usb: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_HUB_FLAGS)" --out $(BUILD)/test-usb --only usb,i2c_hid
 
-test-bios: img $(TEST_DISKS) test-data-disk
+# The boot test's basic and safe mode checks, and the boot to the desktop,
+# with exs started from the ISO as a USB stick by the BIOS loader (USB
+# keyboard, no PS/2, as in make test)
+test-bios: iso $(TEST_DISKS) test-data-disk
 	python3 tools/qemu_test.py --qemu "$(QEMU) $(BIOS_QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img) $(TEST_USB_FLAGS)" \
 	    --out $(BUILD)/test-bios --only bios
 
-# A UEFI-bootable ISO for CDs and VMs (VirtualBox, VMware, Ventoy...). The ESP
-# is an El Torito image and also a GPT partition, so it can be dd'ed to USB too.
-iso: all
-	rm -rf $(BUILD)/iso && mkdir -p $(BUILD)/iso/root
-	cp README.md $(BUILD)/iso/root/README.md
-	mb=$$(( $$(du -sm $(ESP) | cut -f1) + 4 )); \
-	mformat -C -i $(BUILD)/iso/efiboot.img -T $$((mb * 2048)) -h 64 -s 32 -v EXS ::
-	mmd -i $(BUILD)/iso/efiboot.img ::/EFI ::/EFI/BOOT
-	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
-	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/kernel.elf $(ESP)/initrd.tar $(wildcard $(ESP)/cmdline) ::/
-	mcopy -s -i $(BUILD)/iso/efiboot.img $(ESP)/repo ::/
-	rm -f $(BUILD)/exs.iso
-	xorriso -as mkisofs -quiet -o $(BUILD)/exs.iso -V EXS -R -J \
-	    -append_partition 2 0xef $(BUILD)/iso/efiboot.img -appended_part_as_gpt \
-	    -e --interval:appended_partition_2:all:: -no-emul-boot \
-	    $(BUILD)/iso/root
-	@echo "wrote $(BUILD)/exs.iso"
+# The ISO's other three boots, each to the shell: a CD on SeaBIOS (the CD stub)
+# and on UEFI (El Torito EFI image), a USB stick on UEFI (the GPT's ESP)
+ISO_TEST = python3 tools/qemu_test.py --qemu "$(QEMU) $(ISO_BASE_FLAGS) $(1) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img) $(TEST_USB_FLAGS)"
+test-iso: iso $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
+	$(call ISO_TEST,$(ISO_CD_FLAGS)) --out $(BUILD)/test-iso-bios-cd --only iso_bios_cd
+	$(call ISO_TEST,$(ISO_UEFI_FLAGS) $(ISO_CD_FLAGS)) --out $(BUILD)/test-iso-uefi-cd --only iso_uefi_cd
+	$(call ISO_TEST,$(ISO_UEFI_FLAGS) $(ISO_DISK_FLAGS)) --out $(BUILD)/test-iso-uefi-usb --only iso_uefi_usb
 
 -include $(BUILD)/desktop/bin/wallpaper.d $(JVM_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d) $(LIBC_OBJS:.o=.d) $(PKG_OBJS:.o=.d) $(UI_OBJS:.o=.d) $(EXSD_OBJS:.o=.d) $(patsubst $(BUILD)/rootfs/apps/%,$(BUILD)/desktop/apps/%.d,$(DESKTOP_APPS)) $(patsubst $(BUILD)/rootfs/bin/%,$(BUILD)/user/bin/%.d,$(USER_PROGS)) \
     $(patsubst $(BUILD)/pkgbin/%,$(BUILD)/pkgobj/%.d,$(PKG_BINS))

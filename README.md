@@ -24,7 +24,7 @@ hardware.
 
 | | |
 |---|---|
-| **Boot** | Its own UEFI loader and BIOS loader, both in the one `exs.img`. Hold Shift for safe mode, Ctrl for the text console. |
+| **Boot** | Its own UEFI loader and BIOS loader, both in the one `exs.iso`, for CDs and USB sticks. Hold Shift for safe mode, Ctrl for the text console. |
 | **Kernel** | Preemptive scheduler, threads, virtual memory with NX, Linux x86-64 system call numbers, signals, `/proc`, ACPI power off and reset. |
 | **Storage** | AHCI (SATA) and NVMe, GPT and MBR partitions, FAT16/FAT32 with long names, read and write. |
 | **Input** | USB keyboards and mice on xHCI, also behind USB 2 hubs and hot plugged; PS/2 keyboard, mouse and touchpad; I2C (HID over I2C) laptop touchpads. |
@@ -378,7 +378,7 @@ line. `make config` shows the files they produce.
 | `SERVE_PORT`, `SERVE_BIND` | `8080`, `0.0.0.0` | where `make serve` listens |
 
 ```sh
-make img PKG_REPOS=http://192.168.1.20:8080   # a USB stick that installs from your LAN
+make iso PKG_REPOS=http://192.168.1.20:8080   # an ISO that installs from your LAN
 ```
 
 ## Running other programs
@@ -468,9 +468,9 @@ them.
 | `make` | build `build/esp` (loader, kernel, initrd, package repository) |
 | `make run` | boot in QEMU (UEFI) to the desktop; `SAFE=1` and `TEXT=1` as above |
 | `make run-nographic` | boot headless to the text console on the serial port |
-| `make img` | `build/exs.img`, a GPT disk image that boots on UEFI and BIOS |
-| `make run-bios` | boot `exs.img` in QEMU with SeaBIOS through the exs BIOS loader |
-| `make iso` | `build/exs.iso`, a UEFI-bootable ISO for VMs and CDs |
+| `make iso` | `build/exs.iso`, one image for CDs, USB sticks and VMs that boots on UEFI and BIOS |
+| `make run-iso` | boot `exs.iso` in QEMU as a CD on UEFI |
+| `make run-bios` | boot `exs.iso` in QEMU as a USB stick on SeaBIOS, through the exs BIOS loader |
 | `make serve` | the package server for `make run` |
 | `make config` | show the `/etc` files `exs.conf` produces |
 | `make kotlin` | build the Kotlin programs |
@@ -483,7 +483,8 @@ Tests:
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
 | `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `disk_clone`, `lsblk`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
-| `make test-bios` | the boot test through the BIOS loader, from `exs.img` |
+| `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
+| `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
 | `make test-usb` | a USB hub with a mouse and keyboard, mice hot plugged, and I2C touchpads in ACPI |
 | `make test-nics` | the virtio-net and RTL8139 cards (DHCP, ping, a 300 KiB download), and loopback on a machine with no card |
 | `make test-safe` | safe mode and the text console from the `cmdline` file |
@@ -503,22 +504,24 @@ KVM most single check groups take under a minute, and the Java group about ten.
 > nothing you need.
 
 ```sh
-make img
-sudo dd if=build/exs.img of=/dev/sdX bs=4M conv=fsync   # sdX is the USB stick
+make iso
+sudo dd if=build/exs.iso of=/dev/sdX bs=4M conv=fsync   # sdX is the USB stick
 ```
 
-The same stick boots on **UEFI** (turn Secure Boot off) and on **BIOS** PCs,
-or UEFI in legacy/CSM mode. The BIOS loader needs a VESA mode with 32-bit
+Or burn `build/exs.iso` to a CD/DVD, or copy it onto a Ventoy stick. The ISO
+boots on **UEFI** (turn Secure Boot off) and on **BIOS** PCs, or UEFI in
+legacy/CSM mode, from a CD and from a USB stick. The BIOS loader needs a VESA mode with 32-bit
 colour, which practically every graphics card since the 2000s has. A few old
 BIOSes only boot disks with an active partition, which this GPT disk does not
-have.
+have. To change the `cmdline` file, edit `build/esp/cmdline` and run `make iso`
+again.
 
 The developer tools (the test programs `crash`, `ipctest`, `memtest`,
 `protecttest` and `threadtest`, `strace`, and the Widget Gallery app) are only
 there when exs is started by `make run` or a boot test: QEMU passes the word
-`dev` to the kernel through its fw_cfg device, not on the boot disk, so a
-stick or ISO boots on a real PC without them. Put `dev` in the stick's
-`cmdline` file to have them there too; `make run DEV=0` shows exs in QEMU as a
+`dev` to the kernel through its fw_cfg device, not on the boot disk, so the
+ISO boots on a real PC without them. Put `dev` in the `cmdline` file before
+`make iso` to have them there too; `make run DEV=0` shows exs in QEMU as a
 real PC does.
 
 - **Keyboard and mouse:** USB on xHCI controllers, directly or through USB 2
@@ -537,8 +540,9 @@ real PC does.
   have not been tried on real machines yet; `ifconfig` and `dmesg` show what
   was found. No Wi-Fi, no Realtek RTL8125 (2.5 GbE) and no Killer/Atheros
   cards yet.
-- **USB sticks** are not readable from exs yet, so the stick's own repository
-  can't be used after boot.
+- **USB sticks and CDs** are not readable from exs yet, so the ISO's own
+  package repository can't be used after boot (only from a SATA or NVMe disk
+  the ISO was written to).
 - `cat /proc/input` and `cat /proc/power` show what exs found, and
   `cat /proc/sensors` the CPU temperature (Intel DTS, AMD Tctl). `dmesg`
   prints the kernel's messages, including why a touchpad it found does not
@@ -547,8 +551,8 @@ real PC does.
   ten minutes a test). The CPU test loads one core, as exs doesn't start the
   others yet; disks are only read, and a test stops if the CPU nears TjMax.
 
-For VirtualBox, VMware, GNOME Boxes or Ventoy, `make iso` writes
-`build/exs.iso`; the VM must use UEFI firmware.
+For VirtualBox, VMware or GNOME Boxes, attach `build/exs.iso` as the VM's CD;
+it boots with UEFI or BIOS firmware.
 
 ## Verification (DO-178C)
 
@@ -571,7 +575,7 @@ program, and writes `build/verify/report/index.html`.
 | Path | What |
 |---|---|
 | `boot/` | UEFI loader: loads `kernel.elf`, `initrd.tar` and `cmdline`, sets up the framebuffer and page tables |
-| `boot/bios/` | BIOS loader: boot sector and stage 2, same `boot_info` as the UEFI loader |
+| `boot/bios/` | BIOS loader: boot sector, CD boot stub and stage 2, same `boot_info` as the UEFI loader |
 | `include/` | headers shared by the loaders and the kernel |
 | `kernel/arch/` | GDT/IDT, interrupts, system call entry, ACPI, APIC, timer, power |
 | `kernel/mm/` | physical pages, page tables, heap |

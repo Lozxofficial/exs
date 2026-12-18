@@ -1484,7 +1484,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", help="run just these check groups (comma separated), one boot "
                     "(safe: a boot to prepare the data disk, then one in safe mode; "
-                    "autostart: a boot to the desktop; bios: the boots of make test-bios)")
+                    "autostart: a boot to the desktop; bios: the boots of make test-bios; "
+                    "iso_bios_cd, iso_uefi_cd, iso_uefi_usb: the boots of make test-iso)")
     ap.add_argument("--kotlin", action="store_true", help="also run the Kotlin samples (make kotlin)")
     ap.add_argument("--java", action="store_true",
                     help="the repository has the java package; run the Java checks (java-tests on the boot disk)")
@@ -1524,13 +1525,13 @@ def main():
         write_results()
         return passed
     if args.only == "bios":
-        # make test-bios: exs started from the disk image by the BIOS loader
+        # make test-bios: exs started from the ISO as a USB stick by the BIOS loader
         # (boot/bios): a boot to the shell with Ctrl held, one to the desktop
         # with no key held, and one in safe mode with Shift held
         m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
         try:
             assert "exs-boot: BIOS loader" in read_log(m.log), "exs was not started by the BIOS loader"
-            passed.append("the BIOS loader boots exs from the disk image")
+            passed.append("the BIOS loader boots exs from the ISO on a USB stick")
             passed.append("boots to the shell prompt")
             m.run(BASICS + SAFE_INSTALL + SAFE_PREPARE, passed)
         finally:
@@ -1545,6 +1546,31 @@ def main():
                                      ready=SAFE_DESKTOP_READY)
         try:
             safe_mode(m, args.out, passed)
+        finally:
+            m.stop()
+        for p in passed:
+            print(f"PASS  {p}")
+        print(f"all {len(passed)} checks passed")
+        write_results()
+        return passed
+    if args.only in ("iso_bios_cd", "iso_uefi_cd", "iso_uefi_usb"):
+        # make test-iso: the ISO's boots other than make test-bios's (a USB
+        # stick on a BIOS), each to the shell prompt
+        m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
+        try:
+            log = read_log(m.log)
+            if args.only == "iso_bios_cd":
+                assert "exs-boot: booted from a CD" in log, "exs was not started from the CD by the BIOS loader"
+                passed.append("the BIOS loader boots exs from the ISO on a CD")
+            else:
+                assert "exs-boot: BIOS loader" not in log, "the BIOS loader started exs on UEFI"
+                passed.append("the UEFI loader boots exs from the ISO on a CD" if args.only == "iso_uefi_cd"
+                              else "the UEFI loader boots exs from the ISO on a USB stick")
+            passed.append("boots to the shell prompt")
+            checks = [("echo hello from exs\n", "hello from exs\n", "echo runs as a separate program")]
+            if args.only == "iso_uefi_usb":
+                checks.append(("pkg search hexdump\n", "hexdump", "pkg finds the package repository on the ISO's ESP"))
+            m.run(checks, passed)
         finally:
             m.stop()
         for p in passed:

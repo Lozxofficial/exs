@@ -43,7 +43,7 @@ MC/DC coverage are measured and reported for information.
 | Requirements | HLRs in `hlr.toml`, LLRs in `llr.toml`, per [standards.md](standards.md). |
 | Design | The architecture is described in `README.md` and the comment at the top of each source file; LLRs carry the detailed design for the units they cover. |
 | Coding | C11 (gnu11), clang `-Wall -Wextra`, per [standards.md](standards.md). |
-| Integration | `make` builds the boot disk; `make img`/`make iso` the media. |
+| Integration | `make` builds the boot disk; `make iso` the media (CD and USB stick). |
 | Verification | [SVP.md](SVP.md): `make verify`. |
 | Configuration management | [SCMP.md](SCMP.md): git. |
 | Quality assurance | [SQAP.md](SQAP.md). |
