@@ -21,6 +21,7 @@
 #                 JVM and on the JDK, and compare what they print (programs for
 #                 Java 8 to 25; Java8.java is also compiled for every release)
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
+#   make docker   the package server as a Docker image (Dockerfile); make docker-run starts it
 #   make config   show the /etc files the settings in exs.conf produce
 #   make test-config  tests of the build configuration, and a boot with non-default settings
 #   make test-safe    a boot in safe mode on the text console, from the command line file
@@ -590,11 +591,26 @@ verify-report:
 # PKG_TOKEN=secret allows uploads:
 #   curl -T foo-1.0.pkg -H "Authorization: Bearer secret" http://localhost:8080/
 SERVE_REPO ?= $(BUILD)/server-repo
-.PHONY: serve
-serve: $(PKG_BINS) $(JAVA_PKG_FILES)
-	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(SERVE_REPO) --no-index $(PACKAGES)
+.PHONY: serve server-repo docker docker-run
+serve: server-repo
 	@python3 tools/genconfig.py --show $(CONFIG_ARGS) > /dev/null
 	python3 tools/pkgserver.py --repo $(SERVE_REPO) --bind $(SERVE_BIND) --port $(SERVE_PORT) $(if $(PKG_TOKEN),--token $(PKG_TOKEN))
+
+# Just the packages, built into $(SERVE_REPO) without starting the server
+# (the Docker image is made from this).
+server-repo: $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES)
+	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(SERVE_REPO) --no-index $(PACKAGES)
+
+# The repository server as a Docker image (Dockerfile): the bundled packages
+# built inside it, served from a volume. DOCKER_JAVA=0 leaves the java package
+# out (no JDK in the build stage).
+DOCKER       ?= docker
+DOCKER_IMAGE ?= exs-pkgserver
+DOCKER_JAVA  ?= 1
+docker:
+	$(DOCKER) build --build-arg WITH_JAVA=$(DOCKER_JAVA) -t $(DOCKER_IMAGE) .
+docker-run: docker
+	$(DOCKER) run --rm -p $(SERVE_PORT):8080 -v exs-repo:/repo $(if $(PKG_TOKEN),-e EXS_PKG_TOKEN=$(PKG_TOKEN)) $(DOCKER_IMAGE)
 
 # Tests of the build configuration: tools/genconfig.py on its own, then a
 # build with settings unlike exs.conf's (static address, another host name,
