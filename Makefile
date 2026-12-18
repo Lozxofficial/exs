@@ -315,6 +315,8 @@ $(BUILD)/desktop/apps/pkgmaker.o: user/pkg/pkg.h
 SETTINGS_OBJS := $(BUILD)/desktop/exsd/settings.o $(BUILD)/desktop/exsd/settings_file.o \
                  $(BUILD)/desktop/exsd/image.o $(BUILD)/desktop/exsd/image_file.o $(BUILD)/user/pkg/inflate.o
 $(BUILD)/rootfs/apps/settings: $(SETTINGS_OBJS)
+# Welcome keeps its "open at startup" switch in the same file
+$(BUILD)/rootfs/apps/welcome: $(SETTINGS_OBJS)
 # wallpaper (in /bin, so the shell finds it) sets the picture from the command line the same way
 $(BUILD)/rootfs/bin/wallpaper: $(BUILD)/desktop/bin/wallpaper.o $(SETTINGS_OBJS) $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)

@@ -1046,6 +1046,21 @@ tests = ["the wallpaper command sets a picture and the desktop shows it",
          "Settings shows the picture wallpaper and changes its fit"]
 note = "The decoders and the scaling are verified through LLR-DESK-IMG-*."
 
+[[req]]
+id = "HLR-DESK-019"
+title = "A welcome window at startup"
+text = """When the desktop starts at boot (started by init, not with a command, and not in safe
+mode), it shall open the Welcome app over its terminal while the welcome setting is on,
+which it is by default. Welcome shall open, from tiles that work with the mouse and the
+keyboard, a system update in a terminal, Software, Settings > Appearance, Files, a
+terminal and Settings > About; list the desktop's main keys; and offer a switch that
+saves the welcome setting, so that it does not open at the next start when turned off."""
+kind = "functional"
+tests = ["the Welcome app opens over the desktop at boot",
+         "Welcome's switch saves whether it opens at startup",
+         "a Welcome tile opens its app"]
+note = "The setting's default and its file format are verified through LLR-DESK-SET-001 and -003."
+
 # --- built-in apps (/apps) -----------------------------------------------------
 
 [[req]]

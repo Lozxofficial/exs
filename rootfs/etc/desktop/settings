@@ -16,6 +16,7 @@
 #   left_handed     left and right mouse buttons swapped: on or off
 #   natural_scroll  the wheel moves the content the way the fingers go: on or off
 #   clock_24h, clock_seconds, clock_date   the taskbar clock: on or off
+#   welcome         the Welcome app opens when the desktop starts: on or off
 #
 # The time zone is in /usr/etc/timezone (or /etc/timezone), e.g. UTC+02:00.
 wallpaper = aurora
@@ -34,3 +35,4 @@ natural_scroll = off
 clock_24h = on
 clock_seconds = off
 clock_date = on
+welcome = on

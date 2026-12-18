@@ -2,6 +2,8 @@
 // programs on the EXS_DISPLAY_SOCKET socket and composites their windows.
 //
 // Usage: exsd [command]   the command (default "terminal") starts with the desktop.
+// With no command (as init starts it), the Welcome app opens too, if the
+// "welcome" setting is on.
 // Ctrl+Alt+Backspace or "Log out" in the launcher returns to the console.
 #include "exsd.h"
 #include "settings_file.h"
@@ -118,6 +120,10 @@ static void create_window(struct client *c, const struct wire_create *m) {
     *pp = w;
 }
 
+// What to start once the first window is up (the Welcome app at boot), so
+// that it opens over the terminal the desktop starts with, not under it.
+static const char *start_next;
+
 static void show_window(struct window *w, bool show) {
     if (w->visible == show) return;
     w->visible = show;
@@ -125,6 +131,10 @@ static void show_window(struct window *w, bool show) {
     if (show && !(w->flags & WIN_POPUP)) {
         wm_raise(w);
         wm_focus(w);
+        if (start_next) {
+            launch(start_next);
+            start_next = 0;
+        }
     } else if (!show) {
         wm_window_gone(w);
     }
@@ -338,6 +348,10 @@ int main(int argc, char **argv) {
     if (getenv("EXS_SAFE"))
         fprintf(stderr, "exsd: safe mode, wallpaper %s, accent %s\n", settings_wallpaper_name(S.set.wallpaper),
                 settings_accent_name(S.set.accent));
+    // Started as it is at boot (by init, with no command), the desktop also
+    // opens the Welcome app, unless it was switched off or this is safe mode.
+    if (argc <= 1 && S.set.welcome && !getenv("EXS_SAFE") && access(APPS_DIR "/welcome", X_OK) == 0)
+        start_next = "welcome";
     launch(argc > 1 ? argv[1] : "terminal");
 
     struct pollfd fds[2 + 64];

@@ -221,6 +221,15 @@ exs boots to its desktop. The **exs** button (or the Super key) opens the
 launcher, the taskbar switches between windows, and Log out (or
 Ctrl+Alt+Backspace) drops to the shell, where `exsd` starts the desktop again.
 
+**Welcome** opens over the desktop when exs starts: tiles to update the system
+(`pkg update` and `pkg upgrade` in a terminal), find software, change the
+wallpaper and colours, open Files, a terminal or About, and the keys worth
+knowing. Untick *Open Welcome when exs starts* to stop it opening (the
+`welcome` setting); it is still in the launcher. It doesn't open in safe mode
+or when `exsd` is started with a command.
+
+![Welcome](docs/screenshots/welcome.png)
+
 | | |
 |---|---|
 | ![The launcher](docs/screenshots/launcher.png) | ![Restart and Shut down in the launcher](docs/screenshots/launcher-power.png) |
@@ -272,8 +281,8 @@ wallpaper aurora               # back to a built-in gradient
 
 **Built-in apps** live in `/apps`, which the kernel protects from being
 changed or removed: Terminal, Files, Text Editor, System Monitor, Settings,
-Software (a front end for `pkg`), Clock, Calendar, Paint, Mines, Package Maker
-and Widget Gallery in C, and Calculator in Kotlin (after `make kotlin`).
+Software (a front end for `pkg`), Welcome, Clock, Calendar, Paint, Mines,
+Package Maker and Widget Gallery in C, and Calculator in Kotlin (after `make kotlin`).
 
 ![Software](docs/screenshots/software.png)
 

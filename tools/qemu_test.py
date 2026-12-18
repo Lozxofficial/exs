@@ -1287,6 +1287,7 @@ def power(args, passed):
     try:
         tablet = "tablet on port" in read_log(m.log)
         m.current = "Shut down in the launcher turns the computer off" if tablet else "poweroff run from the launcher"
+        m.pos = wait_for(m.log, "welcome: ready", m.pos, timeout=90)  # opens over the terminal at boot
         time.sleep(2)
         m.keys("meta_l")
         time.sleep(1)
@@ -1326,12 +1327,48 @@ def in_desktop_terminal(m, command, expect, timeout=90):
                 raise
 
 
+def welcome(m, out, passed):
+    """The Welcome app the desktop opens over its terminal at boot: its
+    "open at startup" switch (Shift+Tab from Close, which has the keyboard)
+    is turned off and on again, so later boots still see it, and the tile
+    before it (About this PC) opens Settings. Then both are closed, leaving
+    the terminal for what follows."""
+    m.current = "the Welcome app opens over the desktop at boot"
+    m.pos = wait_for(m.log, "exsd: starting welcome", m.pos, timeout=90)
+    m.pos = wait_for(m.log, "welcome: ready", m.pos)
+    passed.append("the Welcome app opens over the desktop at boot")
+    time.sleep(1.5)
+    m.screenshot(out, "welcome")
+    m.current = "Welcome's switch saves whether it opens at startup"
+    m.keys("shift", "tab")
+    time.sleep(0.3)
+    m.keys("spc")
+    m.pos = wait_for(m.log, "welcome: show at startup off", m.pos)
+    m.pos = wait_for(m.log, "exsd: settings:", m.pos)
+    m.keys("spc")
+    m.pos = wait_for(m.log, "welcome: show at startup on", m.pos)
+    passed.append("Welcome's switch saves whether it opens at startup")
+    m.current = "a Welcome tile opens its app"
+    m.keys("shift", "tab")
+    time.sleep(0.3)
+    m.keys("ret")
+    m.pos = wait_for(m.log, "welcome: open about", m.pos)
+    m.pos = wait_for(m.log, "settings: ready", m.pos)
+    passed.append("a Welcome tile opens its app")
+    time.sleep(1)
+    m.keys("alt", "f4")  # Settings
+    time.sleep(0.7)
+    m.keys("esc")  # Welcome, which has the keyboard again
+    time.sleep(0.7)
+
+
 def autostart(m, out, passed):
     """A boot with no key held: the desktop is there with a
     terminal, without anything typed at a shell. Then the desktop is killed,
     as if it had crashed: the shell on the text console takes over."""
     log = read_log(m.log)
     assert "exs:/$ " not in log, "a shell started on the text console before the desktop"
+    welcome(m, out, passed)
     in_desktop_terminal(m, "echo typed on the desktop > /dev/console", "\ntyped on the desktop\n")
     passed.append("the desktop starts at boot with a terminal")
     time.sleep(1)
@@ -1355,6 +1392,7 @@ def safe_mode(m, out, passed):
     and the disk is at /mnt/usr to be repaired."""
     passed.append("holding Shift at boot starts safe mode")
     in_desktop_terminal(m, "echo $PATH $EXS_SAFE > /dev/console", "\n/apps:/bin 1\n")
+    assert "exsd: starting welcome" not in read_log(m.log), "Welcome opened in safe mode"
     passed.append("the desktop starts with its default settings in safe mode")
     time.sleep(1)
     m.screenshot(out, "safe-mode")
