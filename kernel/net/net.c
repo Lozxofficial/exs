@@ -1,6 +1,7 @@
-// The network core: the interface, Ethernet, ARP, IPv4 and ICMP echo, the
-// net thread that polls the card and runs timers, and /dev/net, which
-// describes the interface as text.
+// The network core: the interface, Ethernet, ARP, IPv4, loopback and ICMP
+// echo, the net thread that polls the card and runs timers, /dev/net, which
+// describes the interface as text (and takes commands to reconfigure it), and
+// the list of drivers tried at boot.
 #include "net/net.h"
 #include "net/netconf.h"
 #include "arch.h"
@@ -82,6 +83,8 @@ static void eth_send(const uint8_t *dst_mac, uint16_t type, uint8_t *frame, uint
     if (netif.transmit(frame, len)) {
         netif.tx_packets++;
         netif.tx_bytes += len;
+    } else {
+        netif.tx_dropped++;
     }
 }
 
@@ -171,18 +174,65 @@ struct ip_header {
     uint32_t src, dst;
 } __attribute__((packed));
 
+bool net_is_local(uint32_t dst) { return ip_is_loopback(dst) || (netif.configured && dst == netif.ip); }
+
+uint32_t net_source(uint32_t dst) { return ip_is_loopback(dst) ? LOOPBACK_IP : netif.ip; }
+
 bool net_reachable(uint32_t dst) {
+    if (net_is_local(dst)) return true;
     if (!netif.up || !netif.configured) return false;
     return (dst & netif.mask) == (netif.ip & netif.mask) || netif.gateway;
 }
 
+// Loopback: packets to ourselves wait here until the net thread's next
+// round, so that a reply is never sent from inside the code that handles
+// the packet it answers.
+struct lo_packet {
+    struct lo_packet *next;
+    uint32_t len;
+    uint8_t data[]; // the IP packet
+};
+static struct lo_packet *lo_head, *lo_tail;
+static int lo_queued;
+#define LO_MAX 256
+
+static void ip_receive(const uint8_t *data, uint32_t len);
+
+static int loopback_send(const uint8_t *packet, uint32_t len) {
+    if (lo_queued >= LO_MAX) return 0; // dropped, like a full ring; TCP resends
+    struct lo_packet *p = kmalloc(sizeof(*p) + len);
+    if (!p) return 0;
+    p->next = 0;
+    p->len = len;
+    memcpy(p->data, packet, len);
+    if (lo_tail) lo_tail->next = p;
+    else lo_head = p;
+    lo_tail = p;
+    lo_queued++;
+    netif.lo_packets++;
+    return 0;
+}
+
+static void loopback_tick(void) {
+    // only what is queued now: replies to these wait for the next round
+    for (int n = lo_queued; n-- && lo_head;) {
+        struct lo_packet *p = lo_head;
+        if (!(lo_head = p->next)) lo_tail = 0;
+        lo_queued--;
+        ip_receive(p->data, p->len);
+        kfree(p);
+    }
+}
+
 int ip_send(uint32_t dst, uint8_t proto, uint8_t *buf, uint32_t len) {
-    if (!netif.up) return -ENETUNREACH;
+    bool local = net_is_local(dst);
+    if (!netif.up && !local) return -ENETUNREACH;
     static uint16_t next_id;
     struct ip_header *h = (struct ip_header *)(buf + ETH_HLEN);
     *h = (struct ip_header){0x45, 0, htons(20 + len), htons(next_id++), htons(0x4000), 64, proto, 0,
-                            htonl(netif.ip), htonl(dst)};
+                            htonl(net_source(dst)), htonl(dst)};
     h->csum = ip_checksum(h, 20, 0);
+    if (local) return loopback_send(buf + ETH_HLEN, 20 + len);
     uint32_t frame_len = ETH_HLEN + 20 + len;
     if (dst == 0xFFFFFFFF) {
         eth_send(broadcast_mac, ETH_TYPE_IP, buf, frame_len);
@@ -217,7 +267,12 @@ int ip_send(uint32_t dst, uint8_t proto, uint8_t *buf, uint32_t len) {
 }
 
 static void icmp_receive(uint32_t src, const uint8_t *data, uint32_t len) {
-    if (len < 8 || data[0] != 8 || len > ETH_MTU - 20) return; // echo requests only
+    if (len < 8 || len > ETH_MTU - 20 || ip_checksum(data, len, 0)) return;
+    if (data[0] == 0) { // an echo reply: for a ping socket
+        icmp_echo_reply(src, data, len);
+        return;
+    }
+    if (data[0] != 8) return; // otherwise echo requests only
     uint8_t buf[ETH_HLEN + ETH_MTU];
     uint8_t *reply = buf + IP_PAYLOAD_OFF;
     memcpy(reply, data, len);
@@ -236,17 +291,18 @@ static void ip_receive(const uint8_t *data, uint32_t len) {
     if (ip_checksum(h, hl, 0) != 0) return;
     if (ntohs(h->frag) & 0x3FFF) return; // fragments are not reassembled
     uint32_t src = ntohl(h->src), dst = ntohl(h->dst);
-    bool ours = dst == 0xFFFFFFFF || (netif.configured && (dst == netif.ip || dst == (netif.ip | ~netif.mask)));
+    bool ours = dst == 0xFFFFFFFF || net_is_local(dst) || (netif.configured && dst == (netif.ip | ~netif.mask));
     if (!ours && netif.configured) return;
+    if (ip_is_loopback(src) && !ip_is_loopback(dst)) return; // martian: 127.x only comes from ourselves
     data += hl;
     len = total - hl;
     switch (h->proto) {
     case IP_PROTO_ICMP:
-        if (netif.configured && dst == netif.ip) icmp_receive(src, data, len);
+        if (net_is_local(dst)) icmp_receive(src, data, len);
         break;
     case IP_PROTO_UDP: udp_receive(src, dst, data, len); break;
     case IP_PROTO_TCP:
-        if (netif.configured && dst == netif.ip) tcp_receive(src, dst, data, len);
+        if (net_is_local(dst)) tcp_receive(src, dst, data, len);
         break;
     }
 }
@@ -265,7 +321,8 @@ void net_receive(const uint8_t *frame, uint32_t len) {
 static void net_thread(void *arg) {
     for (;;) {
         uint64_t fl = irq_save();
-        netif.poll();
+        if (netif.up) netif.poll();
+        loopback_tick();
         arp_tick();
         dhcp_tick();
         tcp_tick();
@@ -274,7 +331,7 @@ static void net_thread(void *arg) {
     }
 }
 
-static int fmt_ip(char *out, uint64_t size, uint32_t ip) {
+int net_fmt_ip(char *out, uint64_t size, uint32_t ip) {
     return snprintf(out, size, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF);
 }
 
@@ -286,12 +343,13 @@ static int64_t netdev_read(struct vnode *vn, void *buf, uint64_t len, uint64_t o
     } else {
         const uint8_t *m = netif.mac;
         int prefix = __builtin_popcount(netif.mask);
-        fmt_ip(ip, sizeof(ip), netif.ip);
-        fmt_ip(gw, sizeof(gw), netif.gateway);
-        fmt_ip(dns, sizeof(dns), netif.dns);
+        net_fmt_ip(ip, sizeof(ip), netif.ip);
+        net_fmt_ip(gw, sizeof(gw), netif.gateway);
+        net_fmt_ip(dns, sizeof(dns), netif.dns);
         n = snprintf(text, sizeof(text),
-                     "interface: eth0 (e1000 %s)\nmac: %02x:%02x:%02x:%02x:%02x:%02x\n", netif.driver, m[0], m[1],
+                     "interface: eth0 (%s)\nmac: %02x:%02x:%02x:%02x:%02x:%02x\n", netif.driver, m[0], m[1],
                      m[2], m[3], m[4], m[5]);
+        if (netif.link_up) n += snprintf(text + n, sizeof(text) - n, "link: %s\n", netif.link_up() ? "up" : "down");
         n += snprintf(text + n, sizeof(text) - n, "config: %s\n", netif.is_static ? "static" : "dhcp");
         if (netif.configured)
             n += snprintf(text + n, sizeof(text) - n, "address: %s/%d\ngateway: %s\ndns: %s\n", ip, prefix, gw, dns);
@@ -299,20 +357,61 @@ static int64_t netdev_read(struct vnode *vn, void *buf, uint64_t len, uint64_t o
             n += snprintf(text + n, sizeof(text) - n, "address: none yet (asking DHCP)\n");
         n += snprintf(text + n, sizeof(text) - n, "received: %lu packets, %lu bytes\nsent: %lu packets, %lu bytes\n",
                       netif.rx_packets, netif.rx_bytes, netif.tx_packets, netif.tx_bytes);
+        n += snprintf(text + n, sizeof(text) - n, "dropped: %lu received, %lu sent\n", netif.rx_dropped,
+                      netif.tx_dropped);
     }
+    if (!safe_mode()) n += snprintf(text + n, sizeof(text) - n, "loopback: lo 127.0.0.1/8, %lu packets\n", netif.lo_packets);
     if (off >= (uint64_t)n) return 0;
     if (len > n - off) len = n - off;
     memcpy(buf, text + off, len);
     return len;
 }
 
-static const struct vnode_ops netdev_ops = {.read = netdev_read};
+// Applies a configuration given as net.conf text ("mode = dhcp", or "mode =
+// static" with address, gateway and dns lines), as ifconfig writes it.
+static void apply_config(const struct netconf *c) {
+    if (c->is_static) {
+        dhcp_stop();
+        netif.is_static = true;
+        netif.ip = c->ip;
+        netif.mask = c->mask;
+        netif.gateway = c->gateway;
+        netif.dns = c->dns;
+        netif.configured = true;
+        if (c->dns) write_resolv_conf(c->dns);
+        char a[16];
+        net_fmt_ip(a, sizeof(a), c->ip);
+        kprintf("net: static address %s/%d\n", a, __builtin_popcount(c->mask));
+    } else {
+        netif.is_static = false;
+        netif.configured = false;
+        netif.ip = netif.mask = netif.gateway = 0;
+        dhcp_start();
+    }
+}
+
+static int64_t netdev_write(struct vnode *vn, const void *buf, uint64_t len, uint64_t off) {
+    char text[1024];
+    if (len >= sizeof(text)) return -EINVAL;
+    if (!netif.up) return -ENODEV;
+    memcpy(text, buf, len);
+    text[len] = 0;
+    struct netconf c;
+    if (netconf_parse(text, &c)) return -EINVAL;
+    uint64_t fl = irq_save();
+    apply_config(&c);
+    irq_restore(fl);
+    return len;
+}
+
+static const struct vnode_ops netdev_ops = {.read = netdev_read, .write = netdev_write};
 // a regular file as far as readers are concerned, so its offset advances
-static struct vnode netdev_vn = {.type = VREG, .mode = 0444, .ops = &netdev_ops};
+static struct vnode netdev_vn = {.type = VREG, .mode = 0644, .ops = &netdev_ops};
 
 const struct inet_ops *inet_ops_of(struct file *f) {
     if (f->vn->ops == &udp_vnode_ops) return udp_ops();
     if (f->vn->ops == &tcp_vnode_ops) return tcp_ops();
+    if (f->vn->ops == &icmp_vnode_ops) return icmp_ops();
     return 0;
 }
 
@@ -352,24 +451,13 @@ void net_init(void) {
         kprintf("net: off in safe mode\n");
         return;
     }
-    if (!e1000_init()) {
-        kprintf("net: no supported network card\n");
-        return;
-    }
-    if (conf.is_static) {
-        netif.is_static = true;
-        netif.ip = conf.ip;
-        netif.mask = conf.mask;
-        netif.gateway = conf.gateway;
-        netif.dns = conf.dns;
-        netif.configured = true;
-        if (conf.dns) write_resolv_conf(conf.dns);
-        uint32_t a = conf.ip;
-        kprintf("net: static address %u.%u.%u.%u/%d\n", a >> 24, (a >> 16) & 0xFF, (a >> 8) & 0xFF, a & 0xFF,
-                __builtin_popcount(conf.mask));
-    } else {
-        dhcp_start();
-    }
+    // the first card any driver takes is eth0
+    static bool (*const drivers[])(void) = {e1000_init, virtio_net_init, rtl8169_init, rtl8139_init};
+    bool found = false;
+    for (unsigned i = 0; i < ARRAY_LEN(drivers) && !found; i++) found = drivers[i]();
+    if (found) apply_config(&conf);
+    else kprintf("net: no supported network card (loopback only)\n");
+    // the thread also runs loopback and TCP timers when there is no card
     struct thread *t = kthread_create("net", net_thread, 0);
     if (t) thread_make_runnable(t);
 }

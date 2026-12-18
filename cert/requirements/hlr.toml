@@ -743,6 +743,60 @@ kind = "functional"
 tests = ["pkg publish uploads a package to the server", "the server refuses a wrong token",
          "the server refuses to replace a published version", "a published package installs from the server"]
 
+[[req]]
+id = "HLR-NET-007"
+title = "Network commands"
+text = """exs shall provide ifconfig, which shows the network interfaces and sets a static
+address or returns to DHCP until the next boot; ping, which sends ICMP echo requests
+through a ping socket and reports replies and losses; wget, which downloads a file
+over HTTP, following redirects and reporting HTTP errors; nslookup, which asks a DNS
+server for a name's addresses and reports names that do not exist; and netstat, which
+lists the sockets in /proc/sockets."""
+kind = "functional"
+tests = ["ifconfig shows the address", "ifconfig shows the loopback interface",
+         "ifconfig sets a static address", "the static address reaches the gateway",
+         "ifconfig dhcp asks DHCP for the address again",
+         "ping gets replies from the gateway", "ping reports a host that does not answer",
+         "wget downloads a file", "wget follows a redirect", "wget downloads 300 KiB intact",
+         "wget reports an HTTP error", "nslookup asks a DNS server for an address",
+         "nslookup reports a name that does not exist", "netstat lists a listening socket"]
+
+[[req]]
+id = "HLR-NET-008"
+title = "Listening TCP sockets"
+text = """A program shall be able to bind a TCP socket to a port, listen on it and accept
+connections from this machine and from others; a connection to a port nobody listens
+on shall be refused."""
+kind = "functional"
+tests = ["a TCP connection over loopback reaches a listening socket",
+         "a program in exs accepts a connection from another machine",
+         "connecting to a port nobody listens on is refused"]
+
+[[req]]
+id = "HLR-NET-009"
+title = "Loopback"
+text = """Packets to 127.0.0.0/8 and to the machine's own address shall be delivered
+locally, with or without a network card; other addresses shall be unreachable
+when there is no card."""
+kind = "functional"
+tests = ["ping gets replies over loopback", "without a network card /dev/net says so",
+         "loopback works without a network card", "TCP over loopback works without a network card",
+         "other addresses are unreachable without a card"]
+verification = ["make test-nics"]
+note = "make test checks loopback next to the e1000 card; make test-nics boots without a card."
+
+[[req]]
+id = "HLR-NET-010"
+title = "More network cards"
+text = """Besides the e1000/e1000e family, exs shall drive virtio-net and Realtek RTL8139
+cards: get an address by DHCP, answer to ping and transfer data intact."""
+kind = "functional"
+tests = ["a virtio-net card gets an address, answers ping and downloads intact",
+         "an RTL8139 card gets an address, answers ping and downloads intact"]
+verification = ["make test-nics"]
+note = """The Intel I217/I218/I219 and Realtek RTL8169/8168/8111 drivers have no QEMU model and
+are not verified by test; see cert/problem-reports.md."""
+
 # --- build configuration (exs.conf) --------------------------------------------
 
 [[req]]

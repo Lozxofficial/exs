@@ -976,6 +976,186 @@ def network(m, out, passed, bins):
         srv.stop()
 
 
+class ToolServers:
+    """What the network commands talk to on the host (exs reaches it as
+    10.0.2.2): an HTTP server with a small file, a 300 KiB one and a
+    redirect, and a DNS server that knows one name."""
+
+    DNS_NAME, DNS_ADDR = "test.exs.lan", "10.1.2.3"
+
+    def __init__(self, out):
+        import hashlib
+        import http.server
+        import socketserver
+        self.dir = os.path.join(out, "nettools-www")
+        os.makedirs(self.dir, exist_ok=True)
+        with open(os.path.join(self.dir, "hello.txt"), "w") as f:
+            f.write("hello from the host\n")
+        big = bytes((i * 7 + (i >> 9)) & 0xFF for i in range(300 * 1024))
+        with open(os.path.join(self.dir, "big.bin"), "wb") as f:
+            f.write(big)
+        self.big_sha = hashlib.sha256(big).hexdigest()
+        root = self.dir
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, directory=root, **kw)
+
+            def do_GET(self):
+                if self.path == "/old":
+                    self.send_response(302)
+                    self.send_header("Location", "/hello.txt")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                super().do_GET()
+
+            def log_message(self, *a):
+                pass
+
+        self.http = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        self.http.daemon_threads = True
+        self.http_port = self.http.server_address[1]
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+        self.dns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.dns.bind(("127.0.0.1", 0))
+        self.dns_port = self.dns.getsockname()[1]
+        threading.Thread(target=self.serve_dns, daemon=True).start()
+
+    def serve_dns(self):
+        while True:
+            try:
+                q, addr = self.dns.recvfrom(512)
+            except OSError:
+                return
+            if len(q) < 17:
+                continue
+            labels, i = [], 12
+            while i < len(q) and q[i]:
+                labels.append(q[i + 1:i + 1 + q[i]].decode(errors="replace"))
+                i += 1 + q[i]
+            qend = i + 5
+            name = ".".join(labels).lower()
+            qtype = q[i + 1] << 8 | q[i + 2]
+            known = name == self.DNS_NAME and qtype == 1
+            flags = 0x8180 if known else 0x8183  # NXDOMAIN otherwise
+            head = q[:2] + flags.to_bytes(2, "big") + b"\x00\x01" + (b"\x00\x01" if known else b"\x00\x00") + b"\x00\x00\x00\x00"
+            ans = b""
+            if known:
+                ans = b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + bytes(int(x) for x in self.DNS_ADDR.split("."))
+            self.dns.sendto(head + q[12:qend] + ans, addr)
+
+    def stop(self):
+        self.http.shutdown()
+        self.dns.close()
+
+
+def network_tools(m, out, passed):
+    """ifconfig, ping, nc (listening TCP sockets, over loopback and from the
+    host), netstat, wget and nslookup."""
+    srv = ToolServers(out)
+    web = f"http://10.0.2.2:{srv.http_port}"
+    try:
+        m.run([
+            ("sleep 3\n", None, None),  # DHCP, when this group runs alone right after the boot
+            ("ifconfig\n", "inet 10.0.2.15/24  gateway 10.0.2.2  dns 10.0.2.3  (dhcp)", "ifconfig shows the address"),
+            ("ifconfig lo\n", "lo:     inet 127.0.0.1/8", "ifconfig shows the loopback interface"),
+            ("ping -c 2 10.0.2.2\n", "2 packets transmitted, 2 received", "ping gets replies from the gateway"),
+            ("ping -c 1 127.0.0.1\n", "1 packets transmitted, 1 received", "ping gets replies over loopback"),
+            ("ping -c 1 -W 1 10.0.2.99\n", "1 packets transmitted, 0 received", "ping reports a host that does not answer"),
+            ('nc -l 7001 | sh -c "sleep 1; echo hello-lo | nc 127.0.0.1 7001; cat"\n', "\nhello-lo\n",
+             "a TCP connection over loopback reaches a listening socket"),
+            ('nc -l 7002 | sh -c "sleep 1; netstat -tl; echo x | nc 127.0.0.1 7002 > /dev/null"\n',
+             ":7002  ", None),
+        ], passed)
+        log = read_log(m.log)[m.pos - 400:m.pos]
+        assert "LISTEN" in log, "netstat -tl does not list the listening socket"
+        passed.append("netstat lists a listening socket")
+        m.run([
+            ("nc 127.0.0.1 7999\n", "Connection refused", "connecting to a port nobody listens on is refused"),
+            (f"wget {web}/hello.txt\n", "'hello.txt' saved [20 bytes", "wget downloads a file"),
+            ("cat hello.txt\n", "\nhello from the host\n", None),
+            (f"wget -O r.txt {web}/old\n", "[following]", "wget follows a redirect"),
+            ("cat r.txt\n", "\nhello from the host\n", None),
+            (f"wget -q {web}/big.bin; sha256sum big.bin\n", srv.big_sha, "wget downloads 300 KiB intact"),
+            ("rm hello.txt big.bin r.txt\n", None, None),
+            (f"wget {web}/missing\n", "server returned error 404", "wget reports an HTTP error"),
+            (f"nslookup -port={srv.dns_port} {srv.DNS_NAME} 10.0.2.2\n", f"Name:    {srv.DNS_NAME}\nAddress: {srv.DNS_ADDR}",
+             "nslookup asks a DNS server for an address"),
+            (f"nslookup -port={srv.dns_port} nothing.exs.lan 10.0.2.2\n", "server can't find nothing.exs.lan: NXDOMAIN",
+             "nslookup reports a name that does not exist"),
+        ], passed)
+        # a connection from the host to a socket listening in exs
+        fwd = m.qmp.cmd("human-monitor-command", **{"command-line": "hostfwd_add tcp:127.0.0.1:0-:7003"})
+        port = None
+        hp = re.search(r"(\d+)", fwd or "")
+        if not hp:  # older QEMU says nothing: pick a port ourselves
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            m.qmp.cmd("human-monitor-command", **{"command-line": f"hostfwd_remove tcp:127.0.0.1:0-:7003"})
+            m.qmp.cmd("human-monitor-command", **{"command-line": f"hostfwd_add tcp:127.0.0.1:{port}-:7003"})
+        else:
+            port = int(hp.group(1))
+        m.current = "a program in exs accepts a connection from another machine"
+        m.qmp.type("nc -l 7003\n")
+        m.pos = wait_for(m.log, "nc -l 7003\n", m.pos)
+        got = b""
+        for _ in range(50):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
+                    c.sendall(b"hello-from-host\n")
+                    c.shutdown(socket.SHUT_WR)
+                    c.settimeout(5)
+                    try:
+                        got = c.recv(100)
+                    except OSError:
+                        pass
+                break
+            except OSError:
+                time.sleep(0.2)
+        m.pos = wait_for(m.log, "hello-from-host", m.pos)
+        m.pos = wait_for(m.log, "$ ", m.pos)
+        passed.append("a program in exs accepts a connection from another machine")
+        m.run([
+            ("ifconfig 10.0.2.20/24\n", "inet 10.0.2.20/24  gateway 10.0.2.2  dns 10.0.2.3  (static)",
+             "ifconfig sets a static address"),
+            ("ping -c 1 10.0.2.2\n", "1 received", "the static address reaches the gateway"),
+            ("ifconfig dhcp; sleep 4; ifconfig\n", "inet 10.0.2.15/24  gateway 10.0.2.2  dns 10.0.2.3  (dhcp)",
+             "ifconfig dhcp asks DHCP for the address again"),
+        ], passed)
+    finally:
+        srv.stop()
+
+
+# a machine without a network card (make test-nics): loopback still works
+NO_NIC = [
+    ("cat /dev/net\n", "no network card\nloopback: lo 127.0.0.1/8", "without a network card /dev/net says so"),
+    ("ping -c 1 127.0.0.1\n", "1 packets transmitted, 1 received", "loopback works without a network card"),
+    ('nc -l 7001 | sh -c "sleep 1; echo hello-lo | nc 127.0.0.1 7001; cat"\n', "\nhello-lo\n",
+     "TCP over loopback works without a network card"),
+    ("ping -c 1 -W 1 10.0.2.2\n", "Network is unreachable", "other addresses are unreachable without a card"),
+]
+
+
+def nic(m, out, passed, driver):
+    """The basics on the card QEMU was given (make test-nics): the driver
+    that takes it, DHCP, ping and a 300 KiB download."""
+    srv = ToolServers(out)
+    web = f"http://10.0.2.2:{srv.http_port}"
+    try:
+        m.run([
+            ("sleep 3\n", None, None),
+            ("cat /dev/net\n", f"interface: eth0 ({driver}", None),
+            ("cat /dev/net\n", "address: 10.0.2.15/24", None),
+            ("ping -c 2 10.0.2.2\n", "2 packets transmitted, 2 received", None),
+            (f"wget -q {web}/big.bin; sha256sum big.bin; rm big.bin\n", srv.big_sha, None),
+        ], passed)
+    finally:
+        srv.stop()
+
+
 def publishing(m, out, passed, bins):
     """Makes a package from a folder with pkg create and publishes it with pkg
     publish, then builds and uploads the next version with Package Maker on
@@ -1399,6 +1579,14 @@ def main():
                     kotlin_desktop(m, args.out, passed)
                 elif g == "network":
                     network(m, args.out, passed, args.bins)
+                elif g == "network_tools":
+                    network_tools(m, args.out, passed)
+                elif g == "nic_virtio":
+                    nic(m, args.out, passed, "virtio-net")
+                    passed.append("a virtio-net card gets an address, answers ping and downloads intact")
+                elif g == "nic_rtl8139":
+                    nic(m, args.out, passed, "rtl8139")
+                    passed.append("an RTL8139 card gets an address, answers ping and downloads intact")
                 elif g == "publishing":
                     publishing(m, args.out, passed, args.bins)
                 elif g == "config_static":
@@ -1429,6 +1617,7 @@ def main():
         linux(m, args.out, passed, args.linux)
         compat(m, args.out, passed, args.windows, args.linux)
         network(m, args.out, passed, args.bins)
+        network_tools(m, args.out, passed)
         publishing(m, args.out, passed, args.bins)
         desktop(m, args.out, passed)
         if args.kotlin:

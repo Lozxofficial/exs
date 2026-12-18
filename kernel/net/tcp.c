@@ -1,4 +1,7 @@
-// TCP: client connections (connect, then read and write a byte stream).
+// TCP: client connections (connect, then read and write a byte stream) and
+// listening sockets (bind, listen, accept). A listener answers a SYN with a
+// SYN-ACK from a new connection in SYN_RCVD; once the handshake's ACK comes
+// the connection waits in the listener's accept queue until accept takes it.
 // Each connection has a 64 KiB receive buffer, which is the window it
 // advertises, and a 64 KiB send buffer kept until the peer acknowledges it.
 // Lost segments are resent from the first unacknowledged byte, after a
@@ -18,6 +21,7 @@
 #define DATA_RETRIES 8
 #define TIME_WAIT_SECS 2
 #define FIN_WAIT_SECS 30 // an orphan waiting for the peer's FIN
+#define MAX_BACKLOG 64
 
 #define F_FIN 0x01
 #define F_SYN 0x02
@@ -26,16 +30,27 @@
 #define F_ACK 0x10
 
 enum {
-    CLOSED, SYN_SENT, ESTABLISHED, FIN_WAIT_1, FIN_WAIT_2, CLOSING, TIME_WAIT, CLOSE_WAIT, LAST_ACK
+    CLOSED, SYN_SENT, ESTABLISHED, FIN_WAIT_1, FIN_WAIT_2, CLOSING, TIME_WAIT, CLOSE_WAIT, LAST_ACK, LISTEN, SYN_RCVD
 };
+static const char *const state_names[] = {"CLOSED",     "SYN_SENT",   "ESTABLISHED", "FIN_WAIT_1",
+                                          "FIN_WAIT_2", "CLOSING",    "TIME_WAIT",   "CLOSE_WAIT",
+                                          "LAST_ACK",   "LISTEN",     "SYN_RCVD"};
 
 struct tcp_sock {
     struct vnode vn;
     int state;
     int err;     // why it closed (ECONNREFUSED, ECONNRESET, ETIMEDOUT...)
     bool orphan; // closed by its owner; freed once the connection is over
-    uint32_t rip;
+    bool linked; // on the conns list (connecting, connected, bound or listening)
+    uint32_t lip, rip; // our address (127.0.0.1 over loopback) and the peer's
     uint16_t lport, rport;
+    // a listener: connections not yet accepted, and the accept queue of the
+    // established ones among them (oldest first)
+    int backlog, pending;
+    struct tcp_sock *aq_head, *aq_tail;
+    // a connection made by a listener, until accept takes it
+    struct tcp_sock *parent, *aq_next;
+    bool in_queue;
     // sending: sbuf holds s_len bytes starting at sequence number snd_una
     uint32_t snd_una, snd_nxt, snd_wnd;
     uint16_t mss;
@@ -84,7 +99,7 @@ static void send_segment(struct tcp_sock *s, uint32_t seq, uint8_t flags, uint32
     if (flags & F_SYN) t[20] = 2, t[21] = 4, t[22] = OUR_MSS >> 8, t[23] = OUR_MSS & 0xFF;
     uint32_t off = seq - s->snd_una; // where in the send buffer
     for (uint32_t i = 0; i < len; i++) t[hl + i] = s->sbuf[(s->s_start + off + i) % BUF_SIZE];
-    uint16_t c = ip_checksum(t, hl + len, ip_pseudo_sum(netif.ip, s->rip, IP_PROTO_TCP, hl + len));
+    uint16_t c = ip_checksum(t, hl + len, ip_pseudo_sum(net_source(s->rip), s->rip, IP_PROTO_TCP, hl + len));
     memcpy(t + 16, &c, 2);
     ip_send(s->rip, IP_PROTO_TCP, buf, hl + len);
 }
@@ -131,7 +146,26 @@ static void unlink_conn(struct tcp_sock *s) {
         }
 }
 
+// Takes a connection that was never accepted off its listener.
+static void detach_child(struct tcp_sock *s) {
+    struct tcp_sock *l = s->parent;
+    if (!l) return;
+    if (s->in_queue) {
+        for (struct tcp_sock **pp = &l->aq_head; *pp; pp = &(*pp)->aq_next)
+            if (*pp == s) {
+                *pp = s->aq_next;
+                break;
+            }
+        l->aq_tail = 0;
+        for (struct tcp_sock *q = l->aq_head; q; q = q->aq_next) l->aq_tail = q;
+        s->in_queue = false;
+    }
+    l->pending--;
+    s->parent = 0;
+}
+
 static void free_conn(struct tcp_sock *s) {
+    detach_child(s);
     unlink_conn(s);
     kfree(s->sbuf);
     kfree(s->rbuf);
@@ -148,8 +182,8 @@ static void set_closed(struct tcp_sock *s, int err) {
 
 // Retransmission from the oldest unacknowledged byte.
 static void retransmit(struct tcp_sock *s) {
-    if (s->state == SYN_SENT) {
-        send_segment(s, s->snd_una, F_SYN, 0);
+    if (s->state == SYN_SENT || s->state == SYN_RCVD) {
+        send_segment(s, s->snd_una, s->state == SYN_SENT ? F_SYN : F_SYN | F_ACK, 0);
         return;
     }
     s->snd_nxt = s->snd_una;
@@ -167,7 +201,7 @@ void tcp_tick(void) {
     uint64_t now = timer_ticks();
     for (struct tcp_sock *s = conns, *next; s; s = next) {
         next = s->next;
-        if (s->orphan && s->state == CLOSED) {
+        if ((s->orphan || s->parent) && s->state == CLOSED) {
             free_conn(s);
             continue;
         }
@@ -176,7 +210,8 @@ void tcp_tick(void) {
             continue;
         }
         if (!s->rto_at || now < s->rto_at) continue;
-        if (++s->retries > (s->state == SYN_SENT ? SYN_RETRIES : DATA_RETRIES)) {
+        bool handshake = s->state == SYN_SENT || s->state == SYN_RCVD;
+        if (++s->retries > (handshake ? SYN_RETRIES : DATA_RETRIES)) {
             if (s->state != SYN_SENT) send_segment(s, s->snd_nxt, F_RST | F_ACK, 0);
             set_closed(s, ETIMEDOUT);
             continue;
@@ -234,6 +269,54 @@ static void got_ack(struct tcp_sock *s, uint32_t ack, uint32_t win, uint32_t dat
     }
 }
 
+// The MSS option of a SYN (536 if it has none), within our limits.
+static uint16_t peer_mss(const uint8_t *data, uint32_t hl) {
+    uint32_t mss = 536;
+    for (uint32_t i = 20; i + 1 < hl;) { // options: MSS is the one that matters
+        uint8_t kind = data[i];
+        if (kind == 0) break;
+        if (kind == 1) {
+            i++;
+            continue;
+        }
+        uint8_t olen = data[i + 1];
+        if (olen < 2 || i + olen > hl) break;
+        if (kind == 2 && olen == 4) mss = data[i + 2] << 8 | data[i + 3];
+        i += olen;
+    }
+    if (mss > OUR_MSS) mss = OUR_MSS;
+    if (mss < 64) mss = 64;
+    return mss;
+}
+
+static struct tcp_sock *new_sock(void);
+
+// A SYN for a listening socket: a new connection answers it with a SYN-ACK.
+static void listener_syn(struct tcp_sock *l, uint32_t src, uint32_t dst, const uint8_t *data, uint32_t hl) {
+    if (l->pending >= l->backlog) return; // full: the client will try again
+    struct tcp_sock *c = new_sock();
+    if (!c) return;
+    uint32_t seq = (uint32_t)data[4] << 24 | data[5] << 16 | data[6] << 8 | data[7];
+    c->lip = dst;
+    c->rip = src;
+    c->lport = l->lport;
+    c->rport = data[0] << 8 | data[1];
+    c->rcv_nxt = seq + 1;
+    c->snd_una = c->snd_nxt = net_random();
+    c->snd_wnd = data[14] << 8 | data[15];
+    c->mss = peer_mss(data, hl);
+    c->rto = timer_hz();
+    c->state = SYN_RCVD;
+    c->parent = l;
+    l->pending++;
+    c->linked = true;
+    c->next = conns;
+    conns = c;
+    send_segment(c, c->snd_nxt, F_SYN | F_ACK, 0);
+    c->snd_nxt++;
+    arm_rto(c);
+}
+
 void tcp_receive(uint32_t src, uint32_t dst, const uint8_t *data, uint32_t len) {
     if (len < 20) return;
     uint32_t hl = (data[12] >> 4) * 4;
@@ -248,7 +331,18 @@ void tcp_receive(uint32_t src, uint32_t dst, const uint8_t *data, uint32_t len) 
     uint32_t plen = len - hl;
 
     struct tcp_sock *s = conns;
-    while (s && !(s->lport == dport && s->rport == sport && s->rip == src)) s = s->next;
+    while (s && !(s->lport == dport && s->rport == sport && s->rip == src && s->state != CLOSED && s->state != LISTEN))
+        s = s->next;
+    if (!s) { // a new connection for a listener?
+        for (s = conns; s && !(s->state == LISTEN && s->lport == dport); s = s->next) {}
+        if (s && (flags & (F_SYN | F_ACK | F_RST)) == F_SYN) {
+            listener_syn(s, src, dst, data, hl);
+            return;
+        }
+        if (s && (flags & F_RST)) return;
+        if (s && !(flags & F_ACK)) return;
+        s = 0; // an ACK for no connection: reset it
+    }
     if (!s || s->state == CLOSED) {
         if (flags & F_RST) return;
         if (flags & F_ACK) send_reset(src, dport, sport, ack, 0, F_RST);
@@ -269,21 +363,7 @@ void tcp_receive(uint32_t src, uint32_t dst, const uint8_t *data, uint32_t len) 
         s->rcv_nxt = seq + 1;
         s->snd_una = ack;
         s->snd_wnd = win;
-        s->mss = 536;
-        for (uint32_t i = 20; i + 1 < hl;) { // options: MSS is the one that matters
-            uint8_t kind = data[i];
-            if (kind == 0) break;
-            if (kind == 1) {
-                i++;
-                continue;
-            }
-            uint8_t olen = data[i + 1];
-            if (olen < 2 || i + olen > hl) break;
-            if (kind == 2 && olen == 4) s->mss = data[i + 2] << 8 | data[i + 3];
-            i += olen;
-        }
-        if (s->mss > OUR_MSS) s->mss = OUR_MSS;
-        if (s->mss < 64) s->mss = 64;
+        s->mss = peer_mss(data, hl);
         s->state = ESTABLISHED;
         s->retries = 0;
         s->rto = timer_hz();
@@ -292,6 +372,39 @@ void tcp_receive(uint32_t src, uint32_t dst, const uint8_t *data, uint32_t len) 
         wake_all(&s->wq);
         output(s);
         return;
+    }
+
+    if (s->state == SYN_RCVD) {
+        if (flags & F_RST) {
+            if ((uint32_t)seqdiff(seq, s->rcv_nxt) < 65536) set_closed(s, ECONNRESET);
+            return;
+        }
+        if (flags & F_SYN) { // their SYN again: our SYN-ACK was lost
+            send_segment(s, s->snd_una, F_SYN | F_ACK, 0);
+            return;
+        }
+        if (!(flags & F_ACK)) return;
+        if (ack != s->snd_nxt) {
+            send_reset(src, dport, sport, ack, 0, F_RST);
+            return;
+        }
+        // the handshake is done: into the accept queue
+        s->snd_una = ack;
+        s->snd_wnd = win;
+        s->state = ESTABLISHED;
+        s->retries = 0;
+        s->rto = timer_hz();
+        s->rto_at = 0;
+        struct tcp_sock *l = s->parent;
+        if (l) {
+            s->in_queue = true;
+            s->aq_next = 0;
+            if (l->aq_tail) l->aq_tail->aq_next = s;
+            else l->aq_head = s;
+            l->aq_tail = s;
+            wake_all(&l->wq);
+        }
+        // and on, for any data or FIN that came with the ACK
     }
 
     if (flags & F_RST) {
@@ -369,6 +482,10 @@ static int64_t tcp_read(struct vnode *vn, void *buf, uint64_t len, uint64_t off)
     uint64_t fl = irq_save();
     for (;;) {
         if (s->r_len || s->fin_received) break;
+        if (s->state == LISTEN) {
+            irq_restore(fl);
+            return -ENOTCONN;
+        }
         if (s->state == CLOSED) {
             int err = s->err;
             irq_restore(fl);
@@ -437,6 +554,7 @@ static int64_t tcp_write(struct vnode *vn, const void *buf, uint64_t len, uint64
 
 static int tcp_poll(struct vnode *vn) {
     struct tcp_sock *s = vn->data;
+    if (s->state == LISTEN) return s->aq_head ? POLLIN : 0;
     int r = 0;
     if (s->r_len || s->fin_received) r |= POLLIN;
     if ((s->state == ESTABLISHED || s->state == CLOSE_WAIT) && !s->fin_queued && s->s_len < BUF_SIZE) r |= POLLOUT;
@@ -448,7 +566,16 @@ static void tcp_release(struct vnode *vn, struct file *f) {
     struct tcp_sock *s = vn->data;
     uint64_t fl = irq_save();
     s->orphan = true;
-    if (s->state == CLOSED || s->state == SYN_SENT) {
+    if (s->state == LISTEN) {
+        // connections nobody accepted are reset
+        for (struct tcp_sock *c = conns, *next; c; c = next) {
+            next = c->next;
+            if (c->parent != s) continue;
+            if (c->state != CLOSED) send_segment(c, c->snd_nxt, F_RST | F_ACK, 0);
+            free_conn(c);
+        }
+        free_conn(s);
+    } else if (s->state == CLOSED || s->state == SYN_SENT) {
         free_conn(s);
     } else if (s->state == ESTABLISHED || s->state == CLOSE_WAIT) {
         s->fin_queued = true;
@@ -464,12 +591,12 @@ const struct vnode_ops tcp_vnode_ops = {.read = tcp_read, .write = tcp_write, .p
 static int tcp_connect(struct file *f, uint32_t ip, uint16_t port) {
     struct tcp_sock *s = f->vn->data;
     if (s->state != CLOSED || s->snd_una) return s->state == SYN_SENT ? -EALREADY : -EISCONN;
-    if (!netif.up) return -ENETDOWN;
+    if (!netif.up && !net_is_local(ip)) return -ENETDOWN;
     if (!net_reachable(ip)) return -ENETUNREACH;
     uint64_t fl = irq_save();
     static uint16_t next_port;
     if (!next_port) next_port = 49152 + net_random() % 16384;
-    for (int i = 0; i < 16384 && !s->lport; i++) {
+    for (int i = 0; i < 16384 && !s->lport; i++) { // a bound socket keeps its port
         uint16_t p = next_port;
         next_port = next_port == 65535 ? 49152 : next_port + 1;
         if (!port_used(p)) s->lport = p;
@@ -478,14 +605,18 @@ static int tcp_connect(struct file *f, uint32_t ip, uint16_t port) {
         irq_restore(fl);
         return -EADDRINUSE;
     }
+    s->lip = net_source(ip);
     s->rip = ip;
     s->rport = port;
     s->snd_una = s->snd_nxt = net_random();
     s->mss = 536;
     s->rto = timer_hz();
     s->state = SYN_SENT;
-    s->next = conns;
-    conns = s;
+    if (!s->linked) {
+        s->next = conns;
+        conns = s;
+        s->linked = true;
+    }
     send_segment(s, s->snd_nxt, F_SYN, 0);
     s->snd_nxt++;
     arm_rto(s);
@@ -504,8 +635,101 @@ static int tcp_connect(struct file *f, uint32_t ip, uint16_t port) {
     return err;
 }
 
+// Another socket that owns `port` for incoming connections.
+static bool port_taken(struct tcp_sock *self, uint16_t port) {
+    for (struct tcp_sock *s = conns; s; s = s->next)
+        if (s != self && s->lport == port && (s->state == LISTEN || (s->state == CLOSED && !s->rport))) return true;
+    return false;
+}
+
+// Port 0 is left for connect or listen to choose. The address is not
+// checked: a socket listens on every address the machine has.
 static int tcp_bind(struct file *f, uint32_t ip, uint16_t port) {
-    return port ? -EOPNOTSUPP : 0; // no listening sockets yet; port 0 is a no-op
+    struct tcp_sock *s = f->vn->data;
+    if (s->lport || s->state != CLOSED || s->snd_una) return -EINVAL;
+    if (!port) return 0;
+    uint64_t fl = irq_save();
+    int err = port_taken(s, port) ? -EADDRINUSE : 0;
+    if (!err) {
+        s->lport = port;
+        s->lip = ip;
+        s->next = conns;
+        conns = s;
+        s->linked = true;
+    }
+    irq_restore(fl);
+    return err;
+}
+
+static int tcp_listen(struct file *f, int backlog) {
+    struct tcp_sock *s = f->vn->data;
+    if (s->state == LISTEN) {
+        s->backlog = backlog < 1 ? 1 : backlog > MAX_BACKLOG ? MAX_BACKLOG : backlog;
+        return 0;
+    }
+    if (s->state != CLOSED || s->snd_una) return -EINVAL;
+    uint64_t fl = irq_save();
+    if (!s->lport) { // listen without bind: any free port
+        static uint16_t next;
+        if (!next) next = 49152 + net_random() % 16384;
+        for (int i = 0; i < 16384 && !s->lport; i++) {
+            uint16_t p = next;
+            next = next == 65535 ? 49152 : next + 1;
+            if (!port_used(p)) s->lport = p;
+        }
+        if (!s->lport) {
+            irq_restore(fl);
+            return -EADDRINUSE;
+        }
+        s->next = conns;
+        conns = s;
+        s->linked = true;
+    }
+    s->backlog = backlog < 1 ? 1 : backlog > MAX_BACKLOG ? MAX_BACKLOG : backlog;
+    s->state = LISTEN;
+    irq_restore(fl);
+    return 0;
+}
+
+static int tcp_accept(struct file *f, struct file **out, uint32_t *ip, uint16_t *port) {
+    struct tcp_sock *s = f->vn->data;
+    if (s->state != LISTEN) return -EINVAL;
+    uint64_t fl = irq_save();
+    while (!s->aq_head) {
+        if (f->flags & O_NONBLOCK) {
+            irq_restore(fl);
+            return -EAGAIN;
+        }
+        if (wait_on(&s->wq)) {
+            irq_restore(fl);
+            return -EINTR;
+        }
+    }
+    struct tcp_sock *c = s->aq_head;
+    detach_child(c);
+    irq_restore(fl);
+    if (!(*out = file_open_vnode(&c->vn, O_RDWR))) {
+        fl = irq_save();
+        if (c->state != CLOSED) send_segment(c, c->snd_nxt, F_RST | F_ACK, 0);
+        free_conn(c);
+        irq_restore(fl);
+        return -ENOMEM;
+    }
+    *ip = c->rip;
+    *port = c->rport;
+    return 0;
+}
+
+int tcp_list(char *out, int size) {
+    int n = 0;
+    char l[16], r[16];
+    for (struct tcp_sock *s = conns; s && n < size; s = s->next) {
+        net_fmt_ip(l, sizeof(l), s->lip);
+        net_fmt_ip(r, sizeof(r), s->rip);
+        n += snprintf(out + n, size - n, "tcp   %15s:%-5u %15s:%-5u %s\n", l, s->lport, r, s->rport,
+                      s->state == CLOSED && !s->rport ? "BOUND" : state_names[s->state]);
+    }
+    return n < size ? n : size;
 }
 
 static int tcp_shutdown(struct file *f, int how) {
@@ -521,7 +745,7 @@ static int tcp_shutdown(struct file *f, int how) {
 
 static void tcp_name(struct file *f, bool peer, uint32_t *ip, uint16_t *port) {
     struct tcp_sock *s = f->vn->data;
-    *ip = peer ? s->rip : netif.ip;
+    *ip = peer ? s->rip : s->lip;
     *port = peer ? s->rport : s->lport;
 }
 
@@ -532,17 +756,31 @@ static int tcp_error(struct file *f) {
     return err;
 }
 
-static const struct inet_ops tcp_inet_ops = {tcp_connect, tcp_bind, tcp_shutdown, tcp_name, tcp_error};
+static const struct inet_ops tcp_inet_ops = {tcp_connect, tcp_bind, tcp_shutdown, tcp_name, tcp_error, tcp_listen,
+                                             tcp_accept};
 const struct inet_ops *tcp_ops(void) { return &tcp_inet_ops; }
 
-int tcp_socket(struct file **out) {
+// A connection with its buffers and vnode, but no file yet.
+static struct tcp_sock *new_sock(void) {
     struct tcp_sock *s = kzalloc(sizeof(*s));
-    if (!s) return -ENOMEM;
+    if (!s) return 0;
     s->sbuf = kmalloc(BUF_SIZE);
     s->rbuf = kmalloc(BUF_SIZE);
+    if (!s->sbuf || !s->rbuf) {
+        kfree(s->sbuf);
+        kfree(s->rbuf);
+        kfree(s);
+        return 0;
+    }
     s->vn = (struct vnode){.type = VSOCK, .mode = 0777, .ino = vfs_next_ino(), .mtime = time_now(),
                            .ops = &tcp_vnode_ops, .data = s};
-    if (!s->sbuf || !s->rbuf || !(*out = file_open_vnode(&s->vn, O_RDWR))) {
+    return s;
+}
+
+int tcp_socket(struct file **out) {
+    struct tcp_sock *s = new_sock();
+    if (!s) return -ENOMEM;
+    if (!(*out = file_open_vnode(&s->vn, O_RDWR))) {
         kfree(s->sbuf);
         kfree(s->rbuf);
         kfree(s);

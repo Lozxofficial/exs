@@ -1,13 +1,20 @@
-// Intel 8254x / 82574 Ethernet ("e1000"): the card QEMU, VirtualBox and
-// VMware emulate. Legacy descriptors, one receive and one transmit ring,
-// polled by the net thread rather than interrupt driven.
+// Intel 8254x / 8257x / 82583 Ethernet ("e1000", "e1000e"): the cards QEMU,
+// VirtualBox and VMware emulate, and the I217/I218/I219 that Intel chipsets
+// from Haswell on build in (the "PCH" parts, whose NVM sits in the BIOS
+// flash: their address comes from the receive address registers the
+// hardware loads at reset, never from EERD). Legacy descriptors, one receive
+// and one transmit ring, polled by the net thread rather than interrupt
+// driven.
 #include "net/net.h"
 #include "arch.h"
 #include "dev/pci.h"
+#include "net/nic.h"
 #include "mm/mm.h"
 
 #define REG_CTRL 0x0000
 #define REG_STATUS 0x0008
+#define STATUS_LU (1u << 1)
+#define STATUS_LAN_INIT_DONE (1u << 9)
 #define REG_EERD 0x0014
 #define REG_ICR 0x00C0
 #define REG_IMC 0x00D8
@@ -69,23 +76,60 @@ static struct rx_desc *rx;
 static struct tx_desc *tx;
 static uint8_t *rx_bufs, *tx_bufs;
 static uint32_t rx_next, tx_next;
-static bool is_82574;
+static bool new_eerd, pch;
 
 static uint32_t rd(uint32_t r) { return *(volatile uint32_t *)(regs + r); }
 static void wr(uint32_t r, uint32_t v) { *(volatile uint32_t *)(regs + r) = v; }
 
+enum { OLD = 0, NEW_EERD = 1, PCH = 2 };
+
 static const struct {
     uint16_t id;
+    uint8_t kind;
     const char *name;
 } cards[] = {
-    {0x100E, "82540EM"}, {0x100F, "82545EM"}, {0x1004, "82543GC"}, {0x1026, "82545GM"},
-    {0x100C, "82544GC"}, {0x1015, "82540EM-LOM"}, {0x10D3, "82574L"},
+    {0x100E, OLD, "e1000 82540EM"}, {0x100F, OLD, "e1000 82545EM"}, {0x1004, OLD, "e1000 82543GC"},
+    {0x1026, OLD, "e1000 82545GM"}, {0x100C, OLD, "e1000 82544GC"}, {0x1015, OLD, "e1000 82540EM-LOM"},
+    // e1000e: the 82571/82572/82573/82574/82583 (EERD moved)
+    {0x105E, NEW_EERD, "e1000e 82571EB"}, {0x105F, NEW_EERD, "e1000e 82571EB"},
+    {0x107D, NEW_EERD, "e1000e 82572EI"}, {0x107E, NEW_EERD, "e1000e 82572EI"},
+    {0x107F, NEW_EERD, "e1000e 82572EI"}, {0x10B9, NEW_EERD, "e1000e 82572EI"},
+    {0x108B, NEW_EERD, "e1000e 82573V"},
+    {0x108C, NEW_EERD, "e1000e 82573E"}, {0x109A, NEW_EERD, "e1000e 82573L"},
+    {0x10D3, NEW_EERD, "e1000e 82574L"}, {0x10F6, NEW_EERD, "e1000e 82574L"},
+    {0x150C, NEW_EERD, "e1000e 82583V"},
+    // e1000e PCH: I217 (Haswell), I218 (Broadwell), I219 (Skylake to Meteor Lake)
+    {0x153A, PCH, "e1000e I217-LM"}, {0x153B, PCH, "e1000e I217-V"},
+    {0x155A, PCH, "e1000e I218-LM"}, {0x1559, PCH, "e1000e I218-V"},
+    {0x15A0, PCH, "e1000e I218-LM"}, {0x15A1, PCH, "e1000e I218-V"},
+    {0x15A2, PCH, "e1000e I218-LM"}, {0x15A3, PCH, "e1000e I218-V"},
+    {0x156F, PCH, "e1000e I219-LM"}, {0x1570, PCH, "e1000e I219-V"},
+    {0x15B7, PCH, "e1000e I219-LM"}, {0x15B8, PCH, "e1000e I219-V"},
+    {0x15B9, PCH, "e1000e I219-LM"}, {0x15BB, PCH, "e1000e I219-LM"},
+    {0x15BC, PCH, "e1000e I219-V"},  {0x15BD, PCH, "e1000e I219-LM"},
+    {0x15BE, PCH, "e1000e I219-V"},  {0x15D6, PCH, "e1000e I219-V"},
+    {0x15D7, PCH, "e1000e I219-LM"}, {0x15D8, PCH, "e1000e I219-V"},
+    {0x15DF, PCH, "e1000e I219-LM"}, {0x15E0, PCH, "e1000e I219-V"},
+    {0x15E1, PCH, "e1000e I219-LM"}, {0x15E2, PCH, "e1000e I219-V"},
+    {0x15E3, PCH, "e1000e I219-LM"}, {0x0D4C, PCH, "e1000e I219-LM"},
+    {0x0D4D, PCH, "e1000e I219-V"},  {0x0D4E, PCH, "e1000e I219-LM"},
+    {0x0D4F, PCH, "e1000e I219-V"},  {0x0D53, PCH, "e1000e I219-LM"},
+    {0x0D55, PCH, "e1000e I219-V"},  {0x15F4, PCH, "e1000e I219-LM"},
+    {0x15F5, PCH, "e1000e I219-V"},  {0x15F9, PCH, "e1000e I219-LM"},
+    {0x15FA, PCH, "e1000e I219-V"},  {0x15FB, PCH, "e1000e I219-LM"},
+    {0x15FC, PCH, "e1000e I219-V"},  {0x1A1C, PCH, "e1000e I219-LM"},
+    {0x1A1D, PCH, "e1000e I219-V"},  {0x1A1E, PCH, "e1000e I219-LM"},
+    {0x1A1F, PCH, "e1000e I219-V"},  {0x0DC5, PCH, "e1000e I219-LM"},
+    {0x0DC6, PCH, "e1000e I219-V"},  {0x0DC7, PCH, "e1000e I219-LM"},
+    {0x0DC8, PCH, "e1000e I219-V"},  {0x550A, PCH, "e1000e I219-LM"},
+    {0x550B, PCH, "e1000e I219-V"},  {0x550C, PCH, "e1000e I219-LM"},
+    {0x550D, PCH, "e1000e I219-V"},
 };
 
 static uint16_t eeprom_read(uint8_t word) {
-    // the 82574 moved the address and done bits
-    wr(REG_EERD, is_82574 ? (uint32_t)word << 2 | 1 : (uint32_t)word << 8 | 1);
-    uint32_t done = is_82574 ? 1u << 1 : 1u << 4;
+    // the 8257x moved the address and done bits
+    wr(REG_EERD, new_eerd ? (uint32_t)word << 2 | 1 : (uint32_t)word << 8 | 1);
+    uint32_t done = new_eerd ? 1u << 1 : 1u << 4;
     for (int i = 0; i < 10000; i++) {
         uint32_t v = rd(REG_EERD);
         if (v & done) return v >> 16;
@@ -118,6 +162,7 @@ static void poll(void) {
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         // frames never span buffers at this MTU; drop any that do, and bad ones
         if ((d->status & RX_EOP) && !d->errors) net_receive(rx_bufs + rx_next * BUF_SIZE, d->length);
+        else netif.rx_dropped++;
         d->status = 0;
         wr(REG_RDT, rx_next); // hand the descriptor back
         rx_next = (rx_next + 1) % NRX;
@@ -125,25 +170,30 @@ static void poll(void) {
     rd(REG_ICR); // clears causes; interrupts are masked anyway
 }
 
-static bool init_card(struct pci_dev *dev, const char *name) {
+static bool link_up(void) { return rd(REG_STATUS) & STATUS_LU; }
+
+static bool init_card(struct pci_dev *dev, int kind, const char *name) {
     uint64_t size;
     uint64_t bar = pci_bar(dev, 0, &size);
     if (!bar) return false;
     pci_enable(dev);
     regs = vmm_map_mmio(bar, size < 0x20000 ? 0x20000 : size, CACHE_UC);
-    is_82574 = dev->device == 0x10D3;
+    new_eerd = kind == NEW_EERD;
+    pch = kind == PCH;
 
     wr(REG_IMC, 0xFFFFFFFF);
     wr(REG_CTRL, rd(REG_CTRL) | CTRL_RST);
     pit_wait_us(10000);
     for (int i = 0; i < 1000 && (rd(REG_CTRL) & CTRL_RST); i++) pit_wait_us(100);
+    // a PCH part reloads its configuration (and address) from the flash
+    for (int i = 0; pch && i < 1000 && !(rd(REG_STATUS) & STATUS_LAN_INIT_DONE); i++) pit_wait_us(100);
     wr(REG_IMC, 0xFFFFFFFF);
     rd(REG_ICR);
     wr(REG_CTRL, (rd(REG_CTRL) | CTRL_SLU | CTRL_ASDE) & ~(1u << 3 | 1u << 31 | 1u << 30)); // no reset, PHY on
 
     // the address the firmware loaded, else straight from the EEPROM
     uint32_t ral = rd(REG_RAL), rah = rd(REG_RAH);
-    if (!ral && !(rah & 0xFFFF)) {
+    if (!ral && !(rah & 0xFFFF) && !pch) {
         uint16_t w[3] = {eeprom_read(0), eeprom_read(1), eeprom_read(2)};
         ral = w[0] | (uint32_t)w[1] << 16;
         rah = w[2];
@@ -187,10 +237,9 @@ static bool init_card(struct pci_dev *dev, const char *name) {
     netif.driver = name;
     netif.transmit = transmit;
     netif.poll = poll;
+    netif.link_up = link_up;
     netif.up = true;
-    const uint8_t *m = netif.mac;
-    kprintf("net: e1000 (%s) %02x:%02x:%02x:%02x:%02x:%02x, link %s\n", name, m[0], m[1], m[2], m[3], m[4], m[5],
-            rd(REG_STATUS) & 2 ? "up" : "down");
+    NIC_LOG("e1000", name, link_up());
     return true;
 }
 
@@ -198,7 +247,7 @@ bool e1000_init(void) {
     for (struct pci_dev *d = pci_list(); d; d = d->next) {
         if (d->vendor != 0x8086) continue;
         for (unsigned i = 0; i < ARRAY_LEN(cards); i++)
-            if (cards[i].id == d->device) return init_card(d, cards[i].name);
+            if (cards[i].id == d->device) return init_card(d, cards[i].kind, cards[i].name);
     }
     return false;
 }
