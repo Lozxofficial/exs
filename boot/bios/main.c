@@ -9,6 +9,8 @@
 // tables and struct boot_info (include/bootinfo.h) as the UEFI loader, and
 // jumps to the kernel in long mode. Holding Shift asks for safe mode and Ctrl
 // for the text console, as on UEFI; S and T typed while it loads do too.
+// It is started from a hard disk or USB stick by mbr.S and from a CD by
+// cdboot.S (El Torito), where the drive's sectors are 2048 bytes.
 //
 // What it says goes to the screen (BIOS text mode, until the graphics mode
 // is set) and to the first serial port, as the UEFI loader's text does on
@@ -277,31 +279,63 @@ struct dap {
 } __attribute__((packed));
 static struct dap dap __attribute__((aligned(16)));
 
+// The drive's sector size: 512 on hard disks and USB sticks, 2048 on a CD
+// booted through El Torito (boot/bios/cdboot.S). The rest of the loader
+// always counts in 512-byte sectors, as on the ISO's partition table.
+static uint32_t drive_sector = SECTOR;
+
+static void detect_sector_size(void) {
+    static struct {
+        uint16_t size, flags;
+        uint32_t cyls, heads, spt;
+        uint64_t sectors;
+        uint16_t bytes;
+    } __attribute__((packed)) params __attribute__((aligned(16)));
+    struct rmregs r;
+    params.size = 0x1A;
+    params.bytes = 0;
+    zero_regs(&r);
+    r.eax = 0x4800;
+    r.edx = boot_drive_id;
+    r.ds = SEG(&params);
+    r.esi = OFF(&params);
+    bios_int(0x13, &r);
+    if (!(r.eflags & EFLAGS_CF) && params.bytes == 2048) drive_sector = 2048;
+}
+
+// count drive sectors from drive sector lba into bounce
+static void drive_read(uint64_t lba, uint32_t n) {
+    for (int tries = 0;; tries++) {
+        struct rmregs r;
+        dap.size = 16;
+        dap.zero = 0;
+        dap.count = (uint16_t)n;
+        dap.off = OFF(bounce);
+        dap.seg = SEG(bounce);
+        dap.lba = lba;
+        zero_regs(&r);
+        r.eax = 0x4200;
+        r.edx = boot_drive_id;
+        r.ds = SEG(&dap);
+        r.esi = OFF(&dap);
+        bios_int(0x13, &r);
+        if (!(r.eflags & EFLAGS_CF)) return;
+        if (tries == 3) fail("cannot read the boot disk");
+        zero_regs(&r); // reset the disk and try again
+        r.edx = boot_drive_id;
+        bios_int(0x13, &r);
+    }
+}
+
+// count 512-byte sectors from 512-byte sector lba
 static void disk_read(uint64_t lba, uint32_t count, void *dst) {
     uint8_t *out = dst;
+    uint32_t per = drive_sector / SECTOR; // 512-byte sectors in one drive sector
     while (count) {
-        uint32_t n = count > BOUNCE_SECTORS ? BOUNCE_SECTORS : count;
-        for (int tries = 0;; tries++) {
-            struct rmregs r;
-            dap.size = 16;
-            dap.zero = 0;
-            dap.count = (uint16_t)n;
-            dap.off = OFF(bounce);
-            dap.seg = SEG(bounce);
-            dap.lba = lba;
-            zero_regs(&r);
-            r.eax = 0x4200;
-            r.edx = boot_drive_id;
-            r.ds = SEG(&dap);
-            r.esi = OFF(&dap);
-            bios_int(0x13, &r);
-            if (!(r.eflags & EFLAGS_CF)) break;
-            if (tries == 3) fail("cannot read the boot disk");
-            zero_regs(&r); // reset the disk and try again
-            r.edx = boot_drive_id;
-            bios_int(0x13, &r);
-        }
-        memcpy(out, bounce, n * SECTOR);
+        uint32_t skip = (uint32_t)(lba % per); // 512-byte sectors before lba in its drive sector
+        uint32_t n = count > BOUNCE_SECTORS - skip ? BOUNCE_SECTORS - skip : count;
+        drive_read(lba / per, (skip + n + per - 1) / per);
+        memcpy(out, bounce + skip * SECTOR, n * SECTOR);
         out += n * SECTOR;
         lba += n;
         count -= n;
@@ -817,6 +851,8 @@ void loader_main(uint32_t drive) {
 
     read_e820();
     heap_init();
+    detect_sector_size();
+    if (drive_sector != SECTOR) con_puts("exs-boot: booted from a CD\n");
     fat_init(find_partition());
 
     con_puts("exs-boot: loading \\kernel.elf\n");

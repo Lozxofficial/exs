@@ -66,12 +66,12 @@ note = "A desktop that cannot start (exsd ending with an error status) has no ch
 [[req]]
 id = "HLR-BOOT-006"
 title = "Boot on a BIOS"
-text = """The disk image made by make img shall also boot on an x86-64 PC that starts
+text = """The ISO made by make iso, written to a USB stick, shall also boot on an x86-64 PC that starts
 from a BIOS (or UEFI firmware in legacy mode): exs's own boot sector and loader shall
 load \\kernel.elf, \\initrd.tar and \\cmdline from its FAT partition and start exs as
 the UEFI loader does, with Shift held for safe mode and Ctrl held for the text console."""
 kind = "functional"
-tests = ["the BIOS loader boots exs from the disk image"]
+tests = ["the BIOS loader boots exs from the ISO on a USB stick"]
 verification = ["make test-bios"]
 note = "Verified by make test-bios (that check, then the basic, desktop and safe mode checks on SeaBIOS), which make verify does not run."
 
@@ -137,6 +137,22 @@ and checks that exs finds them and says it cannot reach them. The I2C transfers,
 HID-over-I2C protocol and real firmware's tables need a laptop."""
 
 # --- developer tools ---------------------------------------------------------
+
+[[req]]
+id = "HLR-BOOT-011"
+title = "One ISO for CDs and USB sticks"
+text = """make iso shall make one image, build/exs.iso, that starts exs from a CD and from a USB
+stick it was written to, on UEFI and on a BIOS: on UEFI from its EFI system partition
+(an El Torito EFI image on a CD, a GPT partition on a stick), on a BIOS through exs's
+own loader (El Torito no-emulation boot on a CD, the boot sector on a stick). pkg
+shall find the package repository on the ISO's EFI system partition when the ISO is on
+a disk exs reads."""
+kind = "functional"
+tests = ["the BIOS loader boots exs from the ISO on a CD", "the UEFI loader boots exs from the ISO on a CD",
+         "the UEFI loader boots exs from the ISO on a USB stick", "pkg finds the package repository on the ISO's ESP",
+         "the BIOS loader boots exs from the ISO on a USB stick"]
+verification = ["make test-iso", "make test-bios"]
+note = "make test-iso boots the ISO as a CD on SeaBIOS and OVMF and as a disk on OVMF; make test-bios as a disk on SeaBIOS. Neither runs in make verify. exs has no CD (ATAPI) driver, so a CD boot has no local repository."
 
 [[req]]
 id = "HLR-DEV-001"
