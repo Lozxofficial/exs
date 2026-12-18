@@ -28,7 +28,7 @@ hardware.
 | **Kernel** | Preemptive scheduler, threads, virtual memory with NX, Linux x86-64 system call numbers, signals, `/proc`, ACPI power off and reset. |
 | **Storage** | AHCI (SATA) and NVMe, GPT and MBR partitions, FAT16/FAT32 with long names, read and write. |
 | **Input** | USB keyboards and mice on xHCI, also behind USB 2 hubs and hot plugged; PS/2 keyboard, mouse and touchpad; I2C (HID over I2C) laptop touchpads. |
-| **Network** | IPv4 on Intel e1000-family cards: DHCP or a static address, DNS, TCP and UDP sockets. |
+| **Network** | IPv4 on Intel e1000/e1000e (including I217/I219), virtio-net, RTL8139 and RTL8168/8111 cards, plus loopback: DHCP or a static address, DNS, TCP (connecting and listening), UDP and ping sockets; `ping`, `ifconfig`, `netstat`, `wget`, `nslookup` and `nc`. |
 | **Userland** | Its own libc with pthreads, a fish-style shell, over 60 commands. |
 | **Desktop** | `exsd`, a compositing window server and window manager, the `exsui` toolkit and a dozen built-in apps. |
 | **Packages** | `pkg` with dependencies, checksums and HTTP repositories, plus a package server you can publish to. |
@@ -82,6 +82,15 @@ and Down step through earlier commands that contain what you typed.
 `history text` searches, `history clear` empties it, and a command starting
 with a space is not saved.
 
+Like fish's greeting, every new interactive shell (each terminal you open)
+first runs a startup file: the first of `~/.shrc`, `/usr/etc/shrc` and
+`/etc/shrc` that exists. The one exs ships runs `exfetch` when the exfetch
+package is installed (`pkg install exfetch`). Put your own commands in
+`/usr/etc/shrc`, which is kept on the data disk, or leave it empty to turn
+the greeting off.
+
+![A new terminal greets with exfetch](docs/screenshots/terminal-greeting.png)
+
 ![Shell history suggestions](docs/screenshots/shell-history.png)
 
 ### Commands
@@ -97,14 +106,16 @@ The base system in `/bin` has:
 - **System:** `ps`, `kill`, `free`, `uptime`, `uname`, `date`, `hostname`,
   `whoami`, `strace`
 - **Disks:** `lsblk`, `clone`, `sync`
+- **Network:** `ifconfig`, `ping`, `netstat`, `wget`, `nslookup`, `nc`
 - **Power:** `shutdown`, `poweroff`, `reboot`, `halt`
 - **Desktop:** `exsd` (start the desktop), `wallpaper`
 - **Packages:** `pkg`
 
 Every FAT partition is mounted at `/mnt/<device>` when exs starts, and the disk
 labelled `EXSDATA` is mounted as `/usr`, where packages and settings are kept.
-`cat /proc/input`, `cat /proc/power`, `cat /dev/net` and `cat /dev/cmdline`
-show what exs found on the machine, and `dmesg` the kernel's messages.
+`cat /proc/input`, `cat /proc/power`, `cat /dev/net`, `cat /proc/sockets` and
+`cat /dev/cmdline` show what exs found on the machine, and `dmesg` the
+kernel's messages.
 
 ### Disks: `lsblk` and `clone`
 
@@ -133,6 +144,39 @@ clone -y /mnt/nvme0/sata1.img sata1     # write it back without asking
 
 It refuses a target that is mounted, overlaps the source or is too small, and
 asks for `yes` before writing unless given `-y`.
+
+### Network: `ifconfig`, `ping`, `wget` and friends
+
+```
+$ ifconfig
+eth0: e1000 82540EM, link up
+        inet 10.0.2.15/24  gateway 10.0.2.2  dns 10.0.2.3  (dhcp)
+        ether 52:54:00:12:34:56
+        RX 251 packets, 323412 bytes
+        TX 263 packets, 15296 bytes
+        dropped 0 received, 0 sent
+lo:     inet 127.0.0.1/8, 22 packets
+```
+
+```sh
+ifconfig 192.168.1.50/24 gateway 192.168.1.1 dns 1.1.1.1   # a static address until the next boot
+ifconfig dhcp                     # back to DHCP
+ping -c 4 192.168.1.1             # Ctrl+C stops it without -c
+wget http://192.168.1.20:8080/file.tar    # -O name, -O - for stdout, -q quiet
+nslookup example.com              # A records; nslookup 1.2.3.4 asks for the name
+nc -l 7000                        # listen; nc HOST 7000 connects; nc -z HOST PORT checks a port
+netstat -tl                       # listening TCP sockets (-t TCP, -u UDP, -w ping, -l listening)
+```
+
+exs finds Intel e1000/e1000e cards (the 8254x and 8257x, 82583 and the
+I217/I218/I219 built into Intel chipsets), virtio-net, Realtek RTL8139 and
+RTL8169/8168/8111/8101; the first one found is `eth0`. `127.0.0.1` (and the
+machine's own address) is loopback and works even without a card. Programs
+can listen on TCP ports (`bind`, `listen`, `accept`) and send pings through
+Linux-style ping sockets (`socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)`).
+`wget` speaks plain HTTP only: there is no TLS yet. The address set by
+`ifconfig` lasts until the next boot; `NET_MODE` in `exs.conf` sets the one at
+boot.
 
 ### Turning off and restarting
 
@@ -442,6 +486,7 @@ Tests:
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
 | `make test-usb` | a USB hub with a mouse and keyboard, mice hot plugged, and I2C touchpads in ACPI |
+| `make test-nics` | the virtio-net and RTL8139 cards (DHCP, ping, a 300 KiB download), and loopback on a machine with no card |
 | `make test-safe` | safe mode and the text console from the `cmdline` file |
 | `make test-native` | a boot without the developer tools, as on a real PC |
 | `make test-config` | the configuration generator, and a boot with a static address |
@@ -489,7 +534,12 @@ real PC does.
   LPSS (or AMD) DesignWare I2C controller as a mouse (pointer, buttons,
   tap-to-click; no multi-touch gestures), reading them 100 times a second.
   This is new and untested on real laptops so far.
-- **Network:** Intel e1000-family cards only.
+- **Network:** wired cards only: Intel e1000/e1000e (including the I217,
+  I218 and I219 on Intel boards), Realtek RTL8168/8111/8101 (most other
+  boards) and RTL8139, and virtio-net in VMs. The I219 and RTL8168 drivers
+  have not been tried on real machines yet; `ifconfig` and `dmesg` show what
+  was found. No Wi-Fi, no Realtek RTL8125 (2.5 GbE) and no Killer/Atheros
+  cards yet.
 - **USB sticks and CDs** are not readable from exs yet, so the ISO's own
   package repository can't be used after boot (only from a SATA or NVMe disk
   the ISO was written to).
@@ -532,7 +582,7 @@ program, and writes `build/verify/report/index.html`.
 | `kernel/proc/` | scheduler, processes and threads, ELF loader, signals, system calls |
 | `kernel/fs/` | VFS, ramfs, initrd, FAT, pipes, shared memory, Unix sockets, `/proc` |
 | `kernel/dev/` | console, ptys, framebuffer, input, PS/2, serial, PCI, AHCI, NVMe, xHCI and USB HID |
-| `kernel/net/` | e1000, Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP |
+| `kernel/net/` | e1000, virtio-net, RTL8139 and RTL8169 drivers, Ethernet, ARP, IPv4, loopback, ICMP and ping sockets, UDP, TCP, DHCP |
 | `libc/` | the C library |
 | `user/bin/` | base commands, one `.c` file each |
 | `user/pkg/` | the package manager |
@@ -559,8 +609,9 @@ below `0x0000800000000000`.
 ## Limits and plans
 
 Not there yet: more than one CPU core, suspend, USB storage, EHCI/UHCI/OHCI
-and USB 3 hubs, multi-touch gestures, network cards other than e1000, listening TCP
-sockets, file permissions and users, and stopping and continuing processes.
+and USB 3 hubs, multi-touch gestures, Wi-Fi and network cards other than
+e1000, virtio-net and Realtek's, TLS (https), IPv6, file permissions and
+users, and stopping and continuing processes.
 
 1. ~~Boot to a kernel in QEMU~~
 2. ~~Memory, processes, filesystems, disk and USB drivers, a real shell~~

@@ -1,0 +1,4 @@
+# Run by every interactive sh before its first prompt, like fish's greeting.
+# To change it, put your own in /usr/etc/shrc (kept on the data disk) or
+# ~/.shrc; an empty /usr/etc/shrc turns the greeting off.
+which exfetch > /dev/null 2>&1 && exfetch

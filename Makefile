@@ -687,6 +687,16 @@ run-iso: iso $(BUILD)/ovmf_vars.fd $(BUILD)/disks/data.img
 TEST_USB_HUB_FLAGS := -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 \
     -device usb-mouse,bus=xhci.0,port=1.1 -device usb-kbd,bus=xhci.0,port=1.2 \
     -acpitable file=tests/acpi/touchpad.aml
+# The network cards other than the default e1000: virtio-net and RTL8139
+# each boot once (DHCP, ping, a 300 KiB download), then a machine with no
+# card at all, where loopback must still work.
+comma := ,
+.PHONY: test-nics
+test-nics: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
+	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=virtio-net-pci,$(TEST_QEMU))" --out $(BUILD)/test-nics/virtio --only nic_virtio
+	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=rtl8139,$(TEST_QEMU))" --out $(BUILD)/test-nics/rtl8139 --only nic_rtl8139
+	python3 tools/qemu_test.py --qemu "$(subst -nic user$(comma)model=e1000,-nic none,$(TEST_QEMU))" --out $(BUILD)/test-nics/none --only no_nic
+
 .PHONY: test-usb
 test-usb: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_HUB_FLAGS)" --out $(BUILD)/test-usb --only usb,i2c_hid

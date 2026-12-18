@@ -38,7 +38,7 @@ int udp_send(uint16_t sport, uint32_t dst, uint16_t dport, const void *data, uin
     u[0] = sport >> 8, u[1] = sport, u[2] = dport >> 8, u[3] = dport;
     u[4] = ulen >> 8, u[5] = ulen, u[6] = u[7] = 0;
     memcpy(u + 8, data, len);
-    uint16_t c = ip_checksum(u, ulen, ip_pseudo_sum(netif.ip, dst, IP_PROTO_UDP, ulen));
+    uint16_t c = ip_checksum(u, ulen, ip_pseudo_sum(net_source(dst), dst, IP_PROTO_UDP, ulen));
     if (!c) c = 0xFFFF;
     memcpy(u + 6, &c, 2);
     return ip_send(dst, IP_PROTO_UDP, buf, ulen);
@@ -176,13 +176,25 @@ static int udp_shutdown(struct file *f, int how) { return 0; }
 
 static void udp_name(struct file *f, bool peer, uint32_t *ip, uint16_t *port) {
     struct udp_sock *s = f->vn->data;
-    *ip = peer ? s->rip : netif.ip;
+    *ip = peer ? s->rip : s->rport ? net_source(s->rip) : netif.ip;
     *port = peer ? s->rport : s->lport;
+}
+
+int udp_list(char *out, int size) {
+    int n = 0;
+    char l[16], r[16];
+    for (struct udp_sock *s = socks; s && n < size; s = s->next) {
+        net_fmt_ip(l, sizeof(l), s->rport ? net_source(s->rip) : 0);
+        net_fmt_ip(r, sizeof(r), s->rip);
+        n += snprintf(out + n, size - n, "udp   %15s:%-5u %15s:%-5u %s\n", l, s->lport, r, s->rport,
+                      s->rport ? "connected" : "bound");
+    }
+    return n < size ? n : size;
 }
 
 static int udp_error(struct file *f) { return 0; }
 
-static const struct inet_ops udp_inet_ops = {udp_connect, udp_bind, udp_shutdown, udp_name, udp_error};
+static const struct inet_ops udp_inet_ops = {udp_connect, udp_bind, udp_shutdown, udp_name, udp_error, 0, 0};
 
 int udp_socket(struct file **out) {
     struct udp_sock *s = kzalloc(sizeof(*s));

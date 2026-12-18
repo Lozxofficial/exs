@@ -136,6 +136,8 @@ void dhcp_start(void) {
     next_send = 0;
 }
 
+void dhcp_stop(void) { state = D_IDLE; }
+
 void dhcp_tick(void) {
     uint64_t now = timer_ticks();
     if (state == D_BOUND) {

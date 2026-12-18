@@ -10,6 +10,11 @@
 // (Up searches for entries containing what is typed), and the newest matching
 // history entry is suggested in grey; Right or End accepts it. History is
 // kept in $HOME/.sh_history.
+//
+// Before its first prompt an interactive shell runs a startup file, like
+// fish's config: the first of $HOME/.shrc, /usr/etc/shrc (on the data disk,
+// so it lasts) and /etc/shrc that exists. The /etc/shrc exs ships with runs
+// exfetch when it is installed; an empty /usr/etc/shrc turns that off.
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -766,6 +771,22 @@ static void run_file(FILE *in) {
     while (read_line(in, line, sizeof(line)) >= 0) run_line(line);
 }
 
+// Runs the first startup file there is (see the top of this file).
+static void run_startup(void) {
+    const char *home = getenv("HOME");
+    char user_rc[256];
+    snprintf(user_rc, sizeof(user_rc), "%s/.shrc", home && *home && strcmp(home, "/") ? home : "");
+    const char *files[] = {user_rc, "/usr/etc/shrc", "/etc/shrc"};
+    for (int i = 0; i < 3; i++) {
+        FILE *f = fopen(files[i], "r");
+        if (!f) continue;
+        run_file(f);
+        fclose(f);
+        break;
+    }
+    last_status = 0; // a startup file that ends in a failed test leaves the prompt as it was
+}
+
 int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "-c")) {
         run_line(argv[2]);
@@ -790,6 +811,7 @@ int main(int argc, char **argv) {
         job_control = setpgid(0, 0) == 0;
         signal(SIGINT, SIG_IGN);
         signal(SIGQUIT, SIG_IGN);
+        run_startup();
     }
     for (;;) {
         if (!getcwd(cwd, sizeof(cwd))) strcpy(cwd, "?");
