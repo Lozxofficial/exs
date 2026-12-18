@@ -1,0 +1,12 @@
+# Only the sources the package build needs go into the Docker build.
+.git
+build
+cov
+docs
+kotlin/**/.gradle
+kotlin/**/build
+kotlin/.kotlin
+**/__pycache__
+local.conf
+Dockerfile
+.dockerignore

@@ -65,6 +65,7 @@ missing:
 | Windows test programs built with MinGW | `mingw-w64-gcc` (Arch) or `gcc-mingw-w64-x86-64` (Debian/Ubuntu) |
 | Linux compatibility tests | a statically linked `busybox` (`busybox-static` on Debian/Ubuntu) |
 | `make iso` | `xorriso` (`libisoburn` on Arch) |
+| `make docker` | Docker (or Podman: `make docker DOCKER=podman`) |
 
 ## Using exs
 
@@ -349,6 +350,25 @@ pkg publish greet-1.0.pkg    # token from $PKG_TOKEN or /etc/pkg/token
 
 The **Package Maker** app does the same in a window.
 
+### The package server in Docker
+
+The `Dockerfile` builds the bundled packages and packs them with the server
+into one small image, for running a repository on a server or NAS:
+
+```sh
+make docker                         # or: docker build -t exs-pkgserver .
+docker run -d --name exs-pkgserver --restart unless-stopped \
+    -p 8080:8080 -v exs-repo:/repo -e EXS_PKG_TOKEN=secret exs-pkgserver
+```
+
+Packages live in the `/repo` volume. On start the bundled ones are copied in
+where they're missing, so what you publish survives restarts and image
+updates (`-e EXS_PKG_SEED=0` serves only what you publish). Leave out
+`EXS_PKG_TOKEN` for a read-only repository. `make docker-run PKG_TOKEN=secret`
+builds and starts it in the foreground; `make docker DOCKER_JAVA=0` skips the
+JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
+`http://192.168.1.20:8080`.
+
 ### Bundled packages
 
 | Package | What it is |
@@ -481,6 +501,7 @@ them.
 | `make run-iso` | boot `exs.iso` in QEMU as a CD on UEFI |
 | `make run-bios` | boot `exs.iso` in QEMU as a USB stick on SeaBIOS, through the exs BIOS loader |
 | `make serve` | the package server for `make run` |
+| `make docker` | the package server as a Docker image; `make docker-run` starts it |
 | `make config` | show the `/etc` files `exs.conf` produces |
 | `make kotlin` | build the Kotlin programs |
 | `make clean` | remove `build/` |
