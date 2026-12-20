@@ -4,7 +4,8 @@
 void devices_init(void);
 // Feeds one typed character into the console's line editor (interrupt context).
 void tty_input(char c);
-enum tty_key { KEY_UP_T, KEY_DOWN_T, KEY_LEFT_T, KEY_RIGHT_T, KEY_HOME_T, KEY_END_T, KEY_DELETE_T };
+enum tty_key { KEY_UP_T, KEY_DOWN_T, KEY_LEFT_T, KEY_RIGHT_T, KEY_HOME_T, KEY_END_T, KEY_DELETE_T,
+               KEY_PAGEUP_T, KEY_PAGEDOWN_T, KEY_INSERT_T };
 // A key without an ASCII code (arrows etc.); delivered only in raw mode.
 void tty_input_key(enum tty_key key);
 struct vnode;

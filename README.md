@@ -102,6 +102,7 @@ The base system in `/bin` has:
   `touch`, `find`, `du`, `stat`, `realpath`, `basename`, `dirname`
 - **Text:** `head`, `tail`, `tac`, `wc`, `sort`, `uniq`, `tr`, `cut`, `nl`,
   `rev`, `tee`, `diff`, `cmp`, `sha256sum`, `base64`
+- **Editing:** `nano`
 - **Shell helpers:** `echo`, `printf`, `seq`, `yes`, `expr`, `test`,
   `xargs`, `which`, `env`, `sleep`, `clear`, `true`, `false`
 - **System:** `ps`, `kill`, `free`, `uptime`, `uname`, `date`, `hostname`,
@@ -117,6 +118,32 @@ labelled `EXSDATA` is mounted as `/usr`, where packages and settings are kept.
 `cat /proc/input`, `cat /proc/power`, `cat /dev/net`, `cat /proc/sockets` and
 `cat /dev/cmdline` show what exs found on the machine, and `dmesg` the
 kernel's messages.
+
+### Editing text: `nano`
+
+`nano file` edits a file right in the terminal, on the text console as well
+as in the desktop Terminal. It works like GNU nano, with the same keys shown
+in the two help lines at the bottom (`^` is Ctrl, `M-` is Alt, or Esc then
+the key):
+
+| Keys | |
+|---|---|
+| `^O` / `^S` | write the file (`^O` asks for the name) |
+| `^X` | exit, asking first if there are unsaved changes |
+| `^W`, `M-W`, `M-Q` | search, then the next or previous match |
+| `^\` (or `M-R`) | search and replace, one match at a time or all |
+| `^K` / `^U` | cut the line (several `^K` in a row cut several) / paste |
+| `M-A`, `M-6` | set the mark to cut or copy a region |
+| `M-U` / `M-E` | undo / redo |
+| `^_` (or `M-G`) | go to a line, or `LINE,COLUMN` |
+| `^C` | where the cursor is |
+| `^G` | all the keys |
+
+`nano +LINE file` starts at a line, `-l` shows line numbers (`M-N` toggles
+them), `-v` opens a file read only and `-x` hides the help lines. Files with
+Windows line endings are kept that way.
+
+![nano in the desktop Terminal](docs/screenshots/nano.png)
 
 ### Disks: `lsblk` and `clone`
 
@@ -511,7 +538,7 @@ Tests:
 | Command | What it tests |
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `disk_clone`, `lsblk`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `disk_clone`, `lsblk`, `nano`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |

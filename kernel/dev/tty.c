@@ -169,6 +169,7 @@ void tty_input(char c) {
 static const char *const key_seq[] = {
     [KEY_UP_T] = "\033[A",   [KEY_DOWN_T] = "\033[B", [KEY_RIGHT_T] = "\033[C",     [KEY_LEFT_T] = "\033[D",
     [KEY_HOME_T] = "\033[H", [KEY_END_T] = "\033[F",  [KEY_DELETE_T] = "\033[3~",
+    [KEY_PAGEUP_T] = "\033[5~", [KEY_PAGEDOWN_T] = "\033[6~", [KEY_INSERT_T] = "\033[2~",
 };
 
 // Keys without an ASCII code arrive as the VT100 sequences terminals send.

@@ -590,6 +590,20 @@ tests = ["lsblk shows a header with the columns", "lsblk shows each disk with it
          "lsblk -f shows the filesystem of a partition", "lsblk -b -d shows a disk alone, size in bytes",
          "lsblk refuses a name that is not a disk"]
 
+[[req]]
+id = "HLR-CMD-009"
+title = "Text editor in the terminal"
+text = """exs shall provide nano, a full-screen text editor for the terminal with GNU nano's keys: it
+shall open new and existing files, write them (^O, ^S), search (^W), replace (^\\), go to a line
+(^_), cut and paste lines (^K, ^U), undo (M-U), and ask before leaving with unsaved changes. The
+text console shall send the keys it needs: Ctrl with \\ _ ^ ], Alt as an Esc prefix, and Page Up,
+Page Down and Insert as VT100 sequences."""
+kind = "functional"
+tests = ["nano opens a new file", "nano writes the file with ^O", "a file written by nano holds the typed text",
+         "nano reads an existing file", "nano finds text with ^W", "nano replaces text with ^\\",
+         "nano goes to a line with ^_", "nano cuts and pastes lines with ^K and ^U",
+         "nano undoes typing with M-U", "nano asks before leaving unsaved changes"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

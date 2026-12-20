@@ -53,6 +53,9 @@ static uint16_t key_char(int code) {
     if (caps && c >= 'a' && c <= 'z') c -= 32;
     else if (caps && c >= 'A' && c <= 'Z') c += 32;
     if ((lctrl || rctrl) && ((c | 32) >= 'a' && (c | 32) <= 'z')) c = (c | 32) - 'a' + 1; // ^A..^Z
+    else if ((lctrl || rctrl) && c >= '[' && c <= '_') c &= 0x1F;     // ^[ ^\ ^] ^^ ^_
+    else if ((lctrl || rctrl) && c == '/') c = 0x1F;                    // Ctrl+/ is ^_, as in xterm
+    else if ((lctrl || rctrl) && c == '6') c = 0x1E;                    // Ctrl+6 is ^^
     return (uint8_t)c;
 }
 
@@ -65,7 +68,11 @@ static void to_terminal(int code, uint16_t ch) {
     case KEY_HOME: tty_input_key(KEY_HOME_T); return;
     case KEY_END: tty_input_key(KEY_END_T); return;
     case KEY_DELETE: tty_input_key(KEY_DELETE_T); return;
+    case KEY_PAGEUP: tty_input_key(KEY_PAGEUP_T); return;
+    case KEY_PAGEDOWN: tty_input_key(KEY_PAGEDOWN_T); return;
+    case KEY_INSERT: tty_input_key(KEY_INSERT_T); return;
     }
+    if (ch && (lalt || ralt)) tty_input(0x1B); // Alt+key sends ESC first, like xterm's metaSendsEscape
     if (ch) tty_input((char)ch);
 }
 
