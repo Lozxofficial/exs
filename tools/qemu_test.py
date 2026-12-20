@@ -930,6 +930,60 @@ def interrupt(m, out, passed):
     m.run([("echo status $?\n", "\nstatus 130\n", "Ctrl+C interrupts the running program, not the shell")], passed)
 
 
+def nano(m, out, passed):
+    """nano, the full-screen editor, on the text console: its keys arrive as the
+    control characters and escape sequences the console makes of them."""
+    f = "/mnt/nvme0/nano.txt"
+    m.run([(f"rm {f}\n", None, None)], passed)  # left over from an earlier run (the disk is kept)
+
+    def step(label, expect, *actions, timeout=10):
+        m.current = label
+        for a in actions:
+            if isinstance(a, tuple):
+                m.keys(*a)
+            else:
+                m.qmp.type(a)
+            time.sleep(0.2)
+        m.pos = wait_for(m.log, expect, m.pos, timeout)
+        if label:
+            passed.append(label)
+
+    step("nano opens a new file", "[ New File ]", f"nano {f}\n")
+    step(None, "second line", "hello from nano\nsecond line")
+    step(None, "File Name to Write: " + f, ("ctrl", "o"))
+    step("nano writes the file with ^O", "[ Wrote 2 lines ]", "\n")
+    step(None, "$ ", ("ctrl", "x"))
+    m.run([(f"cat {f}\n", "\nhello from nano\nsecond line\n", "a file written by nano holds the typed text")], passed)
+
+    step("nano reads an existing file", "[ Read 2 lines ]", f"nano {f}\n")
+    step(None, "Search: ", ("ctrl", "w"))
+    step(None, "line 2/3", "second\n", ("ctrl", "c"))
+    step("nano finds text with ^W", "col 1/12")
+    step(None, "second line", ("ctrl", "k"), "{up}", ("ctrl", "u"))  # ^K cuts the line, ^U pastes it above
+    step(None, "Search (to replace) [second]: ", ("ctrl", "backslash"))
+    step(None, "Replace with: ", "hello\n")
+    step(None, "Replace this instance?", "goodbye\n")
+    step("nano replaces text with ^\\", "[ Replaced 1 occurrence ]", "a")
+    step(None, "Enter line number, column number: ", ("ctrl", "shift", "minus"))
+    step("nano goes to a line with ^_", "line 3/3", "3\n", ("ctrl", "c"))
+    step(None, "[ Wrote 2 lines ]", ("ctrl", "s"))
+    step(None, "$ ", ("ctrl", "x"))
+    m.run([(f"cat {f}\n", "\nsecond line\ngoodbye from nano\n", "nano cuts and pastes lines with ^K and ^U")],
+          passed)
+
+    step(None, "[ Read 2 lines ]", f"nano {f}\n")
+    step(None, "zzz", "zzz")
+    step("nano undoes typing with M-U", "[ Undid an action ]", ("alt", "u"))
+    # undone back to the saved text: ^X leaves without asking
+    step(None, "$ ", ("ctrl", "x"))
+    m.run([(f"cat {f}\n", "\nsecond line\ngoodbye from nano\n", None)], passed)
+    step(None, "[ Read 2 lines ]", f"nano {f}\n")
+    step(None, "Save modified buffer?", "lost", ("ctrl", "x"))
+    step("nano asks before leaving unsaved changes", "$ ", "n")
+    m.run([(f"cat {f}\n", "\nsecond line\ngoodbye from nano\n", None),
+           (f"rm {f}\n", None, None)], passed)
+
+
 def linux(m, out, passed, linux_dir):
     """The unmodified Linux programs tools/linuxbins.py could provide."""
     have = set(os.listdir(linux_dir)) if linux_dir and os.path.isdir(linux_dir) else set()
@@ -1657,6 +1711,8 @@ def main():
                     config_static(m, args.out, passed, args.bins)
                 elif g == "interrupt":
                     interrupt(m, args.out, passed)
+                elif g == "nano":
+                    nano(m, args.out, passed)
                 elif g == "linux":
                     linux(m, args.out, passed, args.linux)
                 elif g == "compat":
@@ -1678,6 +1734,7 @@ def main():
         passed.append("boots to the shell prompt")
         m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
+        nano(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
         compat(m, args.out, passed, args.windows, args.linux)
         network(m, args.out, passed, args.bins)
