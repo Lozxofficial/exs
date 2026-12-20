@@ -984,6 +984,53 @@ def nano(m, out, passed):
            (f"rm {f}\n", None, None)], passed)
 
 
+def ide(m, out, passed):
+    """The IDE on the desktop: it opens a project with a file in the editor,
+    Run (F5) saves the edited script and runs it, Build (Ctrl+B) runs build.sh,
+    F8 goes to the file:line an error in the output names, Ctrl+/ comments a
+    line out, and find and replace changes text. The files are checked from
+    the shell afterwards."""
+    d = "/idetest"
+    m.run([(f"rm -r {d}; mkdir -p {d}/src\n", None, None),
+           (f"printf 'echo hello from the ide > {d}/ran.txt\\n' > {d}/hello.sh\n", None, None),
+           (f"printf 'echo building\\necho src/main.c:3: error: a made-up error\\ncat nothere.c\\n' > {d}/build.sh\n",
+            None, None),
+           (f"printf '#include <stdio.h>\\n\\nint main(void) {{\\n    return 0;\\n}}\\n' > {d}/src/main.c\n",
+            None, None)], passed)
+
+    def step(label, expect, *actions, timeout=15):
+        m.current = label or expect
+        for a in actions:
+            if isinstance(a, tuple):
+                m.keys(*a)
+            else:
+                m.qmp.type(a)
+            time.sleep(0.3)
+        m.pos = wait_for(m.log, expect, m.pos, timeout)
+        if label:
+            passed.append(label)
+
+    step(None, f"ide: opened {d}/hello.sh", f"exsd 'ide {d}/hello.sh'\n", timeout=60)
+    step("the IDE opens a project with a file in the editor", f"ide: ready {d}")
+    time.sleep(1)
+    step(None, "ide: run started: sh 'hello.sh'", ("ctrl", "end"), f"\necho second line >> {d}/ran.txt", ("f5",))
+    step("Run (F5) saves the file and runs the script", "ide: run finished 0")
+    step(None, "ide: build started: sh build.sh", ("ctrl", "b"))
+    step("Build (Ctrl+B) runs the project's build.sh and tells how it ended", "ide: build finished 1")
+    step(None, f"ide: opened {d}/src/main.c", ("f8",))
+    step("F8 opens the file and line that an error in the output names", "ide: goto main.c:3")
+    step("Ctrl+/ comments out a line", f"ide: saved {d}/src/main.c", ("ctrl", "slash"), ("ctrl", "s"))
+    step(None, "ide: replaced 1", ("ctrl", "h"), "0;", ("tab",), ("tab",), ("tab",), "1;", ("ret",))
+    step("the IDE finds and replaces text", f"ide: saved {d}/src/main.c", ("esc",), ("ctrl", "s"))
+    time.sleep(1)
+    m.screenshot(out, "ide")
+    m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
+    m.pos = wait_for(m.log, "$ ", m.pos)
+    m.run([(f"cat {d}/ran.txt\n", "\nhello from the ide\nsecond line\n", "a script run from the IDE holds the typed line"),
+           (f"cat {d}/src/main.c\n", "\n// int main(void) {\n    return 1;\n", None),
+           (f"rm -r {d}\n", None, None)], passed)
+
+
 def linux(m, out, passed, linux_dir):
     """The unmodified Linux programs tools/linuxbins.py could provide."""
     have = set(os.listdir(linux_dir)) if linux_dir and os.path.isdir(linux_dir) else set()
@@ -1713,6 +1760,8 @@ def main():
                     interrupt(m, args.out, passed)
                 elif g == "nano":
                     nano(m, args.out, passed)
+                elif g == "ide":
+                    ide(m, args.out, passed)
                 elif g == "linux":
                     linux(m, args.out, passed, args.linux)
                 elif g == "compat":
@@ -1740,6 +1789,7 @@ def main():
         network(m, args.out, passed, args.bins)
         network_tools(m, args.out, passed)
         publishing(m, args.out, passed, args.bins)
+        ide(m, args.out, passed)
         desktop(m, args.out, passed)
         if args.kotlin:
             m.run(KOTLIN, passed)

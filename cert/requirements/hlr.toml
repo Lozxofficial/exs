@@ -1111,6 +1111,21 @@ that can't be removed, and remove nothing. Files, asked to delete or rename some
 kind = "robustness"
 tests = ["pkg says that a built-in app can't be removed", "Files says that a built-in app can't be deleted"]
 
+[[req]]
+id = "HLR-APPS-004"
+title = "IDE"
+text = """The IDE desktop app shall open a folder as a project, show its files in a tree and open
+them in tabs of a code editor with syntax highlighting and line numbers. Run (F5) shall save
+the open files and run the project's run command or the open file, Build (Ctrl+B) shall run
+the project's build command or build.sh, both in the project folder with their output in a
+panel, and F8 shall open the file and line that an output line names. The editor shall comment
+lines out (Ctrl+/) and find and replace text."""
+kind = "functional"
+tests = ["the IDE opens a project with a file in the editor", "Run (F5) saves the file and runs the script",
+         "Build (Ctrl+B) runs the project's build.sh and tells how it ended",
+         "F8 opens the file and line that an error in the output names", "Ctrl+/ comments out a line",
+         "the IDE finds and replaces text", "a script run from the IDE holds the typed line"]
+
 # --- Kotlin ------------------------------------------------------------------
 
 [[req]]
