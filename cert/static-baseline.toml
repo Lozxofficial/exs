@@ -277,3 +277,10 @@ file = "kernel/proc/syscall.c"
 function = "sys_symlinkat"
 max_bytes = 2304
 reason = "two PATH_MAX path buffers (target and link); a system call entry point"
+
+[[finding]]
+file = "desktop/apps/ide.c"
+function = "index_lines"
+checker = "core.UndefinedBinaryOperatorResult"
+status = "false-positive"
+reason = "the text is filled by read() and memcpy/memmove in raw_replace(), which the analyzer does not model under -fno-builtin; len never passes what was written"

@@ -11,7 +11,7 @@ hardware.
 - [Highlights](#highlights)
 - [Quick start](#quick-start)
 - [Using exs](#using-exs): shell, commands, disks, power, safe mode
-- [The desktop](#the-desktop)
+- [The desktop](#the-desktop): windows, apps, the IDE
 - [Packages](#packages): `pkg`, the package server, the bundled packages
 - [Running other programs](#running-other-programs): Linux, Windows, Java, Kotlin
 - [Building and testing](#building-and-testing)
@@ -30,7 +30,7 @@ hardware.
 | **Input** | USB keyboards and mice on xHCI, also behind USB 2 hubs and hot plugged; PS/2 keyboard, mouse and touchpad; I2C (HID over I2C) laptop touchpads. |
 | **Network** | IPv4 on Intel e1000/e1000e (including I217/I219), virtio-net, RTL8139 and RTL8168/8111 cards, plus loopback: DHCP or a static address, DNS, TCP (connecting and listening), UDP and ping sockets; `ping`, `ifconfig`, `netstat`, `wget`, `nslookup` and `nc`. |
 | **Userland** | Its own libc with pthreads, a fish-style shell, over 60 commands. |
-| **Desktop** | `exsd`, a compositing window server and window manager, the `exsui` toolkit and a dozen built-in apps. |
+| **Desktop** | `exsd`, a compositing window server and window manager, the `exsui` toolkit and a dozen built-in apps, among them an IDE that builds and runs projects. |
 | **Packages** | `pkg` with dependencies, checksums and HTTP repositories, plus a package server you can publish to. |
 | **Compatibility** | Unmodified Linux programs (static and dynamic), 64-bit Windows console programs (`exwin`), Java 8 to 25. |
 | **Verification** | Host unit tests, an automated QEMU boot test, MC/DC coverage and DO-178C-style traceability. |
@@ -308,7 +308,7 @@ wallpaper aurora               # back to a built-in gradient
 | ![Settings](docs/screenshots/settings.png) | ![A picture as the wallpaper](docs/screenshots/settings-picture.png) |
 
 **Built-in apps** live in `/apps`, which the kernel protects from being
-changed or removed: Terminal, Files, Text Editor, System Monitor, Settings,
+changed or removed: Terminal, Files, Text Editor, IDE, System Monitor, Settings,
 Software (a front end for `pkg`), Welcome, Clock, Calendar, Paint, Mines,
 Package Maker and Widget Gallery in C, and Calculator in Kotlin (after `make kotlin`).
 
@@ -322,6 +322,47 @@ protocol is in `ui/include/exs_wire.h`). Apps are built on **exsui**
 (`ui/`), a toolkit with layout boxes, buttons, text boxes, a multi-line
 editor, lists, canvases and dialogs, with anti-aliased Inter and DejaVu Sans
 Mono text.
+
+### The IDE
+
+**IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
+projects. A project is a folder: its files are in a tree on the left and open
+in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
+Makefiles, Markdown, JSON and config files, line numbers, bracket matching,
+auto-indent and undo. Given a file, it opens the nearest folder above it with
+a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
+
+**Build** (Ctrl+B) runs the project's build command and **Run** (F5) its run
+command, in the project folder, after saving every open file. Their output
+goes to the panel below the editor; F8, Enter or a double click on a
+`file:line` in it opens that file at that line. The commands come from the
+project's `.ide` file (the gear button writes it):
+
+```
+build = sh scripts/build.sh
+run = sh run.sh
+```
+
+Without one, Build runs `build.sh` and Run runs `run.sh`, else the file in the
+editor: a shell script with `sh`, a `.class`, `.java` (its compiled class) or
+`.jar` with `java`, and a program as it is. exs has no C compiler yet, so C
+code is edited here and built elsewhere.
+
+| Keys | |
+|---|---|
+| Ctrl+S, Ctrl+Shift+S | save, save all |
+| Ctrl+N, Ctrl+O | new file, open a folder |
+| Ctrl+W, Ctrl+Tab, Ctrl+Page Up/Down | close a tab, switch tabs |
+| Ctrl+F, Ctrl+H, F3 | find, replace, find next |
+| Ctrl+G | go to a line (`line:column`) |
+| Ctrl+/ | comment lines out or back in |
+| Ctrl+D, Ctrl+Shift+K, Alt+Up/Down | duplicate, delete, move lines |
+| Tab, Shift+Tab | indent, unindent (the selected lines) |
+| Ctrl+B, F5, Shift+F5 | build, run, stop |
+| F8, Shift+F8 | next, previous `file:line` in the output |
+| Ctrl+J, Ctrl+E | show or hide the output, go to the file tree |
+
+![The IDE running a project](docs/screenshots/ide.png)
 
 ## Packages
 
@@ -538,7 +579,7 @@ Tests:
 | Command | What it tests |
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `disk_clone`, `lsblk`, `nano`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `disk_clone`, `lsblk`, `nano`, `ide`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |

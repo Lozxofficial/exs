@@ -17,5 +17,6 @@ System Monitor|monitor|System|CPU, memory and running programs
 Software|software|System|Install, update and remove packages
 Settings|settings|System|Wallpaper, windows, keyboard, mouse and time zone
 Welcome|welcome|System|Getting started: updates, software, settings and keys
+IDE|ide|Development|Write, build and run code: a folder tree, tabs and highlighting
 Package Maker|pkgmaker|Development|Build packages and publish them
 Widget Gallery|gallery|Development|Every exsui widget in one window
