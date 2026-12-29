@@ -40,6 +40,7 @@ struct Sym {
     Expr *equ;         // .set / .equ / =
     int bind, type, vis;
     int is_section, temp, busy, used, declared;
+    int placed; // layout has given it a value at least once
     int64_t size;
     int common;
     int64_t comm_size, comm_align;
@@ -907,9 +908,29 @@ static void comm_directive(Asm *a, int local, const char *s, const char *e) {
     if (sym->bind == B_LOCAL) sym->bind = B_GLOBAL;
 }
 
+// "." in a .set means here, where it's written, not where the symbol is used:
+// put a label here and use that instead.
+static void pin_dot(Asm *a, Expr *x, Sym **here) {
+    if (!x) return;
+    if (x->op == E_DOT) {
+        if (!*here) {
+            char name[48];
+            snprintf(name, sizeof(name), ".L\001dot%d", a->nst);
+            *here = sym_get(a, name);
+            define_label(a, *here);
+        }
+        x->op = E_SYM, x->sym = *here;
+        return;
+    }
+    pin_dot(a, x->l, here);
+    pin_dot(a, x->r, here);
+}
+
 static void set_directive(Asm *a, Sym *s, const char *e0, const char *e1) {
     Expr *x = as_parse_expr(a, e0, e1);
     if (!s || !x) return;
+    Sym *here = NULL;
+    pin_dot(a, x, &here);
     if (s->sect >= 0) return as_error(a, "%s is already a label", s->name);
     if (s->equ && as_expr_is_const(a, x)) { // .set n, n+1: take the value now
         Val v = as_eval(a, x);
@@ -1209,7 +1230,8 @@ static int64_t stmt_size(Asm *a, Stmt *st, int64_t off, int *changed) {
             Val v = enc.fix[0].v;
             Sym *t = v.sym;
             int local = t && !v.minus && is_label(t) && t->sect == st->sect && t->bind != B_WEAK;
-            int64_t disp = local ? t->value + v.off - (off + enc.len) : 0;
+            // a label not reached yet in the first pass: assume near, the next pass checks
+            int64_t disp = local && t->placed ? t->value + v.off - (off + enc.len) : 0;
             if (!local || disp < -128 || disp > 127) {
                 st->longj = 1;
                 *changed = 1;
@@ -1255,6 +1277,7 @@ static void layout(Asm *a) {
             if (st->kind == ST_LABEL) {
                 if (st->sym->value != off) changed = 1;
                 st->sym->value = off;
+                st->sym->placed = 1;
             }
             int64_t size = stmt_size(a, st, off, &changed);
             if (st->size != size) changed = 1;
@@ -1273,7 +1296,7 @@ enum {
     R_X86_64_32 = 10, R_X86_64_32S = 11, R_X86_64_16 = 12, R_X86_64_PC16 = 13, R_X86_64_8 = 14,
     R_X86_64_PC8 = 15, R_X86_64_DTPOFF64 = 17, R_X86_64_TPOFF64 = 18, R_X86_64_TLSGD = 19,
     R_X86_64_TLSLD = 20, R_X86_64_DTPOFF32 = 21, R_X86_64_GOTTPOFF = 22, R_X86_64_TPOFF32 = 23,
-    R_X86_64_PC64 = 24,
+    R_X86_64_PC64 = 24, R_X86_64_GOTPCRELX = 41, R_X86_64_REX_GOTPCRELX = 42,
 };
 
 static int is_tls_reloc(int t) {
@@ -1315,7 +1338,9 @@ static int value_fits(int64_t v, int size, int kind) {
 
 // Fills in a value of `size` bytes at `at`, which is offset `off` of section
 // `sect`; insn_end is the offset just after its instruction (for FIX_PC).
-static void fixup(Asm *a, int sect, int64_t off, uint8_t *at, int size, int kind, int branch, Val v, int64_t insn_end) {
+// rex: whether the instruction has a REX prefix (-1: not an instruction).
+static void fixup(Asm *a, int sect, int64_t off, uint8_t *at, int size, int kind, int branch, Val v, int64_t insn_end,
+                  int rex) {
     memset(at, 0, (size_t)size);
     if (!v.sym && !v.minus) {
         if (kind == FIX_PC) return as_error(a, "can't jump to a plain number");
@@ -1333,8 +1358,10 @@ static void fixup(Asm *a, int sect, int64_t off, uint8_t *at, int size, int kind
         return;
     }
     Sym *s = v.sym;
-    if (kind == FIX_PC && is_label(s) && s->sect == sect && s->bind != B_WEAK && (v.mod == MOD_NONE || v.mod == MOD_PLT) &&
-        (s->bind == B_LOCAL || branch)) { // to a label in this section: known now
+    // to a label in this section: known now. Like GNU as, calls and address loads
+    // keep a relocation for a global label (another file may replace it), jumps don't.
+    if (kind == FIX_PC && is_label(s) && s->sect == sect && v.mod == MOD_NONE &&
+        (s->bind == B_LOCAL || (branch == 2 && s->bind == B_GLOBAL))) {
         int64_t d = s->value + v.off - insn_end;
         if (!value_fits(d, size, FIX_PC)) return as_error(a, "jump target out of range");
         put_bytes(at, d, size);
@@ -1344,7 +1371,9 @@ static void fixup(Asm *a, int sect, int64_t off, uint8_t *at, int size, int kind
     int64_t addend = v.off;
     if (kind == FIX_PC) addend -= insn_end - off;
     switch (v.mod) {
-    case MOD_GOTPCREL: type = R_X86_64_GOTPCREL; break;
+    case MOD_GOTPCREL: // the relaxable forms, as GNU as writes them: REX_GOTPCRELX after a REX prefix
+        type = kind == FIX_PC && rex >= 0 ? (rex ? R_X86_64_REX_GOTPCRELX : R_X86_64_GOTPCRELX) : R_X86_64_GOTPCREL;
+        break;
     case MOD_GOTTPOFF: type = R_X86_64_GOTTPOFF; break;
     case MOD_TLSGD: type = R_X86_64_TLSGD; break;
     case MOD_TLSLD: type = R_X86_64_TLSLD; break;
@@ -1365,6 +1394,7 @@ static void fixup(Asm *a, int sect, int64_t off, uint8_t *at, int size, int kind
     int need4 = type == R_X86_64_PLT32 || type == R_X86_64_GOTPCREL || type == R_X86_64_GOTTPOFF ||
                 type == R_X86_64_TLSGD || type == R_X86_64_TLSLD || type == R_X86_64_GOT32;
     if (need4 && size != 4) return as_error(a, "this relocation needs 4 bytes");
+    if (v.mod == MOD_GOTPCREL || v.mod == MOD_GOT) sym_get(a, "_GLOBAL_OFFSET_TABLE_")->used = 1;
     add_reloc(a, sect, off, type, s, addend);
 }
 
@@ -1398,13 +1428,13 @@ static void emit_all(Asm *a) {
             memcpy(at, enc.b, (size_t)enc.len);
             for (int k = 0; k < enc.nfix; k++)
                 fixup(a, st->sect, st->off + enc.fix[k].pos, at + enc.fix[k].pos, enc.fix[k].size, enc.fix[k].kind,
-                      enc.fix[k].branch, enc.fix[k].v, st->off + enc.len);
+                      enc.fix[k].branch, enc.fix[k].v, st->off + enc.len, enc.rex);
             break;
         }
         case ST_DATA:
             for (int k = 0; k < st->nev; k++)
                 fixup(a, st->sect, st->off + (int64_t)k * st->width, at + (int64_t)k * st->width, st->width, FIX_ABS,
-                      0, as_eval(a, st->ev[k]), 0);
+                      0, as_eval(a, st->ev[k]), 0, -1);
             break;
         case ST_FLOAT:
             for (int k = 0; k < st->nev; k++) {
@@ -1573,6 +1603,7 @@ static int write_object(Asm *a, unsigned char **out, size_t *outlen) {
             if (!global && s->temp) continue;
             int shndx;
             int64_t value = sym_value(a, s, &shndx);
+            if (is_label(s) && (a->sects[s->sect].flags & SHF_TLS)) s->type = 6; // STT_TLS, as GNU as does
             sym_entry(&syms, buf_str(&strs, s->name), s->bind == B_WEAK ? 2 : global, s->type, s->vis, (uint16_t)shndx,
                       (uint64_t)value, s->common ? (uint64_t)s->comm_size : (uint64_t)s->size);
             s->elf_index = nsym++;

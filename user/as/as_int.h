@@ -32,7 +32,7 @@ enum {
 
 typedef struct {
     int pos, size, kind;
-    int branch; // a call/jmp/jcc target: PLT32 when it goes to another file
+    int branch; // a branch target: 1 call, 2 jmp/jcc (PLT32 when it goes to another file)
     Val v;
 } Fix;
 
@@ -42,6 +42,7 @@ typedef struct {
     Fix fix[3];
     int nfix;
     int relaxable; // a jmp/jcc whose short (rel8) form this is, or could be
+    int rex;       // it has a REX prefix
 } Enc;
 
 // --- given by as.c ---

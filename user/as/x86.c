@@ -515,7 +515,7 @@ static int emit(Ctx *c, struct form *f) {
         rex |= 1;
     if (f->plus && f->plus->num >= 8) rex |= 1;
     if (high && (rex || need40)) return as_error(c->a, "can't use %%ah, %%bh, %%ch or %%dh here"), -1;
-    if (rex || need40) put(c, (uint8_t)(0x40 | rex));
+    if (rex || need40) put(c, (uint8_t)(0x40 | rex)), c->o->rex = 1;
     for (int i = 0; i < f->nopc; i++)
         put(c, (uint8_t)(f->opc[i] + (i == f->nopc - 1 && f->plus ? (f->plus->num & 7) : 0)));
     if (f->regf >= 0) {
@@ -528,9 +528,13 @@ static int emit(Ctx *c, struct form *f) {
             int sym = d.sym || d.minus;
             if (mem->base == RIP) {
                 put(c, (uint8_t)(reg << 3 | 5));
-                if (c->o->nfix == 3) return as_error(c->a, "instruction too complex"), -1;
-                c->o->fix[c->o->nfix++] = (Fix){c->o->len, 4, FIX_PC, 0, d};
-                put_le(c, 0, 4);
+                if (!sym) { // a plain number: the distance itself
+                    if (put_val(c, d, 4, FIX_ABS_S)) return -1;
+                } else {
+                    if (c->o->nfix == 3) return as_error(c->a, "instruction too complex"), -1;
+                    c->o->fix[c->o->nfix++] = (Fix){c->o->len, 4, FIX_PC, 0, d};
+                    put_le(c, 0, 4);
+                }
             } else if (mem->base < 0 && mem->index < 0) {
                 put(c, (uint8_t)(reg << 3 | 4));
                 put(c, 0x25);
@@ -818,6 +822,14 @@ static int imm_fits8(Ctx *c, Op *o, int sz) {
     return fits8(x);
 }
 
+// The short imm8 form: the value cut to the operation size, as a byte.
+static void imm8_form(Ctx *c, struct form *f, Op *o, int sz) {
+    int64_t x = as_eval(c->a, o->e).off;
+    if (sz == 2) x = (int16_t)x;
+    else if (sz == 4) x = (int32_t)x;
+    f->imm = 1, f->immop = NULL, f->immval = x, f->immkind = FIX_ABS_S;
+}
+
 static int enc_sse_rm(Ctx *c, int mand, int op, int op3, Op *reg, Op *rm, int size) {
     struct form f = F();
     f.mand = mand;
@@ -851,7 +863,7 @@ static int encode(Ctx *c) {
             } else if (sz == 1) {
                 opc1(&f, 0x80), f.regf = m->a, f.rm = o0, f.imm = 1;
             } else if (imm_fits8(c, o1, sz)) {
-                opc1(&f, 0x83), f.regf = m->a, f.rm = o0, f.imm = 1, f.immkind = FIX_ABS_S;
+                opc1(&f, 0x83), f.regf = m->a, f.rm = o0, imm8_form(c, &f, o1, sz);
             } else if (is_gpr(o0) && o0->num == 0) {
                 opc1(&f, 0x05 + 8 * m->a), f.imm = imm_size(sz);
             } else {
@@ -885,6 +897,7 @@ static int encode(Ctx *c) {
         return bad(c);
 
     case F_MOV:
+    mov:
         if (!nops_ok(c, 2, 2)) return -1;
         if (is_xmm(o0) || is_xmm(o1)) goto movdq;
         if (!need_size(c, sz) || !check_regs(c, sz, 0, 1)) return -1;
@@ -954,7 +967,7 @@ static int encode(Ctx *c) {
             if (!is_rm(src) || (imm && imm->kind != OP_IMM)) return bad(c);
             f.regf = o0->num, f.regop = o0, f.rm = src;
             if (!imm) opc2(&f, 0x0F, 0xAF);
-            else if (imm_fits8(c, imm, sz)) opc1(&f, 0x6B), f.imm = 1, f.immop = imm, f.immkind = FIX_ABS_S;
+            else if (imm_fits8(c, imm, sz)) opc1(&f, 0x6B), imm8_form(c, &f, imm, sz);
             else opc1(&f, 0x69), f.imm = imm_size(sz), f.immop = imm, f.immkind = imm_kind(sz);
         }
         return emit(c, &f);
@@ -1152,8 +1165,15 @@ static int encode(Ctx *c) {
         if (o0->kind == OP_MEM && is_xmm(o1)) return enc_sse_rm(c, m->a, m->c, 0, o1, o0, 0);
         return bad(c);
 
-    case F_MOVD:
     case F_MOVQ:
+        if (!is_xmm(o0) && !is_xmm(o1)) { // movq as mov with a q suffix
+            d.m = *lookup("mov"), d.size = 8;
+            m = &d.m;
+            sz = 8;
+            goto mov;
+        }
+        /* fall through */
+    case F_MOVD:
     movdq: {
         if (!nops_ok(c, 2, 2)) return -1;
         int q = m->fam == F_MOVQ || (m->fam == F_MOV && sz == 8) || (is_gpr(o0) && o0->size == 8) || (is_gpr(o1) && o1->size == 8);
@@ -1190,7 +1210,7 @@ int arch_encode(Asm *a, void *insn, int long_branch, Enc *out) {
     out->relaxable = 0;
     if (!rc && c.in->nop == 1 && decode(c.in->mnem, &d) && (d.m.fam == F_JMP || d.m.fam == F_JCC) &&
         is_target(&c.in->op[0]))
-        out->relaxable = 1;
+        out->relaxable = 1, out->fix[0].branch = 2; // 2: a jump, not a call
     return rc;
 }
 
