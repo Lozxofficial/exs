@@ -119,6 +119,12 @@ def die_with_parent():
         pass
 
 
+# the boot disk on exs: sata0p1 on x86, nvme1p1 on ARM (the Makefile says which)
+ESP = os.environ.get("EXS_ESP", "/mnt/sata0p1")
+# the machine exs was built for (uname -m)
+ARCH = os.environ.get("EXS_ARCH", "x86_64")
+
+
 class Machine:
     """One QEMU run: serial log in a file, keyboard through QMP."""
 
@@ -378,7 +384,7 @@ PACKAGES = [
     ("cat /mnt/sata1p1/notes.txt | grep -n GPT\n", "\n1:a file on a GPT partition\n", "grep (from a package) in a pipeline"),
     ("hexdump -n 4 /bin/sh\n", "7f 45 4c 46", "hexdump shows an ELF header"),
     ("pkg -y install exfetch\n", "(1/1) installing exfetch 1.0... done", None),
-    ("exfetch -n | grep '^OS'; exfetch -n | grep '^Packages'\n", "OS: exs 0.3.0 x86_64\nPackages: 6 (pkg),",
+    ("exfetch -n | grep '^OS'; exfetch -n | grep '^Packages'\n", "OS: exs 0.3.0 " + ARCH + "\nPackages: 6 (pkg),",
      "exfetch shows the system and its packages"),
     ("exfetch | head -n 2\n", "  .--------------------.   root@exs\n  |    ___ __ __ ___   |   --------\n",
      "exfetch prints the logo beside the facts"),
@@ -474,7 +480,7 @@ ROBUSTNESS = [
 # into java-tests/tests.jar on the boot disk, each compared with what the JDK
 # printed for it (java/tests/*.out). exs runs them interpreted under QEMU's
 # emulation, hence the long waits.
-JT = "/mnt/sata0p1/java-tests"
+JT = ESP + "/java-tests"
 
 
 def java_program(name, label, args="", stdin=None, timeout=300):
@@ -519,7 +525,7 @@ THREADS = [
 # Unmodified Linux programs (make test passes --linux with the directory
 # tools/linuxbins.py filled): a static busybox from the host and
 # tests/linux/*.c built there with -static, run from the boot disk.
-LD = "/mnt/sata0p1/linux"
+LD = ESP + "/linux"
 BB = f"{LD}/busybox"
 LINUX_SIGNALS = [
     (f"{LD}/signals | tail -n 1\n", "\nsignals: all passed\n",
@@ -574,7 +580,7 @@ LINUX_DYNAMIC = [
 # --windows with the directory tools/winbins.py filled): exwin runs Windows
 # .exe files built on the host, the kernel hands .exe files to it, and
 # exlinux runs a Linux program from its own Linux root.
-WD = "/mnt/sata0p1/windows"
+WD = ESP + "/windows"
 COMPAT = [
     ("pkg -y install compat\n", "installing compat 1.0", None),
     ("pkg owner /usr/bin/exwin\n", "belongs to compat", "pkg installs the compat package"),
@@ -1643,6 +1649,8 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     if args.java:
         PACKAGES[0] = ("pkg repos\n", "(11 packages)", PACKAGES[0][2])
+    if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
+        PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
