@@ -13,7 +13,7 @@
 #include <string.h>
 #include <strings.h>
 
-enum { RC_NONE, RC8, RC8H, RC16, RC32, RC64, RCXMM, RCSEG, RCRIP };
+enum { RC_NONE, RC8, RC8H, RC16, RC32, RC64, RCXMM, RCSEG, RCRIP, RCST, RCCR, RCDR };
 enum { OP_REG = 1, OP_IMM, OP_MEM };
 #define RIP 16
 
@@ -68,6 +68,12 @@ static int find_reg(const char *s, size_t n, int *cls, int *num) {
     if (b[0] == 'r' && n >= 3 && b[n - 1] == 'l') { // r8l..r15l, another name for r8b..r15b
         int k = atoi(b + 1);
         if (k >= 8 && k <= 15 && (size_t)(k >= 10 ? 4 : 3) == n) return *cls = RC8, *num = k, 1;
+    }
+    if (!strcmp(b, "st")) return *cls = RCST, *num = 0, 1;
+    if (n == 5 && !strncmp(b, "st(", 3) && b[3] >= '0' && b[3] <= '7' && b[4] == ')') return *cls = RCST, *num = b[3] - '0', 1;
+    if ((!strncmp(b, "cr", 2) || !strncmp(b, "dr", 2)) && n >= 3 && n <= 4 && isdigit((unsigned char)b[2])) {
+        int k = atoi(b + 2);
+        if (k < 16 && (n == 3 || b[2] == '1')) return *cls = b[0] == 'c' ? RCCR : RCDR, *num = k, 1;
     }
     if (!strncmp(b, "xmm", 3) && n > 3 && n <= 5 && isdigit((unsigned char)b[3])) {
         int k = atoi(b + 3);
@@ -220,6 +226,22 @@ static int parse_att(Asm *a, const char *s, const char *e, Op *o) {
     if (*s == '%') {
         const char *r = s + 1;
         while (r < e && isalnum((unsigned char)*r)) r++;
+        if (r - s == 3 && !strncasecmp(s + 1, "st", 2)) { // %st(1)
+            const char *t = skipws(r, e);
+            if (t < e && *t == '(') {
+                const char *close = memchr(t, ')', (size_t)(e - t));
+                if (!close) return as_error(a, "bad %%st register"), -1;
+                char buf[8];
+                const char *d = skipws(t + 1, close);
+                if (close - d < 1 || !isdigit((unsigned char)*d)) return as_error(a, "bad %%st register"), -1;
+                snprintf(buf, sizeof(buf), "st(%c)", *d);
+                if (skipws(close + 1, e) != e) return as_error(a, "junk after register"), -1;
+                int cls, num;
+                if (!find_reg(buf, 5, &cls, &num)) return as_error(a, "bad %%st register"), -1;
+                o->kind = OP_REG, o->cls = cls, o->num = num;
+                return 0;
+            }
+        }
         int cls, num;
         if (!find_reg(s + 1, (size_t)(r - s - 1), &cls, &num))
             return as_error(a, "unknown register %%%.*s", (int)(r - s - 1), s + 1), -1;
@@ -592,6 +614,7 @@ enum {
     F_ALU = 1, F_MOV, F_MOVABS, F_LEA, F_TEST, F_INCDEC, F_GRP3, F_IMUL, F_SHIFT, F_PUSH, F_POP, F_CALL,
     F_JMP, F_JCC, F_SETCC, F_CMOV, F_MOVX, F_MOVSXD, F_XCHG, F_BT, F_RM0F, F_BSWAP, F_XADD, F_RET, F_INT,
     F_NOP, F_FIXED, F_STR, F_SSE, F_SSEMOV, F_MOVD, F_MOVQ, F_CVTSI2, F_CVT2SI, F_SSEI, F_SHLD, F_PFX,
+    F_SSESHIFT, F_SSECMP, F_IN, F_OUT, F_GRP0F,
 };
 
 typedef struct {
@@ -648,6 +671,53 @@ static const Mn mns[] = {
     {"pushf", F_FIXED, 0, 0, 0, "\x9C", 0}, {"popf", F_FIXED, 0, 0, 0, "\x9D", 0},
     {"iretq", F_FIXED, 0, 0, 0, "\x48\xCF", 0}, {"endbr64", F_FIXED, 0, 0, 0, "\xF3\x0F\x1E\xFA", 0},
     {"xlat", F_FIXED, 0, 0, 0, "\xD7", 0}, {"xlatb", F_FIXED, 0, 0, 0, "\xD7", 0},
+    {"wrmsr", F_FIXED, 0, 0, 0, "\x0F\x30", 0}, {"rdmsr", F_FIXED, 0, 0, 0, "\x0F\x32", 0},
+    {"rdpmc", F_FIXED, 0, 0, 0, "\x0F\x33", 0}, {"swapgs", F_FIXED, 0, 0, 0, "\x0F\x01\xF8", 0},
+    {"lretq", F_FIXED, 0, 0, 0, "\x48\xCB", 0}, {"lret", F_FIXED, 0, 0, 0, "\xCB", 0},
+    {"iret", F_FIXED, 0, 0, 0, "\xCF", 0}, {"iretl", F_FIXED, 0, 0, 0, "\xCF", 0},
+    {"sysretq", F_FIXED, 0, 0, 0, "\x48\x0F\x07", 0}, {"sysretl", F_FIXED, 0, 0, 0, "\x0F\x07", 0},
+    {"xgetbv", F_FIXED, 0, 0, 0, "\x0F\x01\xD0", 0}, {"xsetbv", F_FIXED, 0, 0, 0, "\x0F\x01\xD1", 0},
+    {"wbinvd", F_FIXED, 0, 0, 0, "\x0F\x09", 0}, {"invd", F_FIXED, 0, 0, 0, "\x0F\x08", 0},
+    {"clts", F_FIXED, 0, 0, 0, "\x0F\x06", 0}, {"monitor", F_FIXED, 0, 0, 0, "\x0F\x01\xC8", 0},
+    {"mwait", F_FIXED, 0, 0, 0, "\x0F\x01\xC9", 0}, {"stac", F_FIXED, 0, 0, 0, "\x0F\x01\xCB", 0},
+    {"clac", F_FIXED, 0, 0, 0, "\x0F\x01\xCA", 0}, {"int1", F_FIXED, 0, 0, 0, "\xF1", 0},
+    {"fwait", F_FIXED, 0, 0, 0, "\x9B", 0}, {"wait", F_FIXED, 0, 0, 0, "\x9B", 0},
+    {"sysenter", F_FIXED, 0, 0, 0, "\x0F\x34", 0}, {"rsm", F_FIXED, 0, 0, 0, "\x0F\xAA", 0},
+    {"emms", F_FIXED, 0, 0, 0, "\x0F\x77", 0}, {"vzeroupper", F_FIXED, 0, 0, 0, "\xC5\xF8\x77", 0},
+    // a = second opcode byte after 0F, b = /digit, c: 1 size from the register, 2 REX.W, 4 memory only
+    {"sgdt", F_GRP0F, 0x01, 0, 4, 0, S}, {"sidt", F_GRP0F, 0x01, 1, 4, 0, S}, {"lgdt", F_GRP0F, 0x01, 2, 4, 0, S},
+    {"lidt", F_GRP0F, 0x01, 3, 4, 0, S}, {"invlpg", F_GRP0F, 0x01, 7, 4, 0, 0}, {"smsw", F_GRP0F, 0x01, 4, 1, 0, S},
+    {"lmsw", F_GRP0F, 0x01, 6, 0, 0, S}, {"sldt", F_GRP0F, 0x00, 0, 0, 0, S}, {"str", F_GRP0F, 0x00, 1, 0, 0, S},
+    {"lldt", F_GRP0F, 0x00, 2, 0, 0, S}, {"ltr", F_GRP0F, 0x00, 3, 0, 0, S}, {"verr", F_GRP0F, 0x00, 4, 0, 0, 0},
+    {"verw", F_GRP0F, 0x00, 5, 0, 0, 0}, {"fxsave", F_GRP0F, 0xAE, 0, 4, 0, 0}, {"fxrstor", F_GRP0F, 0xAE, 1, 4, 0, 0},
+    {"fxsave64", F_GRP0F, 0xAE, 0, 6, 0, 0}, {"fxrstor64", F_GRP0F, 0xAE, 1, 6, 0, 0},
+    {"ldmxcsr", F_GRP0F, 0xAE, 2, 4, 0, 0}, {"stmxcsr", F_GRP0F, 0xAE, 3, 4, 0, 0},
+    {"xsave", F_GRP0F, 0xAE, 4, 4, 0, 0}, {"xrstor", F_GRP0F, 0xAE, 5, 4, 0, 0}, {"xsaveopt", F_GRP0F, 0xAE, 6, 4, 0, 0},
+    {"xsave64", F_GRP0F, 0xAE, 4, 6, 0, 0}, {"xrstor64", F_GRP0F, 0xAE, 5, 6, 0, 0},
+    {"clflush", F_GRP0F, 0xAE, 7, 4, 0, 0}, {"prefetchnta", F_GRP0F, 0x18, 0, 4, 0, 0},
+    {"prefetcht0", F_GRP0F, 0x18, 1, 4, 0, 0}, {"prefetcht1", F_GRP0F, 0x18, 2, 4, 0, 0},
+    {"prefetcht2", F_GRP0F, 0x18, 3, 4, 0, 0}, {"rdrand", F_GRP0F, 0xC7, 6, 1, 0, S},
+    {"rdseed", F_GRP0F, 0xC7, 7, 1, 0, S},
+    {"in", F_IN, 0, 0, 0, 0, S}, {"out", F_OUT, 0, 0, 0, 0, S},
+    // SSE shifts: a = opcode of the xmm form, b = opcode of the imm8 form, c = its /digit
+    {"psrlw", F_SSESHIFT, 0xD1, 0x71, 2}, {"psrld", F_SSESHIFT, 0xD2, 0x72, 2}, {"psrlq", F_SSESHIFT, 0xD3, 0x73, 2},
+    {"psraw", F_SSESHIFT, 0xE1, 0x71, 4}, {"psrad", F_SSESHIFT, 0xE2, 0x72, 4}, {"psllw", F_SSESHIFT, 0xF1, 0x71, 6},
+    {"pslld", F_SSESHIFT, 0xF2, 0x72, 6}, {"psllq", F_SSESHIFT, 0xF3, 0x73, 6}, {"psrldq", F_SSESHIFT, 0, 0x73, 3},
+    {"pslldq", F_SSESHIFT, 0, 0x73, 7},
+    {"punpckhbw", F_SSE, 0x66, 0x68}, {"punpckhwd", F_SSE, 0x66, 0x69}, {"punpckhdq", F_SSE, 0x66, 0x6A},
+    {"packsswb", F_SSE, 0x66, 0x63}, {"packssdw", F_SSE, 0x66, 0x6B}, {"pmulhuw", F_SSE, 0x66, 0xE4},
+    {"pmulhw", F_SSE, 0x66, 0xE5}, {"pmaddwd", F_SSE, 0x66, 0xF5}, {"paddusb", F_SSE, 0x66, 0xDC},
+    {"paddusw", F_SSE, 0x66, 0xDD}, {"psubusb", F_SSE, 0x66, 0xD8}, {"psubusw", F_SSE, 0x66, 0xD9},
+    {"paddsb", F_SSE, 0x66, 0xEC}, {"paddsw", F_SSE, 0x66, 0xED}, {"psubsb", F_SSE, 0x66, 0xE8},
+    {"psubsw", F_SSE, 0x66, 0xE9}, {"pavgb", F_SSE, 0x66, 0xE0}, {"pavgw", F_SSE, 0x66, 0xE3},
+    {"pminsw", F_SSE, 0x66, 0xEA}, {"pmaxsw", F_SSE, 0x66, 0xEE}, {"psadbw", F_SSE, 0x66, 0xF6},
+    {"movddup", F_SSE, 0xF2, 0x12}, {"movshdup", F_SSE, 0xF3, 0x16}, {"movsldup", F_SSE, 0xF3, 0x12},
+    {"haddps", F_SSE, 0xF2, 0x7C}, {"haddpd", F_SSE, 0x66, 0x7C}, {"pcmpgtq", F_SSE, 0x66, 0x38, 0x37},
+    {"pcmpeqq", F_SSE, 0x66, 0x38, 0x29}, {"pminsd", F_SSE, 0x66, 0x38, 0x39}, {"pmaxsd", F_SSE, 0x66, 0x38, 0x3D},
+    {"pminud", F_SSE, 0x66, 0x38, 0x3B}, {"pmaxud", F_SSE, 0x66, 0x38, 0x3F}, {"ptest", F_SSE, 0x66, 0x38, 0x17},
+    {"packusdw", F_SSE, 0x66, 0x38, 0x2B}, {"pmovzxbw", F_SSE, 0x66, 0x38, 0x30}, {"pmovsxbw", F_SSE, 0x66, 0x38, 0x20},
+    {"pshuflw", F_SSEI, 0xF2, 0x70}, {"pshufhw", F_SSEI, 0xF3, 0x70}, {"pinsrw", F_SSEI, 0x66, 0xC4},
+    {"pextrw", F_SSEI, 0x66, 0xC5}, {"cmpsd", F_SSEI, 0xF2, 0xC2}, {"palignr", F_SSEI, 0x66, 0x3A, 0x0F},
     // string instructions: a = opcode for bytes, b = size
     {"movsb", F_STR, 0xA4, 1, 0}, {"movsw", F_STR, 0xA4, 2, 0}, {"movsl", F_STR, 0xA4, 4, 0}, {"movsq", F_STR, 0xA4, 8, 0},
     {"cmpsb", F_STR, 0xA6, 1, 0}, {"cmpsw", F_STR, 0xA6, 2, 0}, {"cmpsl", F_STR, 0xA6, 4, 0}, {"cmpsq", F_STR, 0xA6, 8, 0},
@@ -746,6 +816,15 @@ static int decode(const char *n, Decoded *d) {
         if (sfx_size(n[len - 1]) > 1 && cc_of(stem) >= 0)
             return d->m = (Mn){n, F_CMOV, cc_of(stem)}, d->size = sfx_size(n[len - 1]), 1;
     }
+    // cmpltsd and friends: cmpsd with a predicate
+    if (!strncmp(n, "cmp", 3) && len > 5) {
+        static const char *const preds[] = {"eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord"};
+        const char *t = n + len - 2;
+        int mand = !strcmp(t, "ss") ? 0xF3 : !strcmp(t, "sd") ? 0xF2 : !strcmp(t, "ps") ? 0 : !strcmp(t, "pd") ? 0x66 : -1;
+        for (int i = 0; i < 8 && mand >= 0; i++)
+            if (strlen(preds[i]) == len - 5 && !strncmp(n + 3, preds[i], len - 5))
+                return d->m = (Mn){n, F_SSECMP, mand, 0, i}, 1;
+    }
     // movsbl, movzwq, movslq (AT&T movsx/movzx/movsxd)
     if (len == 6 && (!strncmp(n, "movs", 4) || !strncmp(n, "movz", 4)) && sfx_size(n[4]) && sfx_size(n[5])) {
         int from = sfx_size(n[4]), to = sfx_size(n[5]);
@@ -840,6 +919,151 @@ static int enc_sse_rm(Ctx *c, int mand, int op, int op3, Op *reg, Op *rm, int si
     return emit(c, &f);
 }
 
+// --- x87 ---
+
+// Memory forms: opcode << 8 | /digit for each operand type, 0 for none.
+typedef struct {
+    const char *name;
+    int m32, m64, m80; // float, double, long double (s, l, t suffixes)
+} X87Mem;
+static const X87Mem x87f[] = {
+    {"fld", 0xD900, 0xDD00, 0xDB05}, {"fst", 0xD902, 0xDD02, 0}, {"fstp", 0xD903, 0xDD03, 0xDB07},
+    {"fadd", 0xD800, 0xDC00, 0}, {"fmul", 0xD801, 0xDC01, 0}, {"fcom", 0xD802, 0xDC02, 0},
+    {"fcomp", 0xD803, 0xDC03, 0}, {"fsub", 0xD804, 0xDC04, 0}, {"fsubr", 0xD805, 0xDC05, 0},
+    {"fdiv", 0xD806, 0xDC06, 0}, {"fdivr", 0xD807, 0xDC07, 0},
+};
+static const X87Mem x87i[] = { // integers: 16 (s), 32 (l), 64 (ll, q) bits
+    {"fild", 0xDF00, 0xDB00, 0xDF05}, {"fist", 0xDF02, 0xDB02, 0}, {"fistp", 0xDF03, 0xDB03, 0xDF07},
+    {"fisttp", 0xDF01, 0xDB01, 0xDD01}, {"fiadd", 0xDE00, 0xDA00, 0}, {"fimul", 0xDE01, 0xDA01, 0},
+    {"ficom", 0xDE02, 0xDA02, 0}, {"ficomp", 0xDE03, 0xDA03, 0}, {"fisub", 0xDE04, 0xDA04, 0},
+    {"fisubr", 0xDE05, 0xDA05, 0}, {"fidiv", 0xDE06, 0xDA06, 0}, {"fidivr", 0xDE07, 0xDA07, 0},
+};
+static const struct { const char *name; int code; } x87m16[] = { // memory of no particular type
+    {"fldcw", 0xD905}, {"fnstcw", 0xD907}, {"fstcw", 0x9BD907}, {"fnstsw", 0xDD07}, {"fstsw", 0x9BDD07},
+    {"fldenv", 0xD904}, {"fnstenv", 0xD906}, {"fstenv", 0x9BD906}, {"frstor", 0xDD04}, {"fnsave", 0xDD06},
+    {"fsave", 0x9BDD06}, {"fbld", 0xDF04}, {"fbstp", 0xDF06},
+};
+static const struct { const char *name; int code; } x87z[] = { // no operands
+    {"fchs", 0xD9E0}, {"fabs", 0xD9E1}, {"ftst", 0xD9E4}, {"fxam", 0xD9E5}, {"fld1", 0xD9E8}, {"fldl2t", 0xD9E9},
+    {"fldl2e", 0xD9EA}, {"fldpi", 0xD9EB}, {"fldlg2", 0xD9EC}, {"fldln2", 0xD9ED}, {"fldz", 0xD9EE},
+    {"f2xm1", 0xD9F0}, {"fyl2x", 0xD9F1}, {"fptan", 0xD9F2}, {"fpatan", 0xD9F3}, {"fxtract", 0xD9F4},
+    {"fprem1", 0xD9F5}, {"fdecstp", 0xD9F6}, {"fincstp", 0xD9F7}, {"fprem", 0xD9F8}, {"fyl2xp1", 0xD9F9},
+    {"fsqrt", 0xD9FA}, {"fsincos", 0xD9FB}, {"frndint", 0xD9FC}, {"fscale", 0xD9FD}, {"fsin", 0xD9FE},
+    {"fcos", 0xD9FF}, {"fnop", 0xD9D0}, {"fninit", 0xDBE3}, {"finit", 0x9BDBE3}, {"fnclex", 0xDBE2},
+    {"fclex", 0x9BDBE2}, {"fucompp", 0xDAE9}, {"fcompp", 0xDED9},
+};
+// Register forms on %st(i): the opcode with i added to the last byte; def: the
+// register when none is given (-1: one is needed)
+static const struct { const char *name; int code, def; } x87r[] = {
+    {"fld", 0xD9C0, -1}, {"fst", 0xDDD0, -1}, {"fstp", 0xDDD8, -1}, {"fxch", 0xD9C8, 1}, {"fucom", 0xDDE0, 1},
+    {"fucomp", 0xDDE8, 1}, {"fcom", 0xD8D0, 1}, {"fcomp", 0xD8D8, 1}, {"fucomi", 0xDBE8, -1},
+    {"fucomip", 0xDFE8, -1}, {"fcomi", 0xDBF0, -1}, {"fcomip", 0xDFF0, -1}, {"ffree", 0xDDC0, -1},
+    {"fcmovb", 0xDAC0, -1}, {"fcmove", 0xDAC8, -1}, {"fcmovbe", 0xDAD0, -1}, {"fcmovu", 0xDAD8, -1},
+    {"fcmovnb", 0xDBC0, -1}, {"fcmovne", 0xDBC8, -1}, {"fcmovnbe", 0xDBD0, -1}, {"fcmovnu", 0xDBD8, -1},
+};
+// Arithmetic on registers: /digit of each (add 0, mul 1, sub 4, subr 5, div 6, divr 7)
+static const struct { const char *name; int op; } x87a[] = {
+    {"fadd", 0}, {"fmul", 1}, {"fsub", 4}, {"fsubr", 5}, {"fdiv", 6}, {"fdivr", 7}};
+
+static int x87_bytes(Ctx *c, int code) {
+    for (int i = 0; i < c->in->npfx; i++) put(c, c->in->pfx[i]);
+    if (code > 0xFFFF) put(c, (uint8_t)(code >> 16));
+    put(c, (uint8_t)(code >> 8));
+    put(c, (uint8_t)code);
+    return 0;
+}
+
+static int x87_mem(Ctx *c, int code, Op *m) {
+    struct form f = F();
+    if (code > 0xFFFF) put(c, (uint8_t)(code >> 16));
+    opc1(&f, (code >> 8) & 0xFF), f.regf = code & 7, f.rm = m;
+    return emit(c, &f);
+}
+
+static int is_st(const Op *o) { return o->kind == OP_REG && o->cls == RCST; }
+
+// Encodes an x87 instruction; returns 0 if the mnemonic isn't one.
+static int x87(Ctx *c, int *rc) {
+    Insn *in = c->in;
+    const char *n = in->mnem;
+    size_t len = strlen(n);
+    Op *o0 = &in->op[0], *o1 = &in->op[1];
+    *rc = 0;
+    for (size_t i = 0; i < sizeof(x87z) / sizeof(x87z[0]); i++)
+        if (!strcmp(n, x87z[i].name)) {
+            if (in->nop) return *rc = bad(c), 1;
+            return *rc = x87_bytes(c, x87z[i].code), 1;
+        }
+    if ((!strcmp(n, "fnstsw") || !strcmp(n, "fstsw")) && in->nop == 1 && is_gpr(o0) && o0->size == 2 && o0->num == 0)
+        return *rc = x87_bytes(c, n[2] == 'n' ? 0xDFE0 : 0x9BDFE0), 1;
+    for (size_t i = 0; i < sizeof(x87m16) / sizeof(x87m16[0]); i++) {
+        size_t l = strlen(x87m16[i].name);
+        if (!strncmp(n, x87m16[i].name, l) && (n[l] == 0 || (n[l + 1] == 0 && sfx_size(n[l])))) {
+            if (in->nop != 1 || o0->kind != OP_MEM) return *rc = bad(c), 1;
+            return *rc = x87_mem(c, x87m16[i].code, o0), 1;
+        }
+    }
+    // register forms: fld %st(1), fxch, fucomip %st(1), %st
+    for (size_t i = 0; i < sizeof(x87r) / sizeof(x87r[0]); i++)
+        if (!strcmp(n, x87r[i].name) && (in->nop == 0 || is_st(o0) || (in->nop == 2 && is_st(o1)))) {
+            int r = x87r[i].def;
+            if (in->nop >= 1) r = in->nop == 2 && o0->num == 0 && is_st(o1) ? o1->num : o0->num; // Intel order: st, st(i)
+            if (in->nop == 2 && !(is_st(o0) && is_st(o1))) return *rc = bad(c), 1;
+            if (r < 0) return *rc = bad(c), 1;
+            return *rc = x87_bytes(c, x87r[i].code + r), 1;
+        }
+    // arithmetic: fadd %st(1), %st / fadd %st, %st(1) / faddp [%st, %st(1)]
+    for (size_t i = 0; i < sizeof(x87a) / sizeof(x87a[0]); i++) {
+        size_t l = strlen(x87a[i].name);
+        if (strncmp(n, x87a[i].name, l) || (n[l] && strcmp(n + l, "p"))) continue;
+        if (in->nop > 0 && !is_st(o0)) break; // a memory form
+        int pop = n[l] == 'p', op = x87a[i].op;
+        int dst = 1, src = 0; // st(dst) op= st(src)
+        if (in->nop == 2) {
+            if (!is_st(o0) || !is_st(o1)) return *rc = bad(c), 1;
+            dst = o0->num, src = o1->num;
+        } else if (in->nop == 1)
+            dst = o0->num, src = 0;
+        else if (!pop)
+            return *rc = bad(c), 1;
+        if (dst == 0 && !pop) return *rc = x87_bytes(c, 0xD8C0 | op << 3 | src), 1; // st(0) op= st(i)
+        if (src != 0) return *rc = bad(c), 1;
+        // st(i) op= st(0); in AT&T syntax GNU as swaps sub/subr and div/divr here (an old UnixWare quirk)
+        if (!as_intel(c->a) && op >= 4) op ^= 1;
+        static const int rev[8] = {0, 1, 2, 3, 5, 4, 7, 6}; // the DC/DE opcode map swaps them too
+        return *rc = x87_bytes(c, (pop ? 0xDEC0 : 0xDCC0) | rev[op] << 3 | dst), 1;
+    }
+    // memory forms with a size suffix (flds, fldl, fldt, fildll) or an Intel "dword ptr"
+    for (int ints = 0; ints < 2; ints++) {
+        const X87Mem *t = ints ? x87i : x87f;
+        int nt = ints ? (int)(sizeof(x87i) / sizeof(x87i[0])) : (int)(sizeof(x87f) / sizeof(x87f[0]));
+        for (int i = 0; i < nt; i++) {
+            size_t l = strlen(t[i].name);
+            if (strncmp(n, t[i].name, l)) continue;
+            const char *sfx = n + l;
+            int size = 0; // operand size in bytes
+            if (!*sfx) size = in->nop == 1 && o0->kind == OP_MEM ? o0->size : 0;
+            else if (!strcmp(sfx, "s")) size = ints ? 2 : 4;
+            else if (!strcmp(sfx, "l")) size = ints ? 4 : 8;
+            else if (!strcmp(sfx, "t") && !ints) size = 10;
+            else if ((!strcmp(sfx, "ll") || !strcmp(sfx, "q")) && ints) size = 8;
+            else continue;
+            if (len != l + strlen(sfx)) continue;
+            if (in->nop != 1 || o0->kind != OP_MEM) return *rc = bad(c), 1;
+            int code = 0;
+            if (ints) code = size == 2 ? t[i].m32 : size == 4 ? t[i].m64 : size == 8 ? t[i].m80 : 0;
+            else code = size == 4 ? t[i].m32 : size == 8 ? t[i].m64 : size == 10 ? t[i].m80 : 0;
+            if (!code) {
+                if (!size) as_error(c->a, "can't tell the operand size of %s: add a suffix (s, l, t)", n);
+                else as_error(c->a, "bad operand size for %s", n);
+                return *rc = -1, 1;
+            }
+            return *rc = x87_mem(c, code, o0), 1;
+        }
+    }
+    return 0;
+}
+
 static int encode(Ctx *c) {
     Insn *in = c->in;
     Op *o0 = &in->op[0], *o1 = &in->op[1];
@@ -848,6 +1072,8 @@ static int encode(Ctx *c) {
         for (int i = 0; i < in->npfx; i++) put(c, in->pfx[i]);
         return 0;
     }
+    int rc;
+    if (in->mnem[0] == 'f' && x87(c, &rc)) return rc;
     if (!decode(in->mnem, &d)) return as_error(c->a, "unknown instruction %s", in->mnem), -1;
     const Mn *m = &d.m;
     int sz = infer_size(in, d.size);
@@ -900,6 +1126,24 @@ static int encode(Ctx *c) {
     mov:
         if (!nops_ok(c, 2, 2)) return -1;
         if (is_xmm(o0) || is_xmm(o1)) goto movdq;
+        if (o0->kind == OP_REG && (o0->cls == RCCR || o0->cls == RCDR) && is_gpr(o1) && o1->size == 8) {
+            f.d64 = 1, opc2(&f, 0x0F, o0->cls == RCCR ? 0x22 : 0x23), f.regf = o0->num, f.rm = o1;
+            return emit(c, &f);
+        }
+        if (o1->kind == OP_REG && (o1->cls == RCCR || o1->cls == RCDR) && is_gpr(o0) && o0->size == 8) {
+            f.d64 = 1, opc2(&f, 0x0F, o1->cls == RCCR ? 0x20 : 0x21), f.regf = o1->num, f.rm = o0;
+            return emit(c, &f);
+        }
+        if (o1->kind == OP_REG && o1->cls == RCSEG && is_rm(o0)) { // mov %ds, %eax
+            f.size = is_gpr(o0) ? (o0->size == 8 ? 8 : o0->size == 2 ? 2 : 0) : 0;
+            opc1(&f, 0x8C), f.regf = o1->num, f.rm = o0;
+            return emit(c, &f);
+        }
+        if (o0->kind == OP_REG && o0->cls == RCSEG && is_rm(o1)) { // mov %eax, %ds
+            f.size = is_gpr(o1) && o1->size == 8 ? 8 : 0;
+            opc1(&f, 0x8E), f.regf = o0->num, f.rm = o1;
+            return emit(c, &f);
+        }
         if (!need_size(c, sz) || !check_regs(c, sz, 0, 1)) return -1;
         f.size = sz;
         if (o1->kind == OP_IMM && is_gpr(o0)) {
@@ -1143,12 +1387,60 @@ static int encode(Ctx *c) {
         put(c, (uint8_t)m->a);
         return 0;
 
+    case F_SSESHIFT:
+        if (!nops_ok(c, 2, 2) || !is_xmm(o0)) return bad(c);
+        if (o1->kind == OP_IMM) {
+            f.mand = 0x66, opc2(&f, 0x0F, m->b), f.regf = m->c, f.rm = o0;
+            f.imm = 1, f.immop = o1, f.immkind = FIX_ABS_U;
+            return emit(c, &f);
+        }
+        if (!m->a || !is_rm(o1)) return bad(c);
+        return enc_sse_rm(c, 0x66, m->a, 0, o0, o1, 0);
+
+    case F_SSECMP: // cmpltsd %xmm1, %xmm0: cmpsd with the predicate built in
+        if (!nops_ok(c, 2, 2) || !is_xmm(o0) || !is_rm(o1)) return bad(c);
+        f.mand = m->a, opc2(&f, 0x0F, 0xC2), f.regf = o0->num, f.regop = o0, f.rm = o1;
+        f.imm = 1, f.immval = m->c, f.immkind = FIX_ABS_U;
+        return emit(c, &f);
+
+    case F_IN:
+    case F_OUT: { // in $port/%dx, %al/%ax/%eax; out %al/%ax/%eax, $port/%dx
+        if (!nops_ok(c, 1, 2)) return -1;
+        Op *acc = m->fam == F_IN ? o0 : (in->nop == 2 ? o1 : o0), *port = m->fam == F_IN ? (in->nop == 2 ? o1 : NULL) : (in->nop == 2 ? o0 : NULL);
+        int asz = d.size ? d.size : is_gpr(acc) ? acc->size : 0;
+        if (in->nop == 1) port = acc, acc = NULL;
+        if (!asz || (acc && (!is_gpr(acc) || acc->num != 0 || acc->size != asz))) return bad(c);
+        int dx = port && ((port->kind == OP_REG && port->cls == RC16 && port->num == 2) ||
+                          (port->kind == OP_MEM && port->base == 2 && port->index < 0 && !port->e)); // %dx or (%dx)
+        f.size = asz == 2 ? 2 : 0;
+        int base = (m->fam == F_IN ? 0xE4 : 0xE6) + (asz != 1);
+        if (dx) opc1(&f, base + 8);
+        else if (port && port->kind == OP_IMM) opc1(&f, base), f.imm = 1, f.immop = port, f.immkind = FIX_ABS_U;
+        else return bad(c);
+        return emit(c, &f);
+    }
+
+    case F_GRP0F: {
+        if (!nops_ok(c, 1, 1) || !is_rm(o0) || ((m->c & 4) && o0->kind != OP_MEM)) return bad(c);
+        opc2(&f, 0x0F, m->a), f.regf = m->b, f.rm = o0;
+        if (m->c & 1) {
+            if (!need_size(c, sz)) return -1;
+            f.size = sz;
+        }
+        if (m->c & 2) f.size = 8;
+        return emit(c, &f);
+    }
+
     case F_SSE:
         if (!nops_ok(c, 2, 2) || o0->kind != OP_REG || !is_rm(o1)) return bad(c);
         return enc_sse_rm(c, m->a, m->b, m->c, o0, o1, 0);
 
     case F_SSEI:
-        if (!nops_ok(c, 3, 3) || !is_xmm(o0) || !is_rm(o1) || in->op[2].kind != OP_IMM) return bad(c);
+        if (!strcmp(m->name, "cmpsd") && in->nop == 0) { // the string instruction
+            opc1(&f, 0xA7);
+            return emit(c, &f);
+        }
+        if (!nops_ok(c, 3, 3) || o0->kind != OP_REG || !is_rm(o1) || in->op[2].kind != OP_IMM) return bad(c);
         f.mand = m->a, f.regf = o0->num, f.regop = o0, f.rm = o1;
         if (m->b == 0x3A) opc3(&f, 0x0F, 0x3A, m->c);
         else opc2(&f, 0x0F, m->b);
@@ -1215,7 +1507,7 @@ int arch_encode(Asm *a, void *insn, int long_branch, Enc *out) {
 }
 
 void arch_nops(uint8_t *out, int n) {
-    static const uint8_t nops[11][11] = {
+    static const uint8_t nops[12][11] = {
         {0},
         {0x90},
         {0x66, 0x90},
@@ -1227,9 +1519,10 @@ void arch_nops(uint8_t *out, int n) {
         {0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00},
         {0x66, 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00},
         {0x66, 0x2E, 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00},
+        {0x66, 0x66, 0x2E, 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00},
     };
-    while (n > 0) {
-        int k = n > 10 ? 10 : n;
+    while (n > 0) { // GNU as fills with 11-byte no-ops, then one for the rest
+        int k = n > 11 ? 11 : n;
         memcpy(out, nops[k], (size_t)k);
         out += k, n -= k;
     }

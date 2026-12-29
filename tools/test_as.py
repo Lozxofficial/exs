@@ -127,25 +127,34 @@ def main():
     failed = total = 0
     with tempfile.TemporaryDirectory() as tmp:
         inputs = sorted(glob.glob(os.path.join(root, 'tests/as/*.s')))
+        labels = {}
         if args.clang:
-            cfiles = sorted(glob.glob(os.path.join(root, 'user/bin/*.c')) + glob.glob(os.path.join(root, 'user/pkg/*.c')) +
-                            glob.glob(os.path.join(root, 'desktop/apps/*.c')) + glob.glob(os.path.join(root, 'java/vm/*.c')) +
-                            glob.glob(os.path.join(root, 'kernel/**/*.c'), recursive=True))
-            for i, c in enumerate(cfiles):
-                for opt in ('-O0', '-O2'):
-                    s = os.path.join(tmp, f'c{i}{opt}.s')
-                    inc = ['-I', os.path.join(root, 'libc/include'), '-I', os.path.join(root, 'ui/include'),
-                           '-I', os.path.join(root, 'include'), '-I', os.path.join(root, 'kernel')]
-                    r = subprocess.run(['clang', '-target', 'x86_64-unknown-none-elf', '-std=gnu11', opt, '-S',
-                                        '-ffreestanding', '-fno-asynchronous-unwind-tables', '-nostdinc', *inc,
-                                        '-w', c, '-o', s], capture_output=True)
-                    if r.returncode == 0:
-                        inputs.append(s)
-                        os.rename(s, s)  # keep
-                        setattr(sys.modules[__name__], 'name_' + os.path.basename(s), f'{os.path.relpath(c, root)} {opt}')
+            user = ['-std=gnu11', '-fno-stack-protector', '-fno-pic', '-fno-pie', '-nostdlibinc',
+                    '-isystem', 'libc/include', '-I', 'ui/include', '-I', 'ui/fonts', '-I', 'include']
+            kernel = ['-std=gnu11', '-ffreestanding', '-fno-stack-protector', '-fno-pic', '-fno-pie', '-fno-builtin',
+                      '-mcmodel=kernel', '-mno-red-zone', '-mno-mmx', '-mno-sse', '-mno-sse2', '-fno-omit-frame-pointer',
+                      '-I', 'include', '-I', 'kernel']
+            groups = [('user/bin/*.c', user), ('user/pkg/*.c', user), ('desktop/apps/*.c', user),
+                      ('desktop/exsd/*.c', user), ('ui/src/*.c', user), ('java/vm/*.c', user), ('compat/win/*.c', user),
+                      ('libc/src/*.c', user + ['-ffreestanding', '-fno-builtin']), ('packages/*/src/*.c', user),
+                      ('kernel/**/*.c', kernel)]
+            i = 0
+            for pattern, flags in groups:
+                for c in sorted(glob.glob(os.path.join(root, pattern), recursive=True)):
+                    for opt in ('-O0', '-O2'):
+                        i += 1
+                        s = os.path.join(tmp, f'c{i}.s')
+                        r = subprocess.run(['clang', '-target', 'x86_64-unknown-none-elf', opt, '-S', '-w', '-fno-addrsig',
+                                            '-fno-asynchronous-unwind-tables', *flags, c, '-o', s],
+                                           capture_output=True, cwd=root)
+                        if r.returncode == 0:
+                            inputs.append(s)
+                            labels[s] = f'{os.path.relpath(c, root)} {opt}'
+                        elif args.v:
+                            print(f'(clang could not compile {os.path.relpath(c, root)})')
         for src in inputs:
             total += 1
-            label = getattr(sys.modules[__name__], 'name_' + os.path.basename(src), os.path.relpath(src, root))
+            label = labels.get(src, os.path.relpath(src, root))
             diffs = check(args.asm, src, tmp, args.v)
             if diffs:
                 failed += 1

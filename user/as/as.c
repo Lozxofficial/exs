@@ -10,6 +10,7 @@
 #include "as_int.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -565,7 +566,7 @@ Val as_eval(Asm *a, Expr *e) {
             as_error(a, "can't negate an address");
             return v;
         }
-        v.off = e->op == E_NEG ? -l.off : e->op == E_NOT ? ~l.off : !l.off;
+        v.off = e->op == E_NEG ? (int64_t)(0 - (uint64_t)l.off) : e->op == E_NOT ? ~l.off : !l.off;
         return v;
     }
     Val r = as_eval(a, e->r);
@@ -890,6 +891,7 @@ static void comm_directive(Asm *a, int local, const char *s, const char *e) {
     if (align <= 0 || (align & (align - 1))) return as_error(a, "alignment must be a power of 2");
     if (sym->sect >= 0 || sym->equ) return as_error(a, "%s is already defined", sym->name);
     if (sym->type == 0) sym->type = 1;
+    if (!local && sym->declared && sym->bind == B_LOCAL) local = 2; // .local x then .comm x: the same as .lcomm
     if (local) { // .lcomm: space in .bss, here
         int save = a->cur;
         a->cur = section(a, ".bss", NULL, 0, 0, 0, 0);
@@ -1414,7 +1416,16 @@ static void emit_all(Asm *a) {
         a->dot.sect = st->sect, a->dot.value = st->off;
         a->line = st->line;
         if (nobits && st->kind != ST_LABEL && st->kind != ST_FILL && st->kind != ST_ALIGN && st->kind != ST_SIZE) {
-            as_error(a, "%s can only hold zeros (.zero, .skip)", s->name);
+            int zero = st->kind == ST_DATA || st->kind == ST_BYTES || st->kind == ST_FLOAT;
+            for (int k = 0; zero && k < st->nev; k++) {
+                if (st->kind == ST_FLOAT) zero = st->fv[k] == 0 && !signbit(st->fv[k]);
+                else {
+                    Val v = as_eval(a, st->ev[k]);
+                    zero = !v.sym && !v.minus && !v.off;
+                }
+            }
+            for (int64_t k = 0; zero && st->kind == ST_BYTES && k < st->nbytes; k++) zero = !st->bytes[k];
+            if (!zero) as_error(a, "%s can only hold zeros", s->name);
             continue;
         }
         switch (st->kind) {
@@ -1458,12 +1469,12 @@ static void emit_all(Asm *a) {
         }
         case ST_ALIGN:
             if (nobits || !st->size) break;
-            if (st->ev) {
-                int64_t fill = 0;
-                if (eval_const(a, st->ev[0], &fill)) break;
-                memset(at, (int)(fill & 0xFF), (size_t)st->size);
-            } else if (s->flags & SHF_EXEC)
+            int64_t fill = 0x90;
+            if (st->ev && eval_const(a, st->ev[0], &fill)) break;
+            if ((s->flags & SHF_EXEC) && (fill & 0xFF) == 0x90) // code: no-op instructions, like GNU as
                 arch_nops(at, (int)st->size);
+            else if (st->ev)
+                memset(at, (int)(fill & 0xFF), (size_t)st->size);
             break;
         case ST_LEB: {
             int64_t v;
