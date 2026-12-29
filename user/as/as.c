@@ -42,7 +42,9 @@ struct Sym {
     int bind, type, vis;
     int is_section, temp, busy, used, declared;
     int placed; // the last layout pass that gave it a value (from 1)
+    int region; // layout: alignments before it in its section (GNU as's frag "region")
     int64_t size;
+    int sized; // has a .size
     int common;
     int64_t comm_size, comm_align;
     int elf_index;
@@ -68,6 +70,7 @@ typedef struct {
     Sym *sym;
     int elf_index;
     uint64_t addr;
+    int nalign; // layout: alignments seen so far in this pass
 } Section;
 
 enum { ST_LABEL, ST_INSN, ST_DATA, ST_BYTES, ST_FILL, ST_ALIGN, ST_SIZE, ST_LEB, ST_FLOAT };
@@ -107,8 +110,11 @@ struct Asm {
     char *bump;
     size_t bumpleft;
     int ended;
+    Sym **lcomm;   // .local + .comm symbols, in order, placed at the end of .bss
+    int nlcomm, caplcomm;
     int pass;      // layout: the pass running (from 1)
     int64_t delta; // layout: how far this pass has moved things so far, in the current section
+    int region;    // layout: alignments so far in the current section
 };
 
 // --- memory and errors ---
@@ -894,6 +900,16 @@ static void comm_directive(Asm *a, int local, const char *s, const char *e) {
     if (sym->sect >= 0 || sym->equ) return as_error(a, "%s is already defined", sym->name);
     if (sym->type == 0) sym->type = 1;
     if (!local && sym->declared && sym->bind == B_LOCAL) local = 2; // .local x then .comm x: the same as .lcomm
+    if (local == 2) { // GNU as puts these after the rest of .bss
+        sym->comm_size = size, sym->comm_align = align;
+        if (a->nlcomm == a->caplcomm) {
+            a->caplcomm = a->caplcomm ? 2 * a->caplcomm : 64;
+            a->lcomm = realloc(a->lcomm, (size_t)a->caplcomm * sizeof(Sym *));
+            if (!a->lcomm) abort();
+        }
+        a->lcomm[a->nlcomm++] = sym;
+        return;
+    }
     if (local) { // .lcomm: space in .bss, here
         int save = a->cur;
         a->cur = section(a, ".bss", NULL, 0, 0, 0, 0);
@@ -1236,9 +1252,16 @@ static int64_t stmt_size(Asm *a, Stmt *st, int64_t off, int *changed) {
             int local = t && !v.minus && is_label(t) && t->sect == st->sect && t->bind != B_WEAK;
             // A label ahead was placed by the last pass; what this pass has grown so far
             // moves it too (GNU as's "stretch"). In the first pass, all jumps stay short.
-            int64_t target = local ? t->value + (t->placed == a->pass ? 0 : a->delta) : 0;
-            int64_t disp = local ? target + v.off - (off + enc.len) : 0;
-            if (a->pass > 1 && (!local || disp < -128 || disp > 127)) {
+            // Past an alignment ("another region") the growth may be soaked up, so GNU as
+            // only adds it there if it is negative, and then never lets the jump look backward.
+            int64_t target = local ? t->value : 0, disp;
+            int keep = 0;
+            if (local && t->placed != a->pass && a->delta) {
+                if (a->delta < 0 || t->region == a->region) target += a->delta;
+                else if (target + v.off < off + enc.len) keep = 1;
+            }
+            disp = local ? target + v.off - (off + enc.len) : 0;
+            if (a->pass > 1 && !keep && (!local || disp < -128 || disp > 127)) {
                 st->longj = 1;
                 *changed = 1;
                 if (arch_encode(a, st->insn, 1, &enc)) return 0;
@@ -1274,18 +1297,21 @@ static void layout(Asm *a) {
     for (int pass = 1; pass < 200; pass++) {
         int changed = pass <= 2;
         a->pass = pass;
-        for (int i = 0; i < a->nsect; i++) a->sects[i].size = 0;
+        for (int i = 0; i < a->nsect; i++) a->sects[i].size = 0, a->sects[i].nalign = 0;
         for (int i = 0; i < a->nst; i++) {
             Stmt *st = &a->st[i];
             Section *s = &a->sects[st->sect];
             int64_t off = s->size;
             a->delta = pass > 1 ? off - st->off : 0;
+            if (i == 0 || st->sect != a->st[i - 1].sect) a->region = s->nalign;
+            if (st->kind == ST_ALIGN) s->nalign++, a->region = s->nalign;
             a->dot.sect = st->sect, a->dot.value = off;
             a->line = st->line;
             if (st->kind == ST_LABEL) {
                 if (st->sym->value != off) changed = 1;
                 st->sym->value = off;
                 st->sym->placed = pass;
+                st->sym->region = a->region;
             }
             int64_t size = stmt_size(a, st, off, &changed);
             if (st->size != size) changed = 1;
@@ -1402,7 +1428,8 @@ static void fixup(Asm *a, int sect, int64_t off, uint8_t *at, int size, int kind
     int need4 = type == R_X86_64_PLT32 || type == R_X86_64_GOTPCREL || type == R_X86_64_GOTTPOFF ||
                 type == R_X86_64_TLSGD || type == R_X86_64_TLSLD || type == R_X86_64_GOT32;
     if (need4 && size != 4) return as_error(a, "this relocation needs 4 bytes");
-    if (v.mod == MOD_GOTPCREL || v.mod == MOD_GOT) sym_get(a, "_GLOBAL_OFFSET_TABLE_")->used = 1;
+    if (v.mod == MOD_GOTPCREL || v.mod == MOD_GOT || v.mod == MOD_GOTTPOFF || v.mod == MOD_TLSGD || v.mod == MOD_TLSLD)
+        sym_get(a, "_GLOBAL_OFFSET_TABLE_")->used = 1; // GNU as names it whenever the GOT is used
     add_reloc(a, sect, off, type, s, addend);
 }
 
@@ -1496,7 +1523,7 @@ static void emit_all(Asm *a) {
         }
         case ST_SIZE: {
             int64_t v;
-            if (!eval_const(a, st->ev[0], &v)) st->sym->size = v;
+            if (!eval_const(a, st->ev[0], &v)) st->sym->size = v, st->sym->sized = 1;
             break;
         }
         }
@@ -1621,6 +1648,13 @@ static int write_object(Asm *a, unsigned char **out, size_t *outlen) {
             int shndx;
             int64_t value = sym_value(a, s, &shndx);
             if (is_label(s) && (a->sects[s->sect].flags & SHF_TLS)) s->type = 6; // STT_TLS, as GNU as does
+            if (s->equ && !s->sized) { // an alias (.set a, b) takes b's size and type
+                Val v = as_eval(a, s->equ);
+                if (v.sym && !v.minus && !v.off && is_label(v.sym)) {
+                    s->size = v.sym->size;
+                    if (!s->type) s->type = v.sym->type;
+                }
+            }
             sym_entry(&syms, buf_str(&strs, s->name), s->bind == B_WEAK ? 2 : global, s->type, s->vis, (uint16_t)shndx,
                       (uint64_t)value, s->common ? (uint64_t)s->comm_size : (uint64_t)s->size);
             s->elf_index = nsym++;
@@ -1856,6 +1890,24 @@ static int run(const char *text, const char *name, const char *entry, unsigned c
     section(a, ".data", NULL, 0, 0, 0, 0);
     section(a, ".bss", NULL, 0, 0, 0, 0);
     parse_source(a, text);
+    // local common symbols (.local x; .comm x): at the end of .bss
+    for (int i = 0; i < a->nlcomm; i++) {
+        Sym *s = a->lcomm[i];
+        if (s->sect >= 0) continue;
+        {
+            s->size = s->comm_size, s->sized = 1;
+            a->cur = section(a, ".bss", NULL, 0, 0, 0, 0);
+            Stmt *st = add_stmt(a, ST_ALIGN);
+            st->align = s->comm_align;
+            if (a->sects[a->cur].align < s->comm_align) a->sects[a->cur].align = s->comm_align;
+            define_label(a, s);
+            st = add_stmt(a, ST_FILL);
+            st->ev = as_alloc(a, sizeof(Expr *) * 2);
+            st->ev[0] = node(a, E_NUM, NULL, NULL);
+            st->ev[0]->num = s->comm_size;
+            st->width = 1;
+        }
+    }
     int rc = -1;
     if (!a->nerr) {
         layout(a);
@@ -1866,6 +1918,7 @@ static int run(const char *text, const char *name, const char *entry, unsigned c
     for (int i = 0; i < a->nsect; i++) free(a->sects[i].data), free(a->sects[i].rel);
     free(a->sects);
     free(a->st);
+    free(a->lcomm);
     for (int i = 0; i < a->nchunks; i++) free(a->chunks[i]);
     free(a->chunks);
     free(a);

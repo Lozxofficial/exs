@@ -957,6 +957,7 @@ static const struct { const char *name; int code; } x87z[] = { // no operands
 static const struct { const char *name; int code, def; } x87r[] = {
     {"fld", 0xD9C0, -1}, {"fst", 0xDDD0, -1}, {"fstp", 0xDDD8, -1}, {"fxch", 0xD9C8, 1}, {"fucom", 0xDDE0, 1},
     {"fucomp", 0xDDE8, 1}, {"fcom", 0xD8D0, 1}, {"fcomp", 0xD8D8, 1}, {"fucomi", 0xDBE8, -1},
+    {"fucompi", 0xDFE8, -1}, {"fcompi", 0xDFF0, -1},
     {"fucomip", 0xDFE8, -1}, {"fcomi", 0xDBF0, -1}, {"fcomip", 0xDFF0, -1}, {"ffree", 0xDDC0, -1},
     {"fcmovb", 0xDAC0, -1}, {"fcmove", 0xDAC8, -1}, {"fcmovbe", 0xDAD0, -1}, {"fcmovu", 0xDAD8, -1},
     {"fcmovnb", 0xDBC0, -1}, {"fcmovne", 0xDBC8, -1}, {"fcmovnbe", 0xDBD0, -1}, {"fcmovnu", 0xDBD8, -1},
@@ -995,7 +996,7 @@ static int x87(Ctx *c, int *rc) {
             return *rc = x87_bytes(c, x87z[i].code), 1;
         }
     if ((!strcmp(n, "fnstsw") || !strcmp(n, "fstsw")) && in->nop == 1 && is_gpr(o0) && o0->size == 2 && o0->num == 0)
-        return *rc = x87_bytes(c, n[2] == 'n' ? 0xDFE0 : 0x9BDFE0), 1;
+        return *rc = x87_bytes(c, n[1] == 'n' ? 0xDFE0 : 0x9BDFE0), 1;
     for (size_t i = 0; i < sizeof(x87m16) / sizeof(x87m16[0]); i++) {
         size_t l = strlen(x87m16[i].name);
         if (!strncmp(n, x87m16[i].name, l) && (n[l] == 0 || (n[l + 1] == 0 && sfx_size(n[l])))) {
