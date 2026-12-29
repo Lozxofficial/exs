@@ -77,7 +77,7 @@ typedef struct {
 
 static P *cur;
 
-static void synerr_at(Type *t, int line, const char *fmt, ...) {
+__attribute__((noreturn)) static void synerr_at(Type *t, int line, const char *fmt, ...) {
     char msg[256];
     va_list ap;
     va_start(ap, fmt);
@@ -562,7 +562,6 @@ static Node *node(int kind, int line) {
     return n;
 }
 
-static Node *expr(void);
 static Node *test(void);
 static Node *test_nocond(void);
 static Node *or_test(void);
@@ -741,8 +740,8 @@ static int starts_expr(void) {
     }
     if (t->kind == T_NUMBER || t->kind == T_STRING) return 1;
     if (t->kind == T_OP)
-        return strchr("([{-+~*", t->op[0]) && strcmp(t->op, "**=") && strcmp(t->op, "*=") &&
-                   strcmp(t->op, "+=") && strcmp(t->op, "-=") || !strcmp(t->op, "...");
+        return (strchr("([{-+~*", t->op[0]) && strcmp(t->op, "**=") && strcmp(t->op, "*=") &&
+                strcmp(t->op, "+=") && strcmp(t->op, "-=")) || !strcmp(t->op, "...");
     return 0;
 }
 
@@ -1199,7 +1198,6 @@ static Node *star_expr_or(void) {
     return named_test();
 }
 
-static Node *expr(void) { return test(); }
 
 // for-loop and comprehension targets: a, b, *c (stops before 'in')
 static Node *target_list(void) {

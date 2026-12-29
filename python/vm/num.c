@@ -853,7 +853,7 @@ static Big *pow5(int n) {
     return t;
 }
 
-static Big *pow10(int n) {
+static Big *pow10_big(int n) {
     Big *f = pow5(n);
     Big *r = mag_shl(f, n);
     big_free(f);
@@ -1066,13 +1066,13 @@ double parse_double(const char *s, int *ok) {
     double r;
     int extra = sticky ? -1 : 0;
     if (exp10 >= 0) {
-        Big *p = pow10(exp10);
+        Big *p = pow10_big(exp10);
         Big *n = big_mul(d, p);
         big_free(p);
         r = make_double(n, extra, 0, neg);
         big_free(n);
     } else {
-        Big *S10 = pow10(-exp10);
+        Big *S10 = pow10_big(-exp10);
         int k = 54 + big_bitlen(S10) - big_bitlen(d) + 1;
         if (k < 0) k = 0;
         Big *num = mag_shl(d, k), *q, *rem;

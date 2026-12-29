@@ -33,7 +33,7 @@ static Obj *cerr;
 static const char *cfile;
 static const char *csrc;
 
-static void cerror(int line, const char *fmt, ...) {
+__attribute__((noreturn)) static void cerror(int line, const char *fmt, ...) {
     char msg[256];
     va_list ap;
     va_start(ap, fmt);

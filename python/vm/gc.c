@@ -134,7 +134,7 @@ static void mark_children(Obj *o) {
         }
         break;
     }
-    case L_SET: case L_FROZENSET: {
+    case L_SETOBJ: case L_FROZENSET: {
         SetObj *s = SET(o);
         for (int64_t i = 0; i <= s->mask && s->t; i++) mark_obj(s->t[i].k);
         break;
@@ -252,7 +252,7 @@ static void __attribute__((noinline)) scan_stack(void) {
     uintptr_t *end = (uintptr_t *)stack_base;
     for (; p < end; p++) mark_word(*p);
     uintptr_t *r = (uintptr_t *)&regs;
-    for (size_t i = 0; i < sizeof regs / sizeof(uintptr_t); i++) mark_word(r[i]);
+    for (size_t i = 0; i < (sizeof(regs)) / (sizeof(uintptr_t)); i++) mark_word(r[i]);
 }
 
 // --- sweeping ---
@@ -261,7 +261,7 @@ static void finalize(Obj *o) {
     switch (o->type->layout) {
     case L_LIST: free(L(o)->items); break;
     case L_DICT: free(D(o)->e); free(D(o)->ix); break;
-    case L_SET: case L_FROZENSET: free(SET(o)->t); break;
+    case L_SETOBJ: case L_FROZENSET: free(SET(o)->t); break;
     case L_INT: case L_BOOL: if (I(o)->big) big_free(I(o)->big); break;
     case L_CODE: {
         Code *c = (Code *)o;

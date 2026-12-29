@@ -516,8 +516,9 @@ Obj *new_set(int frozen) {
 
 static void set_insert_clean(Entry *t, uint64_t mask, Obj *k, int64_t h) {
     uint64_t perturb = (uint64_t)h, i = (uint64_t)h & mask;
+    Entry *e;
     while (1) {
-        Entry *e = &t[i];
+        e = &t[i];
         if (!e->k) goto found;
         if (i + LINEAR_PROBES <= mask) {
             for (int j = 0; j < LINEAR_PROBES; j++) {

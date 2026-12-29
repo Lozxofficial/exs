@@ -566,7 +566,7 @@ int truthy(Obj *o) {
     case L_TUPLE: return T(o)->n != 0;
     case L_LIST: return L(o)->n != 0;
     case L_DICT: return D(o)->live != 0;
-    case L_SET: case L_FROZENSET: return SET(o)->used != 0;
+    case L_SETOBJ: case L_FROZENSET: return SET(o)->used != 0;
     case L_RANGE: return length(o) != 0;
     case L_DICTVIEW: return D(((DictViewObj *)o)->dict)->live != 0;
     case L_INSTANCE: {
@@ -644,7 +644,7 @@ int64_t hash(Obj *o, int *err) {
         s->hash = (int64_t)h;
         return s->hash;
     }
-    case L_LIST: case L_DICT: case L_SET: case L_BYTEARRAY: case L_DICTVIEW:
+    case L_LIST: case L_DICT: case L_SETOBJ: case L_BYTEARRAY: case L_DICTVIEW:
         *err = 1;
         raise(TypeError, "unhashable type: '%s'", type_name(o));
         return -1;
@@ -786,7 +786,7 @@ static Obj *builtin_compare(Obj *a, Obj *b, int op) {
     }
     if (la == L_TUPLE && lb == L_TUPLE) return seq_compare(T(a)->items, T(a)->n, T(b)->items, T(b)->n, op);
     if (la == L_LIST && lb == L_LIST) return seq_compare(L(a)->items, L(a)->n, L(b)->items, L(b)->n, op);
-    if ((la == L_SET || la == L_FROZENSET) && (lb == L_SET || lb == L_FROZENSET)) {
+    if ((la == L_SETOBJ || la == L_FROZENSET) && (lb == L_SETOBJ || lb == L_FROZENSET)) {
         // subset tests
         int64_t na = SET(a)->used, nb = SET(b)->used;
         Obj *x = a, *y = b;
@@ -981,7 +981,7 @@ static Obj *builtin_binop(Obj *a, Obj *b, int op) {
         }
         break;
     case OP_SUB: case OP_AND: case OP_OR: case OP_XOR:
-        if ((la == L_SET || la == L_FROZENSET) && (lb == L_SET || lb == L_FROZENSET)) return set_binop(a, b, op, 0);
+        if ((la == L_SETOBJ || la == L_FROZENSET) && (lb == L_SETOBJ || lb == L_FROZENSET)) return set_binop(a, b, op, 0);
         if (la == L_DICTVIEW && ((DictViewObj *)a)->kind != 1) {
             Obj *sa = new_set(0), *l = list_from_iter(a);
             for (int64_t i = 0; i < L(l)->n; i++) set_add(sa, L(l)->items[i]);
@@ -1073,7 +1073,7 @@ Obj *inplace_op(Obj *a, Obj *b, int op) {
             return a;
         }
         break;
-    case L_SET:
+    case L_SETOBJ:
         if ((op == OP_OR || op == OP_AND || op == OP_SUB || op == OP_XOR) && (IS(b, set) || IS(b, frozenset)))
             return set_binop(a, b, op, 1);
         break;
@@ -1233,7 +1233,7 @@ int64_t length(Obj *o) {
     case L_TUPLE: return T(o)->n;
     case L_LIST: return L(o)->n;
     case L_DICT: return D(o)->live;
-    case L_SET: case L_FROZENSET: return SET(o)->used;
+    case L_SETOBJ: case L_FROZENSET: return SET(o)->used;
     case L_DICTVIEW: return D(((DictViewObj *)o)->dict)->live;
     case L_RANGE: {
         RangeObj *r = (RangeObj *)o;

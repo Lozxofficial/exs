@@ -550,7 +550,11 @@ static Obj *run(Frame *f, int throwing) {
             PEEK(4) = a;
             break;
         }
-        case DUP_TOP: PUSH(TOP()); break;
+        case DUP_TOP: {
+            Obj *v = TOP();
+            PUSH(v);
+            break;
+        }
         case DUP_TOP_TWO: {
             Obj *a = PEEK(2), *b = TOP();
             PUSH(a);

@@ -21,7 +21,7 @@ TYPEDEF(bytearray, L_BYTEARRAY)
 TYPEDEF(tuple, L_TUPLE)
 TYPEDEF(list, L_LIST)
 TYPEDEF(dict, L_DICT)
-TYPEDEF(set, L_SET)
+TYPEDEF(set, L_SETOBJ)
 TYPEDEF(frozenset, L_FROZENSET)
 TYPEDEF(range, L_RANGE)
 TYPEDEF(slice, L_SLICE)
@@ -57,7 +57,7 @@ void add_func(Obj *dict, const char *name, CFunc fn) { dict_set_str(dict, name, 
 
 static void add_classmethod(Type *t, const char *name, CFunc fn) {
     WrapObj *w = gc_alloc(&classmethod_type, sizeof(WrapObj));
-    w->f = new_builtin(name, fn, NULL, 0);
+    w->f = new_builtin(name, fn, NULL, 1);   // called with the class as self
     dict_set_str(t->dict, name, (Obj *)w);
 }
 
@@ -185,7 +185,7 @@ Obj *builtin_repr(Obj *o) {
         buf_free(&b);
         return NULL;
     }
-    case L_SET: case L_FROZENSET: {
+    case L_SETOBJ: case L_FROZENSET: {
         int frozen = IS(o, frozenset);
         if (!SET(o)->used) return new_strz(frozen ? "frozenset()" : "set()");
         if (repr_enter(o)) return new_strf("%s(...)", type_name(o));
@@ -676,7 +676,7 @@ int builtin_contains(Obj *o, Obj *k) {
         if (vm.exc) return -1;
         return v != NULL;
     }
-    case L_SET: case L_FROZENSET: return set_contains(o, k);
+    case L_SETOBJ: case L_FROZENSET: return set_contains(o, k);
     case L_DICTVIEW: {
         DictViewObj *v = (DictViewObj *)o;
         if (v->kind == 0) {
@@ -731,7 +731,7 @@ Obj *builtin_iter(Obj *o) {
         it->n = D(it->src)->live;
         it->step = ((DictViewObj *)o)->kind;
         return (Obj *)it;
-    case L_SET: case L_FROZENSET:
+    case L_SETOBJ: case L_FROZENSET:
         it = (IterObj *)new_iter(IT_SET, o);
         it->n = SET(o)->used;
         return (Obj *)it;
@@ -962,20 +962,23 @@ static Obj *compute_mro(Type *t) {
 }
 
 Obj *new_type(Obj *name, Obj *bases, Obj *dict) {
+    int layout = L_INSTANCE;
     if (!T(bases)->n) bases = tuple_pack(1, (Obj *)&object_type);
     for (int64_t i = 0; i < T(bases)->n; i++) {
         Obj *b = T(bases)->items[i];
         if (!is_type(b)) return raise(TypeError, "bases must be types");
         if (TY(b)->final) return raise(TypeError, "type '%s' is not an acceptable base type", S(TY(b)->name)->s);
-        if (TY(b)->layout != L_INSTANCE)
+        if (TY(b)->layout != L_INSTANCE && TY(b)->layout != L_TYPE)
             return raise(TypeError, "exs Python can't make subclasses of the built-in type '%s' yet", S(TY(b)->name)->s);
+        if (TY(b)->layout == L_TYPE) layout = L_TYPE;
     }
     Type *t = gc_alloc(&type_type, sizeof(Type));
     t->name = name;
     t->bases = bases;
     t->base = TY(T(bases)->items[0]);
     t->dict = dict;
-    t->layout = L_INSTANCE;
+    t->layout = layout;
+    t->module = dict_get(dict, N(__module__));
     Obj *mro = compute_mro(t);
     if (!mro) return NULL;
     t->mro = mro;
@@ -1049,6 +1052,38 @@ extern Obj *make_builtin_obj(Type *t, int argc, Obj **argv, Obj *kwnames);   // 
 
 static Obj *object_new_fn, *object_init_fn;
 
+// calling a subclass of type: M(name, bases, ns) makes a class whose type is M
+static Obj *call_metaclass(Type *t, int argc, Obj **argv, Obj *kwnames) {
+    int nkw = kwnames ? (int)T(kwnames)->n : 0;
+    if (argc == 1 && !nkw) return (Obj *)TYPE(argv[0]);
+    if (argc != 3) return raise(TypeError, "type() takes 1 or 3 arguments");
+    Obj **args = xmalloc((argc + nkw + 1) * sizeof(Obj *));
+    args[0] = (Obj *)t;
+    memcpy(args + 1, argv, (argc + nkw) * sizeof(Obj *));
+    Obj *newf = type_lookup(t, N(__new__));
+    if (newf && IS(newf, staticmethod)) newf = ((WrapObj *)newf)->f;
+    Obj *cls;
+    if (newf && !IS(newf, builtin)) cls = call(newf, argc + 1, args, kwnames);
+    else {
+        Obj *d = dict_copy(argv[2]);
+        if (!dict_get(d, N(__module__))) dict_set(d, N(__module__), intern("__main__"));
+        cls = new_type(argv[0], argv[1], d);
+        if (cls) {
+            cls->type = t;
+            if (class_created(TY(cls), NULL)) cls = NULL;
+        }
+    }
+    if (cls && isinstance(cls, t)) {
+        Obj *init = type_lookup(t, N(__init__));
+        if (init && IS(init, func)) {
+            args[0] = cls;
+            if (!call(init, argc + 1, args, kwnames)) cls = NULL;
+        }
+    }
+    free(args);
+    return cls;
+}
+
 Obj *type_call(Type *t, int argc, Obj **argv, Obj *kwnames) {
     if (t == &type_type) {
         int nkw = kwnames ? (int)T(kwnames)->n : 0;
@@ -1064,10 +1099,7 @@ Obj *type_call(Type *t, int argc, Obj **argv, Obj *kwnames) {
         return c;
     }
     if (t->layout != L_INSTANCE) {
-        if (t->layout == L_TYPE) {
-            // a metaclass: a subclass of type
-            return raise(TypeError, "exs Python doesn't support calling metaclass '%s'", S(t->name)->s);
-        }
+        if (t->layout == L_TYPE) return call_metaclass(t, argc, argv, kwnames);
         return make_builtin_obj(t, argc, argv, kwnames);
     }
     if (t->builtin && t->dict && dict_get(t->dict, intern("__abstract__")))

@@ -34,7 +34,7 @@ struct Obj {
 
 enum Layout {
     L_OBJECT, L_NONE, L_NOTIMPL, L_ELLIPSIS, L_BOOL, L_INT, L_FLOAT, L_STR, L_BYTES,
-    L_TUPLE, L_LIST, L_DICT, L_SET, L_FROZENSET, L_RANGE, L_SLICE,
+    L_TUPLE, L_LIST, L_DICT, L_SETOBJ, L_FROZENSET, L_RANGE, L_SLICE,
     L_FUNC, L_BUILTIN, L_METHOD, L_TYPE, L_INSTANCE, L_MODULE, L_CODE, L_CELL,
     L_GEN, L_ITER, L_PROPERTY, L_STATICMETHOD, L_CLASSMETHOD, L_SUPER, L_FILE,
     L_DICTVIEW, L_FRAME, L_BIG, L_BYTEARRAY,
@@ -458,3 +458,11 @@ Obj *exec_source(const char *src, const char *filename, Obj *globals, Obj *local
 void mark_obj(Obj *o);
 Frame *new_frame(Code *c, Obj *globals, Obj *locals);
 void free_frame(Frame *f);
+
+// math helpers exs's libm doesn't have
+static inline double py_copysign(double x, double y) { return __builtin_copysign(x, y); }
+static inline double py_rint(double x) {     // round half to even
+    double f = __builtin_floor(x), d = x - f;
+    if (d > 0.5 || (d == 0.5 && __builtin_fmod(f, 2.0) != 0)) f += 1.0;
+    return f;
+}
