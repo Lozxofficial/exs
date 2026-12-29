@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 enum { RC_NONE, RC8, RC8H, RC16, RC32, RC64, RCXMM, RCSEG, RCRIP };
 enum { OP_REG = 1, OP_IMM, OP_MEM };
@@ -596,6 +597,7 @@ typedef struct {
     int suffix;        // takes b/w/l/q
 } Mn;
 
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers" // the tables leave unused fields out
 #define S 1
 static const Mn mns[] = {
     {"add", F_ALU, 0, 0, 0, 0, S}, {"or", F_ALU, 1, 0, 0, 0, S},  {"adc", F_ALU, 2, 0, 0, 0, S},
@@ -643,12 +645,12 @@ static const Mn mns[] = {
     {"iretq", F_FIXED, 0, 0, 0, "\x48\xCF", 0}, {"endbr64", F_FIXED, 0, 0, 0, "\xF3\x0F\x1E\xFA", 0},
     {"xlat", F_FIXED, 0, 0, 0, "\xD7", 0}, {"xlatb", F_FIXED, 0, 0, 0, "\xD7", 0},
     // string instructions: a = opcode for bytes, b = size
-    {"movsb", F_STR, 0xA4, 1}, {"movsw", F_STR, 0xA4, 2}, {"movsl", F_STR, 0xA4, 4}, {"movsq", F_STR, 0xA4, 8},
-    {"cmpsb", F_STR, 0xA6, 1}, {"cmpsw", F_STR, 0xA6, 2}, {"cmpsl", F_STR, 0xA6, 4}, {"cmpsq", F_STR, 0xA6, 8},
-    {"stosb", F_STR, 0xAA, 1}, {"stosw", F_STR, 0xAA, 2}, {"stosl", F_STR, 0xAA, 4}, {"stosq", F_STR, 0xAA, 8},
-    {"stosd", F_STR, 0xAA, 4}, {"lodsb", F_STR, 0xAC, 1}, {"lodsw", F_STR, 0xAC, 2}, {"lodsl", F_STR, 0xAC, 4},
-    {"lodsd", F_STR, 0xAC, 4}, {"lodsq", F_STR, 0xAC, 8}, {"scasb", F_STR, 0xAE, 1}, {"scasw", F_STR, 0xAE, 2},
-    {"scasl", F_STR, 0xAE, 4}, {"scasd", F_STR, 0xAE, 4}, {"scasq", F_STR, 0xAE, 8},
+    {"movsb", F_STR, 0xA4, 1, 0}, {"movsw", F_STR, 0xA4, 2, 0}, {"movsl", F_STR, 0xA4, 4, 0}, {"movsq", F_STR, 0xA4, 8, 0},
+    {"cmpsb", F_STR, 0xA6, 1, 0}, {"cmpsw", F_STR, 0xA6, 2, 0}, {"cmpsl", F_STR, 0xA6, 4, 0}, {"cmpsq", F_STR, 0xA6, 8, 0},
+    {"stosb", F_STR, 0xAA, 1, 0}, {"stosw", F_STR, 0xAA, 2, 0}, {"stosl", F_STR, 0xAA, 4, 0}, {"stosq", F_STR, 0xAA, 8, 0},
+    {"stosd", F_STR, 0xAA, 4, 0}, {"lodsb", F_STR, 0xAC, 1, 0}, {"lodsw", F_STR, 0xAC, 2, 0}, {"lodsl", F_STR, 0xAC, 4, 0},
+    {"lodsd", F_STR, 0xAC, 4, 0}, {"lodsq", F_STR, 0xAC, 8, 0}, {"scasb", F_STR, 0xAE, 1, 0}, {"scasw", F_STR, 0xAE, 2, 0},
+    {"scasl", F_STR, 0xAE, 4, 0}, {"scasd", F_STR, 0xAE, 4, 0}, {"scasq", F_STR, 0xAE, 8, 0},
     // SSE: a = mandatory prefix, b = opcode after 0F (c = third byte for 0F 38 / 0F 3A)
     {"movss", F_SSEMOV, 0xF3, 0x10, 0x11}, {"movsd", F_SSEMOV, 0xF2, 0x10, 0x11},
     {"movups", F_SSEMOV, 0, 0x10, 0x11}, {"movupd", F_SSEMOV, 0x66, 0x10, 0x11},
