@@ -41,7 +41,7 @@ struct Sym {
     Expr *equ;         // .set / .equ / =
     int bind, type, vis;
     int is_section, temp, busy, used, declared;
-    int placed; // layout has given it a value at least once
+    int placed; // the last layout pass that gave it a value (from 1)
     int64_t size;
     int common;
     int64_t comm_size, comm_align;
@@ -107,6 +107,8 @@ struct Asm {
     char *bump;
     size_t bumpleft;
     int ended;
+    int pass;      // layout: the pass running (from 1)
+    int64_t delta; // layout: how far this pass has moved things so far, in the current section
 };
 
 // --- memory and errors ---
@@ -1232,9 +1234,11 @@ static int64_t stmt_size(Asm *a, Stmt *st, int64_t off, int *changed) {
             Val v = enc.fix[0].v;
             Sym *t = v.sym;
             int local = t && !v.minus && is_label(t) && t->sect == st->sect && t->bind != B_WEAK;
-            // a label not reached yet in the first pass: assume near, the next pass checks
-            int64_t disp = local && t->placed ? t->value + v.off - (off + enc.len) : 0;
-            if (!local || disp < -128 || disp > 127) {
+            // A label ahead was placed by the last pass; what this pass has grown so far
+            // moves it too (GNU as's "stretch"). In the first pass, all jumps stay short.
+            int64_t target = local ? t->value + (t->placed == a->pass ? 0 : a->delta) : 0;
+            int64_t disp = local ? target + v.off - (off + enc.len) : 0;
+            if (a->pass > 1 && (!local || disp < -128 || disp > 127)) {
                 st->longj = 1;
                 *changed = 1;
                 if (arch_encode(a, st->insn, 1, &enc)) return 0;
@@ -1267,19 +1271,21 @@ static int64_t stmt_size(Asm *a, Stmt *st, int64_t off, int *changed) {
 
 static void layout(Asm *a) {
     a->quiet = 1;
-    for (int pass = 0; pass < 200; pass++) {
-        int changed = 0;
+    for (int pass = 1; pass < 200; pass++) {
+        int changed = pass <= 2;
+        a->pass = pass;
         for (int i = 0; i < a->nsect; i++) a->sects[i].size = 0;
         for (int i = 0; i < a->nst; i++) {
             Stmt *st = &a->st[i];
             Section *s = &a->sects[st->sect];
             int64_t off = s->size;
+            a->delta = pass > 1 ? off - st->off : 0;
             a->dot.sect = st->sect, a->dot.value = off;
             a->line = st->line;
             if (st->kind == ST_LABEL) {
                 if (st->sym->value != off) changed = 1;
                 st->sym->value = off;
-                st->sym->placed = 1;
+                st->sym->placed = pass;
             }
             int64_t size = stmt_size(a, st, off, &changed);
             if (st->size != size) changed = 1;
