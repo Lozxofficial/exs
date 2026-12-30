@@ -8,9 +8,11 @@ typedef struct Parser {
     char err[300];
     jmp_buf jb;
     Arr *aliases; // use Foo\Bar as Baz: lowercase alias -> name
+    Arr *alias_full; // lowercase alias -> the whole name (for Baz::class)
     int anon_classes;
     NodeVec *decls; // hoisted function and class declarations
     int closures;
+    Str *ns; // the current namespace (names are otherwise stripped of it)
 } Parser;
 
 static Node *parse_expr(Parser *P);
@@ -119,6 +121,20 @@ static Node *lit(Value v, int line) {
     Node *n = node_at(N_LIT, line);
     n->val = v;
     return n;
+}
+
+// The fully qualified name PHP gives Name::class.
+static Str *qualified_name(Parser *P, Str *raw) {
+    if (raw->data[0] == '\\') return str_c(raw->data + 1);
+    if (!strchr(raw->data, '\\') && P->alias_full) {
+        Str *l = str_lower(raw);
+        Value *a = arr_get_str(P->alias_full, l);
+        decref(v_str(l));
+        if (a) return (a->s->rc++, a->s);
+    }
+    if (P->ns) return str_fmt("%s\\%s", P->ns->data, raw->data);
+    raw->rc++;
+    return raw;
 }
 
 // Strips a namespace: \Foo\Bar -> Bar, and resolves `use` aliases.
@@ -655,6 +671,12 @@ static Node *parse_primary(Parser *P) {
         if (peek(P, i + 1)->t == '{') return parse_match(P);
     }
     int mc = magic_const(t->s);
+    if (mc == 7) {
+        Node *n = node(P, N_LIT);
+        n->val = v_str(P->ns ? (P->ns->rc++, P->ns) : str_c(""));
+        adv(P);
+        return n;
+    }
     if (mc) {
         Node *n = node(P, N_MAGIC);
         n->op = mc;
@@ -665,6 +687,7 @@ static Node *parse_primary(Parser *P) {
     Node *n = node(P, N_NAME);
     Str *raw = ident(P);
     n->s = resolve_name(P, raw);
+    if (ct(P) == TK_DCOLON) n->val = v_str(qualified_name(P, raw));
     decref(v_str(raw));
     if (ct(P) == '(') {
         Node *c = node_at(N_CALL, line);
@@ -1599,7 +1622,12 @@ static Node *parse_stmt(Parser *P) {
     }
     if (!strcasecmp(kw, "namespace")) {
         adv(P);
-        if (ct(P) == TK_IDENT) adv(P);
+        if (ct(P) == TK_IDENT) {
+            P->ns = cur(P)->s;
+            P->ns->rc++;
+            adv(P);
+        } else
+            P->ns = NULL;
         if (ct(P) == '{') {
             Node *b = parse_block(P);
             return b;
@@ -1616,6 +1644,13 @@ static Node *parse_stmt(Parser *P) {
                 adv(P);
                 while (ct(P) != '}') {
                     Str *s = ident(P);
+                    {
+                        const char *sl = strrchr(s->data, '\\');
+                        Str *whole = str_fmt("%s%s", full->data[0] == '\\' ? full->data + 1 : full->data, s->data);
+                        if (!P->alias_full) P->alias_full = arr_new(8);
+                        Str *key = at_kw(P, "as") ? str_lower(peek(P, 1)->s) : str_lower(sl ? str_c(sl + 1) : s);
+                        arr_set_str(P->alias_full, key, v_str(whole));
+                    }
                     if (at_kw(P, "as")) {
                         adv(P);
                         Str *alias = ident(P);
@@ -1629,10 +1664,18 @@ static Node *parse_stmt(Parser *P) {
             } else if (at_kw(P, "as")) {
                 adv(P);
                 Str *alias = ident(P);
+                if (!P->alias_full) P->alias_full = arr_new(8);
+                arr_set_str(P->alias_full, str_lower(alias), v_str(str_c(full->data[0] == '\\' ? full->data + 1 : full->data)));
                 if (!P->aliases) P->aliases = arr_new(8);
                 const char *sl = strrchr(full->data, '\\');
                 Str *la = str_lower(alias);
                 arr_set_str(P->aliases, la, v_str(str_c(sl ? sl + 1 : full->data)));
+            } else {
+                const char *sl = strrchr(full->data, '\\');
+                if (!P->alias_full) P->alias_full = arr_new(8);
+                Str *base = str_c(sl ? sl + 1 : full->data);
+                arr_set_str(P->alias_full, str_lower(base), v_str(str_c(full->data[0] == '\\' ? full->data + 1 : full->data)));
+                decref(v_str(base));
             }
             if (!accept(P, ',')) break;
         }

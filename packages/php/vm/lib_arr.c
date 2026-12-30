@@ -186,7 +186,7 @@ NATIVE(f_array_combine) {
         j = arr_next_live(v, j);
         Value key;
         Value kk = deref(bk->v);
-        if (!key_normalize(kk, &key)) {
+        if (!key_own(kk, &key)) {
             Str *s = vm_to_str(vm, kk);
             key = v_str(s);
         }
@@ -207,7 +207,7 @@ NATIVE(f_array_flip) {
             continue;
         }
         Value k;
-        key_normalize(v, &k);
+        key_own(v, &k);
         arr_set(out, k, key_of(bk));
         decref(k);
     }
@@ -474,7 +474,7 @@ NATIVE(f_array_key_exists) {
     }
     Value key;
     if (k.t == T_NULL) key = v_strc("");
-    else if (!key_normalize(k, &key)) return v_bool(false);
+    else if (!key_own(k, &key)) return v_bool(false);
     bool r = arr_get(a.a, key) != NULL;
     decref(key);
     return v_bool(r);
@@ -533,7 +533,7 @@ NATIVE(f_array_count_values) {
     Arr *out = arr_new(a->count);
     ARR_FOREACH(a, i, bk) {
         Value v = deref(bk->v), k;
-        if ((v.t != T_INT && v.t != T_STR) || !key_normalize(v, &k)) {
+        if ((v.t != T_INT && v.t != T_STR) || !key_own(v, &k)) {
             php_warning(vm, "array_count_values(): Can only count string and integer values, entry skipped");
             continue;
         }
@@ -560,7 +560,7 @@ NATIVE(f_array_fill_keys) {
     Arr *out = arr_new(k->count);
     ARR_FOREACH(k, i, bk) {
         Value key;
-        if (!key_normalize(deref(bk->v), &key)) key = v_str(vm_to_str(vm, bk->v));
+        if (!key_own(deref(bk->v), &key)) key = v_str(vm_to_str(vm, bk->v));
         arr_set(out, key, copy_val(ARG(1)));
         decref(key);
     }
@@ -616,14 +616,14 @@ NATIVE(f_array_column) {
         if (row.t == T_ARR) {
             if (col.t != T_NULL) {
                 Value key;
-                if (key_normalize(col, &key)) {
+                if (key_own(col, &key)) {
                     v = arr_get(row.a, key);
                     decref(key);
                 }
             }
             if (idx.t != T_NULL) {
                 Value key;
-                if (key_normalize(idx, &key)) {
+                if (key_own(idx, &key)) {
                     k = arr_get(row.a, key);
                     decref(key);
                 }
@@ -645,7 +645,7 @@ NATIVE(f_array_column) {
         else if (v) vv = copy_val(*v);
         else continue;
         Value key;
-        if (k && key_normalize(deref(*k), &key)) {
+        if (k && key_own(deref(*k), &key)) {
             arr_set(out, key, vv);
             decref(key);
         } else

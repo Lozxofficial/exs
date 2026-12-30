@@ -33,6 +33,13 @@ static inline Value *ref_target(Value *argv, int i) {
 
 static inline Value str_v(Str *s) { return v_str(s); }
 
+// key_normalize, but *out is a new reference (key_normalize's is borrowed)
+static inline bool key_own(Value k, Value *out) {
+    if (!key_normalize(k, out)) return false;
+    incref(*out);
+    return true;
+}
+
 bool arg_array(VM *vm, const char *fn, int argc, Value *argv, int i, Arr **out);
 bool vm_iterate(VM *vm, Value subject, bool (*fn)(VM *, Value k, Value v, void *), void *ctx);
 Value php_sprintf(VM *vm, const char *fname, int argc, Value *argv);

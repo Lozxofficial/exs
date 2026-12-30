@@ -703,7 +703,7 @@ static void c_expr(Comp *C, Node *n) {
     case N_CCONST: {
         if (str_eqc(n->s, "class") && n->a->kind == N_NAME && strcasecmp(n->a->s->data, "self") &&
             strcasecmp(n->a->s->data, "static") && strcasecmp(n->a->s->data, "parent")) {
-            op1(C, OP_CONST, str_const(C, n->a->s));
+            op1(C, OP_CONST, str_const(C, n->a->val.t == T_STR ? n->a->val.s : n->a->s));
             break;
         }
         int cls = class_operand(C, n->a);
