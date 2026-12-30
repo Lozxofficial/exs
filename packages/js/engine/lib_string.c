@@ -210,6 +210,17 @@ static uint32_t upper_char(uint32_t c) {
 static Value StringProto_case(Value thisv, int argc, Value *argv, Obj *self) {
     THIS_STR(s, "toLowerCase");
     bool up = self->u.nat.magic;
+    if (up)
+        for (uint32_t i = 0; i < s->len; i++)
+            if (s->c[i] == 0xDF) { // sharp s becomes SS
+                SB b;
+                sb_init(&b);
+                for (uint32_t j = 0; j < s->len; j++) {
+                    if (s->c[j] == 0xDF) sb_cstr(&b, "SS");
+                    else sb_ch(&b, upper_char(s->c[j]));
+                }
+                return V_STR(sb_done(&b));
+            }
     Str *r = str_new(s->len);
     bool changed = false;
     for (uint32_t i = 0; i < s->len; i++) {

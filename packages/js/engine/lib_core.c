@@ -397,7 +397,7 @@ static Value Object_getOwnPropertyNames(Value thisv, int argc, Value *argv, Obj 
         own_keys(o.o, &ks, &n, syms, !syms, false);
     }
     Obj *a = array_new(n);
-    memcpy(a->items, ks, n * sizeof(Value));
+    if (n) memcpy(a->items, ks, n * sizeof(Value));
     a->len = n;
     free(ks);
     return V_OBJ(a);
@@ -1324,7 +1324,7 @@ static Value Math_fn1(Value thisv, int argc, Value *argv, Obj *self) {
     case 4: r = asinh(x); break;
     case 5: r = atan(x); break;
     case 6: r = atanh(x); break;
-    case 7: r = cbrt(x); break;
+    case 7: r = cbrt(x); if (isfinite(r) && round(r) * round(r) * round(r) == x) r = round(r); break;
     case 8: r = ceil(x); break;
     case 9: r = cos(x); break;
     case 10: r = cosh(x); break;

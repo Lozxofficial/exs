@@ -1061,7 +1061,8 @@ static Value g_queueMicrotask(Value thisv, int argc, Value *argv, Obj *self) {
         memcpy(b->u.bound.args, argv + 1, (argc - 1) * sizeof(Value));
         fn = V_OBJ(b);
     }
-    enqueue_job(fn, V_UNDEF, V_EMPTY, V_UNDEF, JOB_CALL);
+    if (self->u.nat.magic) array_push(R.ticks, fn);
+    else enqueue_job(fn, V_UNDEF, V_EMPTY, V_UNDEF, JOB_CALL);
     return V_UNDEF;
 }
 
@@ -1356,9 +1357,9 @@ static Value console_table(Value thisv, int argc, Value *argv, Obj *self) {
         for (uint32_t c = 0; c < ncols; c++) {
             Str *s = cells->items[r * ncols + c].s;
             uint32_t pad = w[c] - s->len;
-            for (uint32_t x = 0; x < pad / 2; x++) sb_ch(&b, ' ');
+            sb_ch(&b, ' ');
             sb_str(&b, s);
-            for (uint32_t x = 0; x < pad - pad / 2; x++) sb_ch(&b, ' ');
+            for (uint32_t x = 1; x < pad; x++) sb_ch(&b, ' ');
             sb_cstr(&b, "│");
         }
         sb_ch(&b, '\n');
@@ -1838,6 +1839,7 @@ static Value make_require(const char *dir) {
 static void init_misc(void) {
     Obj *g = R.global;
 
+    R.ticks = array_new(0);
     // Promise
     R.PromiseProto = obj_plain();
     R.Promise = defctor("Promise", Promise_ctor, 1, R.PromiseProto, 0);

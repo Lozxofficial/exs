@@ -11,14 +11,36 @@ static void jp_ws(JP *p) {
 
 static Value jp_error(JP *p) {
     if (p->i >= p->n) return throw_error(E_SYNTAX, "Unexpected end of JSON input");
-    uint16_t c = p->c[p->i];
-    char ch[8];
-    if (c < 128) snprintf(ch, sizeof(ch), "%c", c);
-    else snprintf(ch, sizeof(ch), "?");
-    return throw_error(E_SYNTAX, "Unexpected token '%s', \"%.40s\" is not valid JSON", ch, "...");
+    Str *src = str_new(p->n);
+    memcpy(src->c, p->c, p->n * 2);
+    Str *t = str_new(1);
+    t->c[0] = p->c[p->i];
+    char *ts = str_utf8(t, NULL), *ss;
+    Value e;
+    if (p->n <= 30) {
+        ss = str_utf8(src, NULL);
+        e = throw_error(E_SYNTAX, "Unexpected token '%s', \"%s\" is not valid JSON", ts, ss);
+    } else {
+        uint32_t a = p->i > 10 ? p->i - 10 : 0, b = p->i + 10 < p->n ? p->i + 10 : p->n;
+        ss = str_utf8(str_sub(src, a, b), NULL);
+        e = throw_error(E_SYNTAX, "Unexpected token '%s', %s\"%s\"%s is not valid JSON", ts, a ? "\"..." : "", ss, b < p->n ? "...\"" : "");
+    }
+    free(ts);
+    free(ss);
+    return e;
 }
 
 static Value jp_value(JP *p, int depth);
+
+static Value jp_expected(JP *p, const char *what) {
+    uint32_t line = 1, col = 1;
+    for (uint32_t i = 0; i < p->i && i < p->n; i++) {
+        if (p->c[i] == '\n') line++, col = 1;
+        else col++;
+    }
+    if (p->i >= p->n && strncmp(what, "property", 8)) return throw_error(E_SYNTAX, "Unexpected end of JSON input");
+    return throw_error(E_SYNTAX, "Expected %s in JSON at position %u (line %u column %u)", what, p->i, line, col);
+}
 
 static Value jp_string(JP *p) {
     p->i++; // "
@@ -87,11 +109,11 @@ static Value jp_value(JP *p, int depth) {
         }
         for (;;) {
             jp_ws(p);
-            if (p->i >= p->n || p->c[p->i] != '"') return jp_error(p);
+            if (p->i >= p->n || p->c[p->i] != '"') return jp_expected(p, "property name or '}'");
             Value k = jp_string(p);
             TRY(k);
             jp_ws(p);
-            if (p->i >= p->n || p->c[p->i] != ':') return jp_error(p);
+            if (p->i >= p->n || p->c[p->i] != ':') return jp_expected(p, "':' after property name");
             p->i++;
             Value v = jp_value(p, depth + 1);
             TRY(v);
@@ -106,7 +128,7 @@ static Value jp_value(JP *p, int depth) {
                 p->i++;
                 return V_OBJ(o);
             }
-            return jp_error(p);
+            return jp_expected(p, "',' or '}' after property value");
         }
     }
     if (c == '[') {
@@ -130,7 +152,7 @@ static Value jp_value(JP *p, int depth) {
                 p->i++;
                 return V_OBJ(a);
             }
-            return jp_error(p);
+            return jp_expected(p, "',' or ']' after array element");
         }
     }
     if (c == '-' || (c >= '0' && c <= '9')) {

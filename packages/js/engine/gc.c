@@ -201,7 +201,7 @@ static void trace(GCHdr *h) {
     }
 }
 
-static void mark_conservative(void **from, void **to) {
+__attribute__((no_sanitize_address)) static void mark_conservative(void **from, void **to) {
     for (void **p = from; p < to; p++) {
         void *q = *p;
         if (q && set_has(q)) mark_h((GCHdr *)q);
@@ -331,7 +331,9 @@ static void gc_collect(void) {
     }
     // the byte count is approximate: objects own malloc'd parts too
     R.bytes = live * 96;
-    R.threshold = R.bytes * 2 < (32u << 20) ? (32u << 20) : R.bytes * 2;
+    size_t floor_bytes = R.gc_stress ? 4096 : (32u << 20);
+    R.threshold = R.bytes * 2 < floor_bytes ? floor_bytes : R.bytes * 2;
+    if (R.gc_stress) R.threshold = R.bytes + 4096;
 }
 
 static void gc_maybe(void) {

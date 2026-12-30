@@ -68,6 +68,10 @@ static void init_runtime(int argc, char **argv) {
     R.stack_end = R.stack + STACK_SIZE;
     R.sp = R.hwm = R.stack;
     R.threshold = 32u << 20;
+    if (getenv("JS_GC_STRESS")) {
+        R.gc_stress = true;
+        R.threshold = 4096;
+    }
     R.start_ms = now_ms();
     R.argc = argc;
     R.argv = argv;

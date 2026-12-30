@@ -359,8 +359,8 @@ static Str *fn_base(Obj *o, Str *ctor, bool null_proto, Str *tag) {
     sb_init(&b);
     Obj *t = o;
     if (t->cls == CLS_FUNCTION && (t->u.fn.func->flags & FN_CLASS)) {
-        Prop *np = obj_find(o, K(A_name));
-        Str *name = np && np->v.tag == T_STR && np->v.s->len ? np->v.s : NULL;
+        Str *nm = func_name_of(o);
+        Str *name = nm->len ? nm : NULL;
         sb_cstr(&b, "[class ");
         if (name) sb_str(&b, name);
         else sb_cstr(&b, "(anonymous)");

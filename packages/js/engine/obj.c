@@ -309,11 +309,24 @@ static Value get(Value obj, Key k) {
     }
 }
 
+// Strict-mode code throws when an assignment does nothing.
+static bool strict_set;
+static Value set_failed(Obj *o, Key k, Value v, int why) {
+    if (!strict_set) return v;
+    char *ks = str_utf8(key_display(k), NULL);
+    Value e;
+    if (why == 0) e = throw_error(E_TYPE, "Cannot assign to read only property '%s' of object '%s'", ks, o->cls == CLS_ARRAY ? "[object Array]" : "#<Object>");
+    else if (why == 1) e = throw_error(E_TYPE, "Cannot set property %s of %s which has only a getter", ks, "#<Object>");
+    else e = throw_error(E_TYPE, "Cannot add property %s, object is not extensible", ks);
+    free(ks);
+    return e;
+}
+
 static Value set_on(Obj *o, Key k, Value v, Value receiver) {
     uint32_t i;
     if (o->cls == CLS_ARRAY || o->cls == CLS_ARGUMENTS) {
         if (is_array_index_key(k, &i)) {
-            if (o->frozen) return v;
+            if (o->frozen) return set_failed(o, k, v, 0);
             if (i < o->len) {
                 if (!IS_EMPTY(o->items[i])) {
                     o->items[i] = v;
@@ -335,7 +348,7 @@ static Value set_on(Obj *o, Key k, Value v, Value receiver) {
                 }
                 return v;
             }
-            if (!o->extensible) return v;
+            if (!o->extensible) return set_failed(o, k, v, 2);
             if (i < o->len + 10000000u) {
                 if (i >= o->len) array_set_len(o, i + 1);
                 o->items[i] = v;
@@ -358,10 +371,12 @@ static Value set_on(Obj *o, Key k, Value v, Value receiver) {
             if (is_callable(p->set)) {
                 Value r = call(p->set, receiver, 1, &v);
                 TRY(r);
+                return v;
             }
-            return v;
+            return set_failed(o, k, v, 1);
         }
         if (p->flags & PF_WRITE) p->v = v;
+        else return set_failed(o, k, v, 0);
         return v;
     }
     for (Obj *q = o->proto; q; q = q->proto) {
@@ -371,14 +386,15 @@ static Value set_on(Obj *o, Key k, Value v, Value receiver) {
                 if (is_callable(pp->set)) {
                     Value r = call(pp->set, receiver, 1, &v);
                     TRY(r);
+                    return v;
                 }
-                return v;
+                return set_failed(o, k, v, 1);
             }
-            if (!(pp->flags & PF_WRITE)) return v;
+            if (!(pp->flags & PF_WRITE)) return set_failed(o, k, v, 0);
             break;
         }
     }
-    if (!o->extensible) return v;
+    if (!o->extensible) return set_failed(o, k, v, 2);
     obj_add(o, k, PF_DEFAULT)->v = v;
     return v;
 }
@@ -565,7 +581,7 @@ static void own_keys(Obj *o, Value **out, uint32_t *n, bool syms, bool strs, boo
                 ks[cnt++] = V_STR((Str *)p->key);
             }
         }
-        if (!only_enum && o->cls == CLS_ARRAY) ks[cnt++] = V_STR(A_length);
+        if (!only_enum && (o->cls == CLS_ARRAY || o->cls == CLS_STRING)) ks[cnt++] = V_STR(A_length);
     }
     if (syms)
         for (uint32_t i = 0; i < o->nprops; i++) {

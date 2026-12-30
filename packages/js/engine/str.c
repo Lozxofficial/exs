@@ -129,7 +129,7 @@ static Str *intern_lookup(const uint16_t *c, uint32_t n, uint32_t h, uint32_t *s
         if (!s) break;
         if (s == (Str *)1) {
             if (tomb == UINT32_MAX) tomb = j;
-        } else if (s->hash == h && s->len == n && !memcmp(s->c, c, (size_t)n * 2))
+        } else if (s->hash == h && s->len == n && (!n || !memcmp(s->c, c, (size_t)n * 2)))
             return s;
         j = (j + 1) & m;
     }
@@ -258,7 +258,7 @@ static void sb_ch(SB *b, uint32_t ch) {
 }
 static void sb_u16(SB *b, const uint16_t *c, uint32_t n) {
     sb_grow(b, n);
-    memcpy(b->c + b->len, c, (size_t)n * 2);
+    if (n) memcpy(b->c + b->len, c, (size_t)n * 2);
     b->len += n;
 }
 static void sb_str(SB *b, Str *s) { sb_u16(b, s->c, s->len); }

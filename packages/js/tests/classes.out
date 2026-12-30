@@ -1,0 +1,14 @@
+Rex makes a sound (woof) Rex the lab hidden pm:Rex 1 [ 'Rex' ]
+true true true Animal(Rex) Animal(Rex)
+Dog { name: 'Rex', breed: 'lab' } Dog { name: 'Fido', breed: undefined } Dog function
+[class Animal] { count: 2, registry: [ 'Rex', 'Fido' ] } [class Dog extends Animal] [class (anonymous)] [ 'constructor', 'speak', 'description', 'nick' ]
+TypeError Class constructor Dog cannot be invoked without 'new'
+1 2 true false
+true true MyErr bad 42 MyErr: bad
+6 3 true
+mixed m
+3 P(3,4) P(3,4)
+true false
+true [ 'own' ] { own: 1 }
+2 Counter { count: 2, inc: [Function: inc] }
+exit 0

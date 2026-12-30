@@ -486,6 +486,7 @@ typedef struct Ctl {
 
 typedef struct FS {
     struct FS *parent;
+    bool strict;
     FuncInfo *fi;
     Scope *scope;
     Func *func;
@@ -2038,6 +2039,9 @@ static uint32_t add_func(FS *fs, Func *f) {
 }
 
 static Func *compile_func_into(FS *fs, FuncInfo *fi, Node *klass) {
+    if (fi->body.n && fi->body.items[0]->type == N_EXPR && fi->body.items[0]->a->type == N_STR &&
+        !(fi->body.items[0]->a->flags & NF_PAREN) && str_eq(fi->body.items[0]->a->str, intern_c("use strict")))
+        fs->strict = true;
     Scope *s = fi->scope;
     fs->fi = fi;
     fs->is_derived = (fi->flags & FN_DERIVED) != 0;
@@ -2143,6 +2147,7 @@ static Func *compile_func_into(FS *fs, FuncInfo *fi, Node *klass) {
     f->nparams = np;
     f->length = param_length(fi);
     f->flags = fi->flags;
+    if (fs->strict) f->flags |= FN_STRICT;
     f->name = fi->name ? fi->name : intern_c("");
     f->start = fi->start;
     f->end = fi->end;
@@ -2155,6 +2160,7 @@ static uint32_t compile_function(FS *parent, FuncInfo *fi, Node *klass) {
     FS fs = {0};
     fs.parent = parent;
     fs.Rs = parent->Rs;
+    fs.strict = parent->strict || klass || fi->klass || (fi->flags & FN_CLASS);
     Func *f = compile_func_into(&fs, fi, klass ? klass : fi->klass);
     return add_func(parent, f);
 }

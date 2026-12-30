@@ -1,0 +1,15 @@
+5 mod true
+4 true true
+false
+ENOENT
+c.txt c /a/b .gz /a/c false { root: '/', dir: '/home/u', base: 'f.js', ext: '.js', name: 'f' } ../../d
+x=5 { a: [Object] } 'str' true
+ev 1 2
+once
+ev 3 4
+true true false 1
+AssertionError ERR_ASSERTION
+string true object undefined number
+string object string modules.js
+promisified 42
+exit 0

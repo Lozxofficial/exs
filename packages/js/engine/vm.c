@@ -69,6 +69,8 @@ static Frame *push_frame(Obj *callee, Func *f, Value thisv, Value *args, uint32_
     fr->argc = argc;
     fr->base = args + argc;
     fr->env = callee ? callee->u.fn.env : NULL;
+    // sloppy-mode functions see the global object for a missing this
+    if (IS_NULLISH(thisv) && !(f->flags & (FN_STRICT | FN_ARROW))) thisv = V_OBJ(R.global);
     fr->thisv = thisv;
     fr->newtarget = newtarget;
     fr->gen = NULL;
@@ -1001,11 +1003,28 @@ static void run_job(Job j) {
         promise_resolve(child, r);
 }
 
+// process.nextTick callbacks run before promise jobs
+static void run_ticks(void) {
+    while (R.ticks && R.ticks->len) {
+        Value fn = R.ticks->items[0];
+        memmove(R.ticks->items, R.ticks->items + 1, (R.ticks->len - 1) * sizeof(Value));
+        R.ticks->len--;
+        Value r = call(fn, V_UNDEF, 0, NULL);
+        if (IS_EXC(r)) {
+            R.has_exc = false;
+            print_uncaught(R.exc);
+            exit(1);
+        }
+    }
+}
+
 static void run_jobs(void) {
+    run_ticks();
     while (R.jobhead != R.jobtail) {
         Job j = R.jobs[R.jobhead];
         R.jobhead = (R.jobhead + 1) % R.jobcap;
         run_job(j);
+        run_ticks();
         gc_maybe();
     }
     report_rejections();
@@ -1311,6 +1330,12 @@ static Value not_function_error(Value fn) {
 
 // Executes frames from the top until the entry frame returns.
 // mode 1: raise R.exc straight away (generator throw()/return()).
+static Value tdz_error(const char *name) {
+    if (!strcmp(name, "this"))
+        return throw_error(E_REFERENCE, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
+    return throw_error(E_REFERENCE, "Cannot access '%s' before initialization", name);
+}
+
 static Value run(int mode) {
     Frame *fr = &R.frames[R.nframes - 1];
     uint8_t *pc = fr->pc;
@@ -1350,7 +1375,7 @@ static Value run(int mode) {
             Value v = base[s];
             if (IS_EMPTY(v)) {
                 char *u = str_utf8(consts[n].s, NULL);
-                Value e = throw_error(E_REFERENCE, "Cannot access '%s' before initialization", u);
+                Value e = tdz_error(u);
                 free(u);
                 (void)e;
                 goto exception;
@@ -1362,7 +1387,7 @@ static Value run(int mode) {
             uint32_t s = RD16(), n = RD32();
             if (IS_EMPTY(base[s])) {
                 char *u = str_utf8(consts[n].s, NULL);
-                throw_error(E_REFERENCE, "Cannot access '%s' before initialization", u);
+                tdz_error(u);
                 free(u);
                 goto exception;
             }
@@ -1377,7 +1402,7 @@ static Value run(int mode) {
             Env *e = env_at(fr->env, d);
             if (IS_EMPTY(e->v[i])) {
                 char *u = str_utf8(consts[n].s, NULL);
-                throw_error(E_REFERENCE, "Cannot access '%s' before initialization", u);
+                tdz_error(u);
                 free(u);
                 goto exception;
             }
@@ -1454,7 +1479,9 @@ static Value run(int mode) {
         }
         case OP_SET_PROP: {
             Key k = K(consts[RD32()].s);
+            strict_set = fr->func->flags & FN_STRICT;
             Value v = set(sp[-2], k, sp[-1]);
+            strict_set = false;
             CHECK(v);
             sp[-2] = sp[-1];
             sp--;
@@ -1474,7 +1501,9 @@ static Value run(int mode) {
             break;
         }
         case OP_SET_ELEM: {
+            strict_set = fr->func->flags & FN_STRICT;
             Value v = set_v(sp[-3], sp[-2], sp[-1]);
+            strict_set = false;
             CHECK(v);
             sp[-3] = sp[-1];
             sp -= 2;
@@ -1940,7 +1969,7 @@ static Value run(int mode) {
         case OP_ARRAY: {
             uint32_t n = RD32();
             Obj *a = array_new(n);
-            memcpy(a->items, sp - n, n * sizeof(Value));
+            if (n) memcpy(a->items, sp - n, n * sizeof(Value));
             a->len = n;
             sp -= n;
             PUSH(V_OBJ(a));
@@ -2031,7 +2060,7 @@ static Value run(int mode) {
             }
             Handler *h = &R.handlers[R.nhandlers++];
             h->frame = R.nframes - 1;
-            h->catch_pc = (pc + off) - fr->func->code;
+            h->catch_pc = (pc - 1 + off) - fr->func->code;
             h->sp = sp - base;
             h->env = fr->env;
             h->kind = kind;

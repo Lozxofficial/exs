@@ -1,0 +1,26 @@
+got a
+{ value: 0, done: false } { value: 1, done: false } { value: 2, done: false } { value: 'done', done: true } { value: undefined, done: true }
+[ 0, 1, 2, 3 ] [ 0, 1 ]
+[ 1, 2, 3, 4, 5 ]
+[ 1, 2, 3, 4 ] 4
+0 a
+1 b
+x 1
+y 2
+[ 'x', 'y' ] [ 1, 2 ] [ [ 'x', 1 ], [ 'y', 2 ] ]
+[
+  0, 1,  1,  2,  3,
+  5, 8, 13, 21, 34
+]
+{ value: 42, done: true } { value: undefined, done: true }
+1
+cleanup
+cleanup
+caught boom
+[ [ 'a', 1 ], [ 'b', 2 ] ] { c: 3 }
+Set(4) { 'h', 'e', 'l', 'o' } 4 true helo
+[ 1, 2, 3, 4 ] [ 1, 2, 3 ]
+true function [object Generator]
+3 4
+[ 'X', 'Y', 'Z' ]
+exit 0

@@ -196,7 +196,7 @@ typedef struct Env {
 // Compiled code of one function.
 enum {
     FN_ARROW = 1, FN_GENERATOR = 2, FN_ASYNC = 4, FN_METHOD = 8, FN_CTOR = 16, FN_DERIVED = 32,
-    FN_CLASS = 64, FN_USES_ARGS = 128, FN_USES_THIS = 256, FN_FIELDS = 512, FN_GETTER = 1024
+    FN_CLASS = 64, FN_USES_ARGS = 128, FN_USES_THIS = 256, FN_FIELDS = 512, FN_GETTER = 1024, FN_STRICT = 2048
 };
 typedef struct Func {
     GCHdr h;
@@ -237,7 +237,7 @@ typedef struct Frame {
     uint8_t ctor;  // called by new: a non-object result means this
 } Frame;
 
-#define MAX_FRAMES 4000
+#define MAX_FRAMES 12000
 #define STACK_SIZE (512 * 1024)
 
 typedef struct Job {
@@ -288,7 +288,7 @@ typedef struct Rt {
     Obj *errprotos[8];
     Obj *errctors[8];
     Obj *Promise, *Array, *Object, *Function;
-    Obj *array_values, *retsig;
+    Obj *array_values, *retsig, *ticks;
     Obj *forin_dummy;
 
     Sym *sym_iterator, *sym_asyncIterator, *sym_hasInstance, *sym_toStringTag, *sym_toPrimitive,
@@ -308,6 +308,7 @@ typedef struct Rt {
     int exit_code;
     bool repl;
     bool dump;
+    bool gc_stress; // JS_GC_STRESS: collect very often (for testing)
     double start_ms;
     int labelcounter;
 } Rt;

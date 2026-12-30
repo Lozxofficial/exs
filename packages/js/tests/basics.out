@@ -1,0 +1,32 @@
+3.5 -1.5 2.5 0.4 1 -1 1024 0.3333333333333333
+0.30000000000000004 1e+21 1e-7 123456789012345680000 -0 [ -0 ] 5e-324 9007199254740992
+number string object undefined object object function symbol
+10 52 52 2 1 NaN [object Object] 1,23
+true false true false false true
+1 7 6 -6 -2147483648 4294967295 -4 0
+3 s r t 2 str
+dflt undefined undefined undefined or 0 and
+{ n: 6, m: 7 }
+for 0
+for 2
+k 0
+1 1
+2 1
+in 0
+in p
+in q
+three
+four
+d
+y
+[ 2, 4, 6 ] [ 'h', 'é', 'l', 'l', 'o' ] [ 1, 2 ]
+1 9 [ 4, 5 ] 1 deep { z: 2, y: 3 }
+[ 1, 2, [], 1 ] [ 1, 2, [ 3, 4 ], 4 ]
+42 255 3.14 16 0 12000 7
+ff 11111111 3.14 1234.57 1e+21 1.23e-6
+9007199254740991 true true true false
+5 Infinity 3 -2 -1 -4 5 3
+function undefined 2 true false { m: 7 }
+in block
+[ 1, 10, 2, 3 ] [ 1, 2, 3, 10 ] [ 'C', 'a', 'b' ]
+exit 0
