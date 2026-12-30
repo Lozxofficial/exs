@@ -632,7 +632,7 @@ tests = ["sable runs a DATA step with BY groups, FIRST./LAST. and a sum statemen
          "sable reads a program from stdin", "sable reports an unknown procedure"]
 
 [[req]]
-id = "HLR-CMD-011"
+id = "HLR-CMD-013"
 title = "Python"
 text = """exs shall provide python (in a package), which shall compile Python 3 programs to bytecode
 and run them, from a file, a -c argument or standard input, with the language's classes,
