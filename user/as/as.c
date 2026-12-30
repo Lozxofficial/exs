@@ -1150,15 +1150,124 @@ static void statement(Asm *a, const char *s, const char *e) {
     }
 }
 
+// Which repeat directive (.rept, .irp, .irpc) a line starts, or 0; *rest is
+// set past the name. .endr gives -1.
+static int repeat_kind(const char *s, const char *e, const char **rest) {
+    while (s < e && isspace((unsigned char)*s)) s++;
+    static const char *names[] = {".rept", ".irpc", ".irp", ".endr"};
+    for (int k = 0; k < 4; k++) {
+        size_t n = strlen(names[k]);
+        if ((size_t)(e - s) < n || strncasecmp(s, names[k], n)) continue;
+        if (s + n < e && !isspace((unsigned char)s[n]) && s[n] != ';' && s[n] != '#') continue;
+        *rest = s + n;
+        return k == 3 ? -1 : k + 1;
+    }
+    return 0;
+}
+
+static void parse_text(Asm *a, const char *text);
+
+// Appends body with every \name replaced by value (and \() removed).
+static void subst(char **out, size_t *len, size_t *cap, const char *body, size_t blen, const char *name,
+                  const char *val, size_t vlen) {
+    size_t nl = name ? strlen(name) : 0;
+    for (size_t i = 0; i < blen;) {
+        const char *ins = body + i;
+        size_t il = 1, skip = 1;
+        if (name && body[i] == '\\') {
+            if (i + 2 < blen && body[i + 1] == '(' && body[i + 2] == ')')
+                ins = "", il = 0, skip = 3;
+            else if (i + 1 + nl <= blen && !strncmp(body + i + 1, name, nl) &&
+                     (i + 1 + nl == blen || !sym_char((unsigned char)body[i + 1 + nl])))
+                ins = val, il = vlen, skip = 1 + nl;
+        }
+        if (*len + il + 1 > *cap) {
+            *cap = (*len + il + 1) * 2;
+            *out = realloc(*out, *cap);
+            if (!*out) abort();
+        }
+        memcpy(*out + *len, ins, il);
+        *len += il;
+        i += skip;
+    }
+    (*out)[*len] = 0;
+}
+
+// Expands .rept count / .irp sym, values / .irpc sym, chars: the body runs
+// from body to body_end (whole lines). Each copy is assembled in turn.
+static void expand_repeat(Asm *a, int kind, const char *args, const char *args_end, const char *body,
+                          const char *body_end, int line) {
+    size_t blen = (size_t)(body_end - body), len = 0, cap = blen + 64;
+    char *out = malloc(cap);
+    if (!out) abort();
+    out[0] = 0;
+    const char *s = args, *e = trim(&s, args_end);
+    if (kind == 1) {
+        int64_t n;
+        Parser ps = {a, s, e, 0};
+        Expr *x = parse_binary(&ps, 0);
+        if (!x || ps.bad || eval_const(a, x, &n)) {
+            free(out);
+            return as_error(a, ".rept needs a constant count");
+        }
+        for (int64_t i = 0; i < n && !a->ended && !a->nerr; i++) {
+            len = 0;
+            subst(&out, &len, &cap, body, blen, NULL, NULL, 0);
+            a->line = line;
+            parse_text(a, out);
+        }
+    } else {
+        const char *q = s;
+        while (q < e && sym_char((unsigned char)*q)) q++;
+        char name[256];
+        size_t nl = (size_t)(q - s);
+        if (!nl || nl >= sizeof(name)) {
+            free(out);
+            return as_error(a, "%s needs a name", kind == 2 ? ".irpc" : ".irp");
+        }
+        memcpy(name, s, nl);
+        name[nl] = 0;
+        while (q < e && (isspace((unsigned char)*q) || *q == ',')) q++;
+        if (kind == 2) { // .irpc: one copy per character
+            for (const char *c = q; (c < e || c == q) && !a->nerr; c++) {
+                len = 0;
+                subst(&out, &len, &cap, body, blen, name, c, c < e ? 1 : 0);
+                a->line = line;
+                parse_text(a, out);
+                if (c >= e) break;
+            }
+        } else { // .irp: one copy per comma or space separated value
+            const char *v = q;
+            do {
+                while (v < e && isspace((unsigned char)*v)) v++;
+                const char *ve = v;
+                while (ve < e && *ve != ',' && !isspace((unsigned char)*ve)) ve++;
+                len = 0;
+                subst(&out, &len, &cap, body, blen, name, v, (size_t)(ve - v));
+                a->line = line;
+                parse_text(a, out);
+                v = ve;
+                while (v < e && isspace((unsigned char)*v)) v++;
+                if (v < e && *v == ',') v++;
+            } while (v < e && !a->nerr);
+        }
+    }
+    free(out);
+}
+
 // Splits the source into lines and statements (';' separates them), and
 // drops comments: '#' to the end of the line, "//" after a space, /* ... */.
 static void parse_source(Asm *a, const char *text) {
+    a->line = 0;
+    parse_text(a, text);
+}
+
+static void parse_text(Asm *a, const char *text) {
     size_t cap = 4096;
     char *buf = malloc(cap);
     if (!buf) abort();
     int in_comment = 0;
     const char *p = text;
-    a->line = 0;
     while (*p && !a->ended) {
         a->line++;
         const char *eol = strchr(p, '\n');
@@ -1204,6 +1313,40 @@ static void parse_source(Asm *a, const char *text) {
                 continue;
             }
             buf[n++] = *q++;
+        }
+        const char *rest;
+        int rk = in_comment ? 0 : repeat_kind(buf, buf + n, &rest);
+        if (rk > 0) { // collect the body up to the matching .endr
+            int line = a->line, depth = 1;
+            const char *body = *eol ? eol + 1 : eol, *b = body, *body_end = NULL;
+            char *args = as_strndup(a, rest, (size_t)(buf + n - rest));
+            while (*b) {
+                const char *be = strchr(b, '\n');
+                if (!be) be = b + strlen(b);
+                const char *r;
+                int k = repeat_kind(b, be, &r);
+                a->line++;
+                if (k > 0) depth++;
+                else if (k < 0 && --depth == 0) {
+                    body_end = b;
+                    p = *be ? be + 1 : be;
+                    break;
+                }
+                b = *be ? be + 1 : be;
+            }
+            if (!body_end) {
+                as_error(a, "missing .endr");
+                break;
+            }
+            int end_line = a->line;
+            expand_repeat(a, rk, args, args + strlen(args), body, body_end, line);
+            a->line = end_line;
+            continue;
+        }
+        if (rk < 0) {
+            as_error(a, ".endr without .rept");
+            p = *eol ? eol + 1 : eol;
+            continue;
         }
         size_t start = 0;
         for (size_t i = 0; i <= n && !a->ended; i++) {
