@@ -1,0 +1,47 @@
+1 -2 3.0 1e+100 1.5e-07 123456789.123 inf -inf nan
+3 -4 -2 0.5 1.4142135623730951 100000000000000000000 -9223372036854775808 1180591620717411303424 -1
+0.30000000000000004 0.3333333333333333 0.6666666666666666 100.0 1e+16 1000000000000000.0 1e-05 0.0001 -0.0 5e-324
+42 -31 12 3 -3 1.5 -2000.0
+0xff 0o10 0b101 -0xff 3 2.5 (3, 2) (-4, 3) (3.0, 1.5)
+3.14 2.67 0 2 -2 1200 1200
+3 2 c (1, 'a') None 1
+6 1.0 [1, 2] 1 4
+2 3 False False True True True True False
+True True True <class 'int'> <class 'str'> <class 'NoneType'>
+hello, world HELLO, WORLD H d llo dlroW ,olleH Hlo ol 12 4 8 3
+['Hello', 'World'] HeLLo, WorLd True False pad ['a', 'b', '', 'c']
+a-b-c ***abc*** 007 x  |   x  3.14|42  |s|'s'
+1     r l    |    c    0003.142 1,234,567 ff 0b101 1.234568e+04 0.000123 25.000000%
+'Ann' has 003 items, n * 2 = 6,    Ann, 3.14, {literal}
+ünïcödé 7 ÜNÏCÖDÉ ababab True 65 a ☺ "it's" 'say "hi"' 'tab\there\n'
+[1, 1, 2, 3, 4, 5, 6, 9] [9, 6, 5, 4, 3, 2, 1, 1] 4 2 [1, 2] [6, 9] [9, 6, 5, 4, 3, 2, 1, 1]
+[1, 1, 2, 3, 4, 5, 6, 9, 7] 8 0 [1, 1, 2, 3, 4, 5, 6, 9, 7]
+['a', 'b', 'c', 3, 4, 5, 6, 9, 7]
+(1, 2, 3) 1 [2, 3] (1, 2, 3, 4) (1, 2, 3, 1, 2, 3) 1 True 3 (3, 2, 1)
+{'a': 1, 'b': 2, 'c': 3} None 0 ['a', 'b', 'c'] [1, 2, 3] [('a', 1), ('b', 2), ('c', 3)] True 3
+1 {'b': 2, 'c': 3, 'z': 26} 26 {'b': 4, 'c': 6, 'z': 52} {'x': 1, 'y': 2} {'a': 1, 'b': 2}
+{'b': 20, 'c': 3, 'z': 26, 'q': 5} ['b', 'c', 'q', 'z'] {'b': 20, 'c': 3, 'z': 26, 'q': 5, 'new': 0}
+{2, 3, 5} {9, 2, 3, 5} {2, 3} {3, 5} {2, 10, 5} {0, 1, 2} frozenset({1, 2}) set() True
+[0, 1, 2, 3, 4] [2, 5, 8] [10, 7, 4, 1] range(0, 5) 15 range(2, 5)
+1 a; 2 b; 3 c; 
+1-a 2-b 
+1 2 4 5 
+for-else ran 2
+['1', '2'] [1, 'x'] True True [4, 6]
+[(1, 0), (2, 0), (2, 1)] [['a', 'b'], ['c']]
+generator [0, 1, 4, 9] []
+63
+1000000 10 15 255 1000.0 0.5 5.0 10.5
+3 False 0 default None
+True True True True True True
+int 12 1.0 1.0 [1, 'a'] None True '\xe9'
+b'AB' 98 b'xy' bytearray(b'hi') hello b'h\xc3\xa9llo' [97, 98]
+True True True False
+['A', 'b', 'c'] [(1, 'z'), (2, 'a'), (2, 'b')]
+1, 2, 3
+True int 1 b'\x00\xff' 1
+False (3, 4)  5 3.0
+50% ff 10 1.234500e+03 1.234e-05       abcd| A-007
+False xyc ['a', 'b', 'c'] [' a', 'b']
+['line1', 'line2', 'line3'] True True True True Hello World abc
+('a', 'b', 'c') ('', '', 'abc') a   b x [1]

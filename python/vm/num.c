@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "py.h"
 
@@ -786,12 +787,12 @@ Obj *float_binop(double a, double b, int op) {
                 mod += b;
                 div -= 1.0;
             }
-        } else mod = copysign(0.0, b);
+        } else mod = py_copysign(0.0, b);
         double floordiv;
         if (div) {
             floordiv = floor(div);
             if (div - floordiv > 0.5) floordiv += 1.0;
-        } else floordiv = copysign(0.0, a / b);
+        } else floordiv = py_copysign(0.0, a / b);
         return new_float(op == OP_MOD ? mod : floordiv);
     }
     case OP_POW: {

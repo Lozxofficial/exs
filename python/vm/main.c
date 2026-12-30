@@ -270,6 +270,9 @@ static int run_main(int argc, char **argv) {
     // sys.argv and sys.path
     list_append(vm.argv, new_strz(cmd ? "-c" : mod ? mod : file ? file : ""));
     for (int k = i; k < argc; k++) list_append(vm.argv, new_strz(argv[k]));
+    // like CPython: the script is known by its absolute path (tracebacks, __file__)
+    static char absfile[4096];
+    if (file && strcmp(file, "-") && file[0] != '/' && realpath(file, absfile)) file = absfile;
     if (file) {
         char *d = strdup(file);
         char *slash = strrchr(d, '/');

@@ -1,0 +1,68 @@
+NotFound missing 404 ('missing',)
+finally 0
+arith/index: ZeroDivisionError division by zero
+finally 1
+arith/index: IndexError list index out of range
+finally 2
+lookup: KeyError('k')
+finally 3
+other: ValueError invalid literal for int() with base 10: 'x' ValueError("invalid literal for int() with base 10: 'x'")
+finally 4
+other: NameError name 'undefined_name' is not defined NameError("name 'undefined_name' is not defined")
+finally 5
+other: AttributeError 'NoneType' object has no attribute 'attr' AttributeError("'NoneType' object has no attribute 'attr'")
+finally 6
+other: TypeError can only concatenate str (not "int") to str TypeError('can only concatenate str (not "int") to str')
+finally 7
+other: AssertionError n must be negative AssertionError('n must be negative')
+finally 8
+other: ValueError  ValueError()
+finally 9
+else: ok
+finally 10
+finally runs before return
+try
+loop finally 0
+loop finally 1
+loop finally 2
+2
+converted ZeroDivisionError division by zero
+during KeyError(1)
+('a', 2) ('a', 2)
+handling
+reraised 'inner'
+[Errno 2] No such file: 'f.txt' 2 No such file f.txt
+FNF [Errno 2] No such file or directory: '/nonexistent/file.txt'
+True True True
+exit code 3
+NameError name 'x' is not defined
+Unbound cannot access local variable 'y' where it is not associated with a value
+plain
+['a note']
+5 is not in list
+invalid literal for int() with base 10: '12a'
+could not convert string to float: 'abc'
+'int' object has no attribute 'foo'
+object of type 'int' has no len()
+can only concatenate list (not "tuple") to list
+'<' not supported between instances of 'int' and 'str'
+unhashable type: 'list'
+too many values to unpack (expected 2)
+not enough values to unpack (expected 3, got 1)
+StopIteration
+ModuleNotFoundError No module named 'nosuchmodule'
+string index out of range
+integer modulo by zero
+float division by zero
+None True
+ValueError('v') KeyError('k') 'k' Exception() (1, 2)
+caught deep deep
+end
+Traceback (most recent call last):
+  File "exceptions.py", line 224, in <module>
+    deep_raise()
+  File "exceptions.py", line 216, in deep_raise
+    inner()
+  File "exceptions.py", line 215, in inner
+    raise ValueError("deep")
+ValueError: deep

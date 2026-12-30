@@ -374,6 +374,7 @@ enum { OP_ADD, OP_SUB, OP_MUL, OP_MATMUL, OP_TRUEDIV, OP_FLOORDIV, OP_MOD, OP_PO
 enum { U_NEG, U_POS, U_INVERT, U_NOT };
 
 // --- errors (err.c) ---
+#define raise py_raise // libc has raise(sig)
 Obj *raise(Type *t, const char *fmt, ...);
 Obj *raise_obj(Obj *exc);
 int raise_i(Type *t, const char *fmt, ...);

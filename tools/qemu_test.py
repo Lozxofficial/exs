@@ -365,7 +365,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(10 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(11 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -505,6 +505,37 @@ JAVA = [
                  stdin=True),
     ("java NoSuchClass\n", "Error: Could not find or load main class NoSuchClass",
      "java reports a missing main class", 60),
+]
+
+# Python: the python package from the boot disk's repository, then the
+# programs in python/tests (python-tests on the boot disk), each compared with
+# what CPython printed for them (python/tests/*.out).
+PT = "/mnt/sata0p1/python-tests"
+
+
+def python_program(name, label, stdin=False, timeout=300):
+    feed = f" < {PT}/{name}.in" if stdin else ""
+    return (f"python {PT}/{name}.py{feed} 2>&1 | cmp - {PT}/{name}.out && echo same as CPython: {name}\n",
+            f"\nsame as CPython: {name}\n", label, timeout)
+
+
+PYTHON = [
+    ("pkg -y install python\n", "(1/1) installing python 3.12...", "pkg installs Python"),
+    ("python --version\n", "Python 3.12.0", "python --version"),
+    ("python -c 'import sys; print(sum(range(101)), 2 ** 100, sys.platform)'\n",
+     "5050 1267650600228229401496703205376 exs", "python -c runs a one-line program", 60),
+    ("echo 'print(6 * 7)' | python\n", "\n42\n", "python runs a program from standard input", 60),
+    python_program("basics", "Python: numbers, strings, lists, dicts, sets and comprehensions print what CPython prints"),
+    python_program("functions", "Python: closures, generators, decorators, keyword arguments"),
+    python_program("classes", "Python: classes, inheritance, properties, dunder methods, built-in subclasses"),
+    python_program("exceptions", "Python: exceptions, finally, context managers and an uncaught traceback"),
+    python_program("library", "Python: collections, itertools, functools, json, random, dataclasses, enum"),
+    python_program("regex", "Python: the re module"),
+    python_program("files", "Python: standard input, files, directories and the exit status", stdin=True),
+    (f"python --dis {PT}/basics.py | head -3\n", "Disassembly of <code <module>, line 1>:",
+     "python --dis lists the bytecode", 60),
+    ("python /no/such.py\n", "python: can't open file '/no/such.py': [Errno 2] No such file or directory",
+     "python reports a missing file", 60),
 ]
 
 IPC = [
@@ -1642,7 +1673,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(11 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(12 packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1796,6 +1827,7 @@ def main():
             kotlin_desktop(m, args.out, passed)
         if args.java:
             m.run(JAVA, passed)
+        m.run(PYTHON, passed)
         m.qmp.type("pkg list -a")  # leave a listing on screen for the screenshot
         m.qmp.type("\n")
         time.sleep(2)

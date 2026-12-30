@@ -88,7 +88,8 @@ MATH1(cbrt, cbrt(x), 0)
 MATH1(fabs, fabs(x), 0)
 MATH1(degrees, x * (180.0 / M_PI), 0)
 MATH1(radians, x * (M_PI / 180.0), 0)
-MATH1(exp2, pow(2.0, x), isinf(r))
+static volatile double two = 2.0; // clang would make pow(2, x) exp2, which exs libm lacks
+MATH1(exp2, pow(two, x), isinf(r))
 
 static Obj *log_of(Obj *o) {
     // big ints: log of the leading digits plus the bits shifted off
