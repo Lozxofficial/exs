@@ -514,8 +514,9 @@ PT = "/mnt/sata0p1/python-tests"
 
 
 def python_program(name, label, stdin=False, timeout=300):
-    feed = f" < {PT}/{name}.in" if stdin else ""
-    return (f"python {PT}/{name}.py{feed} 2>&1 | cmp - {PT}/{name}.out && echo same as CPython: {name}\n",
+    # run from PT: the shell takes command lines of up to 160 characters
+    feed = f" < {name}.in" if stdin else ""
+    return (f"cd {PT}; python {name}.py{feed} 2>&1 | cmp - {name}.out && echo same as CPython: {name}; cd /\n",
             f"\nsame as CPython: {name}\n", label, timeout)
 
 

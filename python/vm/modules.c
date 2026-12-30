@@ -1172,7 +1172,7 @@ static void sys_init(void) {
     dict_set_str(d, "modules", vm.modules);
     dict_set_str(d, "maxsize", new_int(INT64_MAX));
     dict_set_str(d, "byteorder", intern("little"));
-#ifdef __exs__
+#ifndef __linux__
     dict_set_str(d, "platform", intern("exs"));
 #else
     dict_set_str(d, "platform", intern("linux"));
