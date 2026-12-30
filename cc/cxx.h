@@ -109,3 +109,20 @@ Node *cxx_throw(Token **rest, Token *tok);
 Node *cxx_try(Token **rest, Token *tok);
 Node *to_bool(Node *e);
 Obj *c_function(const char *name, Type *ret, Type *p1, Type *p2);
+
+// more of cxx_expr.c / cxx_decl.c
+Node *deref_ref_node(Node *n);
+Node *cxx_scalar(Node *n);
+Node *cxx_cast(Type *ty, Node *e, Token *tok);
+Node *cxx_braced_value(Type *ty, Token **rest, Token *tok);
+Node *cxx_object_init(Obj *var, Token **rest, Token *tok);
+Node *ctor_prologue2(Obj *fn, Token *init, Token **rest);
+Obj *parse_body_nested(Obj *fn, Token *tok, Token **rest, Scope *sc, Class *cls);
+Obj *cxx_declare_function_in(Scope *sc, Class *cls, Type *fty, VarAttr *attr, char *name, Token *tok, bool is_static_member);
+Token *cxx_skip_body(Token *tok);
+Token *skip_declaration(Token *tok);
+void cxx_queue_body(Obj *fn, Token *body, Scope *sc, Class *cls);
+bool has_auto(Type *ty);
+Type *cxx_func_params(Token **rest, Token *tok, Type *ret);
+extern int range_for_body_depth;
+extern int fn_cleanup_base;

@@ -225,6 +225,7 @@ typedef enum {
     ND_LABEL_VAL, ND_FUNCALL, ND_EXPR_STMT, ND_STMT_EXPR, ND_VAR, ND_VLA_PTR, ND_NUM,
     ND_CAST, ND_MEMZERO, ND_ASM, ND_CAS, ND_EXCH, ND_VA_START, ND_VA_ARG, ND_VA_COPY,
     ND_ALLOCA, ND_BUILTIN, ND_CLEANUP_EXPR, ND_TRAP,
+    ND_OVERLOAD, // C++: a function name before overload resolution (never reaches codegen)
 } NodeKind;
 
 struct Node {
@@ -290,6 +291,14 @@ struct Node {
 
     // inline assembly
     struct AsmStmt *asm_stmt;
+
+    // C++ overload sets (ND_OVERLOAD)
+    Obj *ovl;
+    Template *ovl_tmpl;
+    Node *this_addr;     // for a member function: the object's address
+    bool nonvirtual;     // a qualified call `B::f()`
+    Type **ovl_targs;    // explicit template arguments
+    int ovl_ntargs;
 };
 
 typedef struct {
@@ -378,6 +387,7 @@ struct Type {
     bool scoped_enum;
     char *enum_name;  // for printing
     Obj *enum_consts; // C++ scoped enum constants live in the enum
+    Scope *qual;      // a declarator's qualified name `A::f`: the scope of A
 };
 
 struct Member {

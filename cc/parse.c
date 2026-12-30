@@ -6,7 +6,7 @@
 // values, case ranges, inline asm, and __builtin_* functions. Expressions
 // are in expr.c, statements and function bodies in stmt.c, and
 // initializers in init.c.
-#include "parse.h"
+#include "cxx.h"
 
 Scope *scope;
 Scope *file_scope;
@@ -38,6 +38,7 @@ VarScope *find_var_in(Scope *sc, Token *tok) { return hashmap_get2(&sc->vars, to
 VarScope *scope_lookup(Scope *sc, Token *tok) { return find_var_in(sc, tok); }
 
 VarScope *find_var(Token *tok) {
+    if (cplusplus) return cxx_find_var(tok);
     for (Scope *sc = scope; sc; sc = sc->parent) {
         VarScope *vs = find_var_in(sc, tok);
         if (vs) return vs;
@@ -64,6 +65,8 @@ void push_tag_scope(Token *tok, Type *ty) { hashmap_put2(&scope->tags, tok->loc,
 static Type *find_typedef(Token *tok) {
     if (tok->kind == TK_IDENT) {
         VarScope *sc = find_var(tok);
+        if (sc && cplusplus && sc->var && sc->var->is_function && !sc->var->is_ctor) return NULL;
+        if (sc && cplusplus && sc->var && !sc->var->is_function) return NULL;
         if (sc) return sc->type_def;
     }
     return NULL;
@@ -209,9 +212,11 @@ Token *copy_tok(Token *tok) {
 
 Obj *find_func(char *name) { return hashmap_get(&functions, name); }
 
+static HashMap by_asm; // asm name -> function, for liveness
+
 void mark_referenced(Obj *fn) {
-    if (current_fn) strarray_push(&current_fn->refs, fn->name);
-    else strarray_push(&global_refs, fn->name);
+    if (current_fn) strarray_push(&current_fn->refs, fn->asm_name);
+    else strarray_push(&global_refs, fn->asm_name);
 }
 
 // --- attributes ---
@@ -325,6 +330,11 @@ bool is_typename(Token *tok) {
         if (equal(tok, "bool") && !cplusplus && !is_keyword(tok) && !find_typedef(tok)) return false;
         return true;
     }
+    if (cplusplus) {
+        if (tok->kind == TK_STR || tok->kind == TK_NUM) return false;
+        if (find_typedef(tok)) return true;
+        return cxx_is_type_start(tok);
+    }
     return find_typedef(tok) != NULL;
 }
 
@@ -347,6 +357,52 @@ Type *declspec(Token **rest, Token *tok, VarAttr *attr) {
         if (equal(tok, "__attribute__") || equal(tok, "__attribute")) {
             tok = attributes(tok, attr);
             continue;
+        }
+        if (cplusplus) {
+            if (equal(tok, "virtual") || equal(tok, "explicit") || equal(tok, "friend") || equal(tok, "constexpr") ||
+                equal(tok, "consteval") || equal(tok, "constinit") || equal(tok, "mutable") ||
+                equal(tok, "thread_local") || equal(tok, "register")) {
+                if (attr) {
+                    if (equal(tok, "virtual")) attr->is_virtual = true;
+                    else if (equal(tok, "explicit")) attr->is_explicit = true;
+                    else if (equal(tok, "friend")) attr->is_friend = true;
+                    else if (equal(tok, "constexpr") || equal(tok, "consteval")) attr->is_constexpr = true;
+                    else if (equal(tok, "thread_local")) attr->is_tls = true;
+                }
+                tok = tok->next;
+                continue;
+            }
+            if (equal(tok, "auto")) {
+                if (counter) break;
+                ty = ty_auto;
+                counter += OTHER;
+                tok = tok->next;
+                continue;
+            }
+            if (equal(tok, "class") || equal(tok, "struct") || equal(tok, "union")) {
+                if (counter) break;
+                int kind = equal(tok, "class") ? 1 : equal(tok, "struct") ? 0 : 2;
+                ty = cxx_class_specifier(&tok, tok->next, kind, attr);
+                counter += OTHER;
+                continue;
+            }
+            if (equal(tok, "enum")) {
+                if (counter) break;
+                ty = cxx_enum_specifier(&tok, tok->next);
+                counter += OTHER;
+                continue;
+            }
+            if (equal(tok, "typename") || equal(tok, "decltype") || equal(tok, "::") ||
+                (tok->kind == TK_IDENT && (equal(tok->next, "::") || equal(tok->next, "<")))) {
+                if (counter) break;
+                Token *t2;
+                Type *t = cxx_type_name(&t2, tok);
+                if (!t) error_tok(tok, "unknown type name");
+                ty = t;
+                tok = t2;
+                counter += OTHER;
+                continue;
+            }
         }
         // storage classes
         if (equal(tok, "typedef") || equal(tok, "static") || equal(tok, "extern") ||
@@ -463,15 +519,22 @@ Type *declspec(Token **rest, Token *tok, VarAttr *attr) {
 }
 
 // func-params = ("void" | param ("," param)* ("," "...")?)? ")"
+static Type *cxx_after_params(Token **rest, Token *tok, Type *ty);
+
 static Type *func_params(Token **rest, Token *tok, Type *ty) {
     if (equal(tok, "void") && equal(tok->next, ")")) {
+        Type *f = func_type(ty);
+        if (cplusplus) return cxx_after_params(rest, tok->next->next, f);
         *rest = tok->next->next;
-        return func_type(ty);
+        return f;
     }
     Type head = {0};
     Type *cur = &head;
     bool is_variadic = false;
-    bool no_proto = equal(tok, ")");
+    bool no_proto = equal(tok, ")") && !cplusplus;
+    Token *defaults[64];
+    int nparams = 0;
+    bool any_default = false;
 
     while (!equal(tok, ")")) {
         if (cur != &head) tok = skip(tok, ",");
@@ -482,7 +545,7 @@ static Type *func_params(Token **rest, Token *tok, Type *ty) {
             break;
         }
         Type *ty2;
-        if (tok->kind == TK_IDENT && !is_typename(tok) && (equal(tok->next, ",") || equal(tok->next, ")"))) {
+        if (!cplusplus && tok->kind == TK_IDENT && !is_typename(tok) && (equal(tok->next, ",") || equal(tok->next, ")"))) {
             // K&R identifier list: the types come later, and default to int
             ty2 = copy_type(ty_int);
             ty2->name = tok;
@@ -504,6 +567,25 @@ static Type *func_params(Token **rest, Token *tok, Type *ty) {
             ty2->name = name;
         }
         cur = cur->next = copy_type(ty2);
+        Token *def = NULL;
+        if (cplusplus && equal(tok, "=")) {
+            def = tok->next;
+            any_default = true;
+            int depth = 0;
+            for (tok = tok->next; tok->kind != TK_EOF; tok = tok->next) {
+                if (equal(tok, "(") || equal(tok, "[") || equal(tok, "{")) depth++;
+                else if (equal(tok, ")") || equal(tok, "]") || equal(tok, "}")) {
+                    if (depth == 0) break;
+                    depth--;
+                } else if (depth == 0 && equal(tok, ",")) break;
+            }
+        }
+        if (cplusplus && equal(tok, "...") && equal(tok->next, ")")) {
+            is_variadic = true;
+            tok = tok->next;
+        }
+        if (nparams < 64) defaults[nparams] = def;
+        nparams++;
     }
     if (cur == &head) is_variadic = is_variadic || no_proto;
 
@@ -511,7 +593,46 @@ static Type *func_params(Token **rest, Token *tok, Type *ty) {
     ty->params = head.next;
     ty->is_variadic = is_variadic;
     ty->no_proto = no_proto;
+    if (any_default) {
+        ty->default_args = xcalloc(nparams + 1, sizeof(Node *));
+        for (int i = 0; i < nparams && i < 64; i++)
+            if (defaults[i]) {
+                Node *n = new_node(ND_NULL_EXPR, defaults[i]);
+                ty->default_args[i] = n;
+            }
+    }
+    if (cplusplus) return cxx_after_params(rest, tok->next, ty);
     *rest = tok->next;
+    return ty;
+}
+
+Type *cxx_func_params(Token **rest, Token *tok, Type *ret) { return func_params(rest, tok, ret); }
+
+// After a C++ parameter list: cv- and ref-qualifiers, noexcept, virt-specifiers, a trailing return type.
+static Type *cxx_after_params(Token **rest, Token *tok, Type *ty) {
+    for (;;) {
+        if (equal(tok, "const")) {
+            ty->fn_const = true;
+            tok = tok->next;
+        } else if (equal(tok, "volatile") || equal(tok, "&") || equal(tok, "&&") || equal(tok, "override") ||
+                   equal(tok, "final")) {
+            tok = tok->next;
+        } else if (equal(tok, "noexcept") || equal(tok, "throw")) {
+            tok = tok->next;
+            if (equal(tok, "(")) tok = skip_balanced(tok);
+        } else if (equal(tok, "->")) {
+            Type *rt = typename(&tok, tok->next);
+            ty->return_ty = rt;
+        } else if (equal(tok, "requires")) {
+            tok = tok->next;
+            while (!equal(tok, "{") && !equal(tok, ";") && !equal(tok, "=")) tok = tok->next;
+        } else if (equal(tok, "__attribute__")) {
+            tok = attributes(tok, decl_attr);
+        } else {
+            break;
+        }
+    }
+    *rest = tok;
     return ty;
 }
 
@@ -533,7 +654,20 @@ static Type *array_dimensions(Token **rest, Token *tok, Type *ty) {
     return array_of(ty, (int)eval(e));
 }
 
+// In C++, `T x(args)` initializes x: the parentheses hold expressions, not parameters.
+static bool cxx_paren_is_params(Token *tok) {
+    Token *n = tok->next;
+    if (equal(n, ")") || equal(n, "...") || equal(n, "[")) return true;
+    if (n->kind == TK_NUM || n->kind == TK_STR) return false;
+    if (deducing) return true;
+    return is_typename(n);
+}
+
 static Type *type_suffix(Token **rest, Token *tok, Type *ty) {
+    if (equal(tok, "(") && cplusplus && !cxx_paren_is_params(tok)) {
+        *rest = tok;
+        return ty;
+    }
     if (equal(tok, "(")) return func_params(rest, tok->next, ty);
     if (equal(tok, "[")) return array_dimensions(rest, tok->next, ty);
     *rest = tok;
@@ -542,7 +676,21 @@ static Type *type_suffix(Token **rest, Token *tok, Type *ty) {
 
 // pointers = ("*" ("const" | "volatile" | "restrict" | attribute)*)*
 static Type *pointers(Token **rest, Token *tok, Type *ty) {
-    while (consume(&tok, tok, "*")) {
+    for (;;) {
+        if (cplusplus && (equal(tok, "&") || equal(tok, "&&"))) {
+            bool rv = equal(tok, "&&");
+            if (ty->kind == TY_REF) rv = rv && ty->is_rvref;
+            else ty = ref_to(ty, rv);
+            if (ty->kind == TY_REF) ty->is_rvref = rv;
+            tok = tok->next;
+            tok = attributes(tok, decl_attr);
+            continue;
+        }
+        if (cplusplus && tok->kind == TK_IDENT && equal(tok->next, "::") && equal(tok->next->next, "*")) {
+            // a pointer to member: kept as a plain pointer
+            tok = tok->next->next;
+        }
+        if (!consume(&tok, tok, "*")) break;
         ty = pointer_to(ty);
         for (;;) {
             if (equal(tok, "const") || equal(tok, "__const")) {
@@ -579,11 +727,35 @@ Type *declarator(Token **rest, Token *tok, Type *ty) {
 
     Token *name = NULL;
     Token *name_pos = tok;
-    if (tok->kind == TK_IDENT) {
+    Scope *qual = NULL;
+    if (cplusplus) {
+        if (equal(tok, "...")) tok = tok->next; // a parameter pack
+        if (tok->kind == TK_IDENT || equal(tok, "::")) {
+            Token *t = tok;
+            Scope *q = cxx_qualifier(&t, tok);
+            if (q && (t->kind == TK_IDENT || equal(t, "operator") || equal(t, "~"))) {
+                qual = q;
+                tok = t;
+            }
+        }
+        if (equal(tok, "operator")) {
+            name = cxx_operator_name(&tok, tok);
+        } else if (equal(tok, "~") && tok->next->kind == TK_IDENT) {
+            name = synth_ident(format("~%.*s", tok->next->len, tok->next->loc), tok->next);
+            tok = tok->next->next;
+        }
+    }
+    if (!name && tok->kind == TK_IDENT) {
         name = tok;
         tok = tok->next;
     }
     ty = type_suffix(&tok, tok, ty);
+    if (qual) {
+        if (ty->kind == TY_FUNC || ty->kind == TY_ARRAY || 1) {
+            ty = copy_type(ty);
+            ty->qual = qual;
+        }
+    }
     tok = attributes(tok, decl_attr);
     if (decl_attr && decl_attr->asm_label && ty->kind == TY_FUNC) ty->asm_label = decl_attr->asm_label;
     ty->name = name;
@@ -1107,7 +1279,16 @@ bool is_function(Token *tok) {
 }
 
 // Drop the inline and static functions nothing uses.
+static Obj *func_by_asm(char *name) { return hashmap_get(&by_asm, name); }
+
 static void mark_live(void) {
+    by_asm = (HashMap){0};
+    for (Obj *v = globals; v; v = v->next)
+        if (v->is_function) {
+            v->is_live = false;
+            Obj *old = hashmap_get(&by_asm, v->asm_name);
+            if (!old || (!old->is_definition && v->is_definition)) hashmap_put(&by_asm, v->asm_name, v);
+        }
     Obj **work = NULL;
     int n = 0, cap = 0;
 #define PUSH(f)                                                                          \
@@ -1122,27 +1303,38 @@ static void mark_live(void) {
         if (v->is_function && v->is_definition && v->is_root) PUSH(v);
     for (Obj *v = globals; v; v = v->next)
         for (Relocation *r = v->rel; r; r = r->next) {
-            Obj *f = find_func(*r->label);
+            Obj *f = func_by_asm(*r->label);
             PUSH(f);
         }
     for (int i = 0; i < global_refs.len; i++) {
-        Obj *f = find_func(global_refs.data[i]);
+        Obj *f = func_by_asm(global_refs.data[i]);
         PUSH(f);
     }
     while (n > 0) {
         Obj *f = work[--n];
+        // every function with this symbol is the same function
+        Obj *g0 = func_by_asm(f->asm_name);
+        PUSH(g0);
         for (int i = 0; i < f->refs.len; i++) {
-            Obj *g = find_func(f->refs.data[i]);
+            Obj *g = func_by_asm(f->refs.data[i]);
             PUSH(g);
         }
         if (f->alias_of) {
-            Obj *g = find_func(f->alias_of);
+            Obj *g = func_by_asm(f->alias_of);
             PUSH(g);
         }
     }
 #undef PUSH
     free(work);
+    // declarations share liveness with their definition
+    for (Obj *v = globals; v; v = v->next)
+        if (v->is_function && !v->is_live) {
+            Obj *d = func_by_asm(v->asm_name);
+            if (d && d->is_live) v->is_live = true;
+        }
 }
+
+void mark_live_all(void) { mark_live(); }
 
 void add_toplevel_asm(char *s) { strarray_push(&toplevel_asm, s); }
 
@@ -1156,6 +1348,10 @@ Token *top_level_decl(Token *tok) {
         return skip(tok, ";");
     }
     if (consume(&tok, tok, ";")) return tok;
+    if (cplusplus) {
+        extern Token *cxx_top_level(Token * tok);
+        return cxx_top_level(tok);
+    }
 
     VarAttr attr = {0};
     tok = attributes(tok, &attr);
@@ -1184,7 +1380,15 @@ Obj *parse(Token *tok) {
     global_refs.len = 0;
     toplevel_asm.len = 0;
 
+    if (cplusplus && !ty_auto) {
+        ty_auto = copy_type(ty_void);
+        ty_auto->origin = NULL;
+    }
     while (tok->kind != TK_EOF) tok = top_level_decl(tok);
+    if (cplusplus) {
+        extern void cxx_finish(void);
+        cxx_finish();
+    }
 
     // a tentative definition of an incomplete array has one element
     for (Obj *v = globals; v; v = v->next)

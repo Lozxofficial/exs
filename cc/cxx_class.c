@@ -522,6 +522,7 @@ static void queue_body(Obj *fn, Token *body, Scope *sc, Class *cls) {
     p->body = body;
     p->scope = sc;
     p->cls = cls;
+    fn->body_queued = true;
     if (pending_last) pending_last->next = p;
     else pending = p;
     pending_last = p;
@@ -535,7 +536,9 @@ Type *method_this_type(Class *cls, bool is_const) {
 }
 
 // Skip a function body (or a constructor's initializers and body).
-static Token *skip_body(Token *tok) {
+Token *cxx_skip_body(Token *tok);
+static Token *skip_body(Token *tok) { return cxx_skip_body(tok); }
+Token *cxx_skip_body(Token *tok) {
     if (equal(tok, ":")) {
         while (!equal(tok, "{")) {
             if (equal(tok, "(") || equal(tok, "{") || equal(tok, "[")) {
@@ -655,30 +658,18 @@ static void class_members(Token **rest, Token *tok, Class *cls, Member **cur, in
             continue;
         }
         if (equal(tok, "template")) {
+            Token *t = tok->next;
+            if (equal(t, "<")) t = skip_balanced(t);
+            if (equal(t, "friend")) {
+                tok = skip_declaration(t);
+                continue;
+            }
             tok = cxx_template(tok);
             continue;
         }
         if (equal(tok, "friend")) {
-            // friends are not members: declare free functions/classes in the enclosing namespace
-            Token *t = tok->next;
-            if ((equal(t, "class") || equal(t, "struct")) && equal(t->next->next, ";")) {
-                tok = t->next->next->next;
-                continue;
-            }
-            // skip the declaration, with its body if it has one
-            int depth = 0;
-            for (; tok->kind != TK_EOF; tok = tok->next) {
-                if (equal(tok, "(")) depth++;
-                else if (equal(tok, ")")) depth--;
-                else if (depth == 0 && equal(tok, ";")) {
-                    tok = tok->next;
-                    break;
-                } else if (depth == 0 && equal(tok, "{")) {
-                    // an inline friend definition: a free function in the enclosing namespace
-                    tok = skip_balanced(tok);
-                    break;
-                }
-            }
+            extern Token *cxx_friend(Token * tok, Class * cls);
+            tok = cxx_friend(tok->next, cls);
             continue;
         }
         if (equal(tok, "using")) {
@@ -1201,6 +1192,7 @@ static Obj *synth_method(Class *cls, char *name, Type *param, bool is_ctor, bool
     Node *body = new_node(ND_BLOCK, NULL);
     if (is_ctor) {
         Node *pro = ctor_prologue(fn, NULL);
+        (void)0;
         body->body = pro;
     } else if (is_dtor) {
         body->body = dtor_epilogue(fn);
@@ -1317,21 +1309,53 @@ Member *find_base(Class *derived, Class *base, int *offset) {
 // --- method bodies ---
 
 void parse_method_bodies(void) {
+    extern Obj *parse_body_nested(Obj * fn, Token * tok, Token * *rest, Scope * sc, Class * cls);
     while (pending) {
         PendingBody *p = pending;
         pending = p->next;
         if (!pending) pending_last = NULL;
-        if (p->fn->is_definition) continue;
-        Scope *saved = scope;
-        Class *saved_class = current_class;
-        scope = p->scope;
-        current_class = p->cls;
+        if (p->fn->body) continue;
         Token *rest;
         p->fn->is_definition = true;
-        parse_function_body(p->fn, p->body, &rest);
-        scope = saved;
-        current_class = saved_class;
+        parse_body_nested(p->fn, p->body, &rest, p->scope, p->cls);
     }
+}
+
+// Parse the queued bodies of functions that are used. Returns how many were parsed.
+int parse_live_bodies(void) {
+    extern Obj *parse_body_nested(Obj * fn, Token * tok, Token * *rest, Scope * sc, Class * cls);
+    int n = 0;
+    PendingBody **pp = &pending;
+    PendingBody *last = NULL;
+    // detach the list: parsing may queue more
+    PendingBody *list = pending;
+    pending = pending_last = NULL;
+    PendingBody *keep = NULL, *keep_last = NULL;
+    (void)pp;
+    (void)last;
+    while (list) {
+        PendingBody *p = list;
+        list = p->next;
+        p->next = NULL;
+        if (p->fn->body) continue;
+        if (!p->fn->is_live) {
+            if (keep_last) keep_last->next = p;
+            else keep = p;
+            keep_last = p;
+            continue;
+        }
+        Token *rest;
+        p->fn->is_definition = true;
+        parse_body_nested(p->fn, p->body, &rest, p->scope, p->cls);
+        n++;
+    }
+    // what was queued meanwhile goes after the kept ones
+    if (keep_last) {
+        keep_last->next = pending;
+        if (!pending) pending_last = keep_last;
+        pending = keep;
+    }
+    return n;
 }
 
 // A function body to parse later (templates, member functions).
@@ -1445,7 +1469,7 @@ static Token *template_decl_name(Token *tok, bool *is_class, Scope **qual) {
     return NULL;
 }
 
-static Token *skip_declaration(Token *tok) {
+Token *skip_declaration(Token *tok) {
     int depth = 0;
     for (; tok->kind != TK_EOF; tok = tok->next) {
         if (equal(tok, "(") || equal(tok, "[")) depth++;

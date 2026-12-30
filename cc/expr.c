@@ -1,5 +1,5 @@
 // The C parser, part 2: expressions, builtins, and constant evaluation.
-#include "parse.h"
+#include "cxx.h"
 
 extern StringArray global_refs;
 
@@ -195,6 +195,24 @@ int64_t const_expr(Token **rest, Token *tok) {
     return eval(node);
 }
 
+
+Node *cxx_scalar(Node *n);
+
+// A binary operator: overloaded operators first in C++.
+static Node *bin(NodeKind kind, const char *op, Node *lhs, Node *rhs, Token *tok) {
+    if (cplusplus) {
+        Node *n = cxx_binary(op, lhs, rhs, tok);
+        if (n) return n;
+        lhs = cxx_scalar(lhs);
+        rhs = cxx_scalar(rhs);
+    }
+    if (!strcmp(op, "+")) return new_add(lhs, rhs, tok);
+    if (!strcmp(op, "-")) return new_sub(lhs, rhs, tok);
+    if (!strcmp(op, ">")) return new_binary(ND_LT, rhs, lhs, tok);
+    if (!strcmp(op, ">=")) return new_binary(ND_LE, rhs, lhs, tok);
+    return new_binary(kind, lhs, rhs, tok);
+}
+
 // --- expressions ---
 
 // expr = assign ("," expr)?
@@ -232,8 +250,30 @@ Node *to_assign(Node *binary) {
 }
 
 // assign = conditional (assign-op assign)?
+static const char *assign_ops[] = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="};
+
+Node *cxx_braced_value(Type *ty, Token **rest, Token *tok);
+
 Node *assign(Token **rest, Token *tok) {
     Node *node = conditional(&tok, tok);
+    if (cplusplus) {
+        for (size_t i = 0; i < sizeof(assign_ops) / sizeof(*assign_ops); i++) {
+            if (!equal(tok, assign_ops[i])) continue;
+            add_type(node);
+            Token *op = tok;
+            Node *rhs;
+            if (equal(tok->next, "{")) rhs = cxx_braced_value(node->ty, rest, tok->next);
+            else rhs = assign(rest, tok->next);
+            if (i == 0) return cxx_assign(node, rhs, op);
+            Node *r = cxx_binary(assign_ops[i], node, rhs, op);
+            if (r) return r;
+            rhs = cxx_scalar(rhs);
+            static const NodeKind kinds[] = {0, ND_ADD, ND_SUB, ND_MUL, ND_DIV, ND_MOD, ND_BITAND, ND_BITOR, ND_BITXOR, ND_SHL, ND_SHR};
+            if (i == 1) return to_assign(new_add(node, rhs, op));
+            if (i == 2) return to_assign(new_sub(node, rhs, op));
+            return to_assign(new_binary(kinds[i], node, rhs, op));
+        }
+    }
 
     if (equal(tok, "=")) return new_binary(ND_ASSIGN, node, assign(rest, tok->next), tok);
     if (equal(tok, "+=")) return to_assign(new_add(node, assign(rest, tok->next), tok));
@@ -269,7 +309,7 @@ static Node *conditional(Token **rest, Token *tok) {
         return new_binary(ND_COMMA, lhs, rhs, tok);
     }
     Node *node = new_node(ND_COND, tok);
-    node->cond = cond;
+    node->cond = cplusplus ? to_bool(cond) : cond;
     node->then = expr(&tok, tok->next);
     tok = skip(tok, ":");
     node->els = conditional(rest, tok);
@@ -285,7 +325,7 @@ static Node *logor(Token **rest, Token *tok) {
     Node *node = logand(&tok, tok);
     while (equal(tok, "||")) {
         Token *start = tok;
-        node = new_binary(ND_LOGOR, node, logand(&tok, tok->next), start);
+        node = bin(ND_LOGOR, "||", node, logand(&tok, tok->next), start);
     }
     *rest = tok;
     return node;
@@ -295,7 +335,7 @@ static Node *logand(Token **rest, Token *tok) {
     Node *node = bitor(&tok, tok);
     while (equal(tok, "&&")) {
         Token *start = tok;
-        node = new_binary(ND_LOGAND, node, bitor(&tok, tok->next), start);
+        node = bin(ND_LOGAND, "&&", node, bitor(&tok, tok->next), start);
     }
     *rest = tok;
     return node;
@@ -305,7 +345,7 @@ static Node *bitor(Token **rest, Token *tok) {
     Node *node = bitxor(&tok, tok);
     while (equal(tok, "|")) {
         Token *start = tok;
-        node = new_binary(ND_BITOR, node, bitxor(&tok, tok->next), start);
+        node = bin(ND_BITOR, "|", node, bitxor(&tok, tok->next), start);
     }
     *rest = tok;
     return node;
@@ -315,7 +355,7 @@ static Node *bitxor(Token **rest, Token *tok) {
     Node *node = bitand(&tok, tok);
     while (equal(tok, "^")) {
         Token *start = tok;
-        node = new_binary(ND_BITXOR, node, bitand(&tok, tok->next), start);
+        node = bin(ND_BITXOR, "^", node, bitand(&tok, tok->next), start);
     }
     *rest = tok;
     return node;
@@ -325,7 +365,7 @@ static Node *bitand(Token **rest, Token *tok) {
     Node *node = equality(&tok, tok);
     while (equal(tok, "&")) {
         Token *start = tok;
-        node = new_binary(ND_BITAND, node, equality(&tok, tok->next), start);
+        node = bin(ND_BITAND, "&", node, equality(&tok, tok->next), start);
     }
     *rest = tok;
     return node;
@@ -336,11 +376,11 @@ static Node *equality(Token **rest, Token *tok) {
     for (;;) {
         Token *start = tok;
         if (equal(tok, "==")) {
-            node = new_binary(ND_EQ, node, relational(&tok, tok->next), start);
+            node = bin(ND_EQ, "==", node, relational(&tok, tok->next), start);
             continue;
         }
         if (equal(tok, "!=")) {
-            node = new_binary(ND_NE, node, relational(&tok, tok->next), start);
+            node = bin(ND_NE, "!=", node, relational(&tok, tok->next), start);
             continue;
         }
         *rest = tok;
@@ -353,19 +393,19 @@ static Node *relational(Token **rest, Token *tok) {
     for (;;) {
         Token *start = tok;
         if (equal(tok, "<")) {
-            node = new_binary(ND_LT, node, shift(&tok, tok->next), start);
+            node = bin(ND_LT, "<", node, shift(&tok, tok->next), start);
             continue;
         }
         if (equal(tok, "<=")) {
-            node = new_binary(ND_LE, node, shift(&tok, tok->next), start);
+            node = bin(ND_LE, "<=", node, shift(&tok, tok->next), start);
             continue;
         }
         if (equal(tok, ">")) {
-            node = new_binary(ND_LT, shift(&tok, tok->next), node, start);
+            node = bin(ND_LT, ">", node, shift(&tok, tok->next), start);
             continue;
         }
         if (equal(tok, ">=")) {
-            node = new_binary(ND_LE, shift(&tok, tok->next), node, start);
+            node = bin(ND_LE, ">=", node, shift(&tok, tok->next), start);
             continue;
         }
         *rest = tok;
@@ -378,11 +418,11 @@ static Node *shift(Token **rest, Token *tok) {
     for (;;) {
         Token *start = tok;
         if (equal(tok, "<<")) {
-            node = new_binary(ND_SHL, node, add(&tok, tok->next), start);
+            node = bin(ND_SHL, "<<", node, add(&tok, tok->next), start);
             continue;
         }
         if (equal(tok, ">>")) {
-            node = new_binary(ND_SHR, node, add(&tok, tok->next), start);
+            node = bin(ND_SHR, ">>", node, add(&tok, tok->next), start);
             continue;
         }
         *rest = tok;
@@ -445,11 +485,11 @@ static Node *add(Token **rest, Token *tok) {
     for (;;) {
         Token *start = tok;
         if (equal(tok, "+")) {
-            node = new_add(node, mul(&tok, tok->next), start);
+            node = bin(ND_ADD, "+", node, mul(&tok, tok->next), start);
             continue;
         }
         if (equal(tok, "-")) {
-            node = new_sub(node, mul(&tok, tok->next), start);
+            node = bin(ND_SUB, "-", node, mul(&tok, tok->next), start);
             continue;
         }
         *rest = tok;
@@ -462,15 +502,15 @@ static Node *mul(Token **rest, Token *tok) {
     for (;;) {
         Token *start = tok;
         if (equal(tok, "*")) {
-            node = new_binary(ND_MUL, node, cast(&tok, tok->next), start);
+            node = bin(ND_MUL, "*", node, cast(&tok, tok->next), start);
             continue;
         }
         if (equal(tok, "/")) {
-            node = new_binary(ND_DIV, node, cast(&tok, tok->next), start);
+            node = bin(ND_DIV, "/", node, cast(&tok, tok->next), start);
             continue;
         }
         if (equal(tok, "%")) {
-            node = new_binary(ND_MOD, node, cast(&tok, tok->next), start);
+            node = bin(ND_MOD, "%", node, cast(&tok, tok->next), start);
             continue;
         }
         *rest = tok;
@@ -491,8 +531,16 @@ static Node *compound_literal(Token **rest, Token *tok, Type *ty, Token *start) 
 }
 
 // cast = "(" type-name ")" cast | unary
+static bool is_cast(Token *tok) {
+    if (!equal(tok, "(") || !is_typename(tok->next)) return false;
+    if (!cplusplus) return true;
+    Token *t;
+    typename(&t, tok->next);
+    return equal(t, ")");
+}
+
 Node *cast(Token **rest, Token *tok) {
-    if (equal(tok, "(") && is_typename(tok->next)) {
+    if (is_cast(tok)) {
         Token *start = tok;
         Type *ty = typename(&tok, tok->next);
         tok = skip(tok, ")");
@@ -503,6 +551,10 @@ Node *cast(Token **rest, Token *tok) {
             *rest = tok;
             return node;
         }
+        if (cplusplus) {
+            extern Node *cxx_cast(Type * ty, Node * e, Token * tok);
+            return cxx_cast(ty, cast(rest, tok), start);
+        }
         Node *node = new_cast(cast(rest, tok), ty);
         node->tok = start;
         return node;
@@ -512,6 +564,38 @@ Node *cast(Token **rest, Token *tok) {
 
 // unary = ("+" | "-" | "*" | "&" | "!" | "~") cast | ("++" | "--") unary | "&&" ident | postfix
 Node *unary(Token **rest, Token *tok) {
+    if (cplusplus) {
+        static const char *ops[] = {"+", "-", "!", "~", "*", "++", "--", "&"};
+        for (size_t i = 0; i < sizeof(ops) / sizeof(*ops); i++) {
+            if (!equal(tok, ops[i])) continue;
+            Token *t;
+            Node *e = (i >= 5 && i <= 6) ? unary(&t, tok->next) : cast(&t, tok->next);
+            Node *r = cxx_unary(ops[i], e, tok);
+            *rest = t;
+            if (r) return r;
+            e = cxx_scalar(e);
+            switch (i) {
+            case 0: return new_cast(e, common_type(ty_int, e->ty));
+            case 1: return new_unary(ND_NEG, e, tok);
+            case 2: return new_unary(ND_NOT, e, tok);
+            case 3: return new_unary(ND_BITNOT, e, tok);
+            case 4:
+                add_type(e);
+                if (e->ty->kind == TY_FUNC) return e;
+                return new_unary(ND_DEREF, e, tok);
+            case 5: return to_assign(new_add(e, new_num(1, tok), tok));
+            case 6: return to_assign(new_sub(e, new_num(1, tok), tok));
+            case 7:
+                add_type(e);
+                if (e->kind == ND_OVERLOAD) {
+                    Obj *f = e->ovl;
+                    mark_referenced(f);
+                    return new_unary(ND_ADDR, new_var_node(f, tok), tok);
+                }
+                return new_unary(ND_ADDR, e, tok);
+            }
+        }
+    }
     if (equal(tok, "+")) {
         Node *n = cast(rest, tok->next);
         add_type(n);
@@ -585,6 +669,14 @@ static Node *new_inc_dec(Node *node, Token *tok, int addend) {
 
 Node *postfix_tail(Token **rest, Token *tok, Node *node) {
     for (;;) {
+        if (cplusplus) {
+            bool handled;
+            Node *n = cxx_postfix(&tok, tok, node, &handled);
+            if (handled) {
+                node = n;
+                continue;
+            }
+        }
         if (equal(tok, "(")) {
             node = funcall(&tok, tok->next, node);
             continue;
@@ -1053,6 +1145,10 @@ static Node *primary(Token **rest, Token *tok) {
 
     Node *b = builtin(rest, tok);
     if (b) return b;
+    if (cplusplus) {
+        Node *n = cxx_primary(rest, tok);
+        if (n) return n;
+    }
 
     if (tok->kind == TK_IDENT || equal(tok, "__builtin_va_arg") || equal(tok, "__builtin_offsetof")) {
         if (equal(tok, "__func__") || equal(tok, "__FUNCTION__") || equal(tok, "__PRETTY_FUNCTION__")) {
@@ -1114,4 +1210,23 @@ static Node *primary(Token **rest, Token *tok) {
         return new_typed_num(equal(tok, "true"), ty_bool, tok);
     }
     error_tok(tok, "expected an expression");
+}
+
+// A constant, or the address of a global plus a constant (for C++ static initialization).
+bool is_const_expr_or_addr(Node *node) {
+    add_type(node);
+    if (is_const_expr(node)) return true;
+    switch (node->kind) {
+    case ND_ADDR:
+        return node->lhs->kind == ND_VAR && !node->lhs->var->is_local;
+    case ND_VAR:
+        return !node->var->is_local && (node->var->ty->kind == TY_ARRAY || node->var->ty->kind == TY_FUNC);
+    case ND_CAST:
+        return is_const_expr_or_addr(node->lhs);
+    case ND_ADD:
+    case ND_SUB:
+        return is_const_expr_or_addr(node->lhs) && is_const_expr(node->rhs);
+    default:
+        return false;
+    }
 }
