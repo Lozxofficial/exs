@@ -2,6 +2,7 @@
 #include "lua.h"
 
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define ARG(i) lua_arg(L, i)

@@ -516,7 +516,7 @@ static int op_tm(int op) {
 }
 
 static int arith_raw(lua_State *L, int op, const Value *a, const Value *b, Value *out) {
-    if (op >= OP_BAND && op <= OP_SHR || op == OP_BNOT) {
+    if ((op >= OP_BAND && op <= OP_SHR) || op == OP_BNOT) {
         lua_Integer x, y;
         if (!tointeger_v(a, &x) || !tointeger_v(b, &y)) return 0;
         if (a->t == T_STR || b->t == T_STR) return 0; // strings don't do bitwise
@@ -572,7 +572,7 @@ void vm_arith(lua_State *L, int op, const Value *a0, const Value *b0, Value *out
         return;
     }
     int unary = op == OP_UNM || op == OP_BNOT;
-    if (op >= OP_BAND && op <= OP_SHR || op == OP_BNOT) {
+    if ((op >= OP_BAND && op <= OP_SHR) || op == OP_BNOT) {
         if (isnum(&a) && isnum(&b)) rt_error(L, "number has no integer representation");
         const Value *bad = (isnum(&a) && !unary) ? &b : &a;
         typeerror_at(L, bad, "perform bitwise operation on", bad == &b);
@@ -960,6 +960,9 @@ newframe:
     base = CI->base;
     for (;;) {
         uint32_t i = code[CI->pc++];
+#ifdef LUA_TRACE
+        fprintf(stderr, "  [%d] %-10s A=%u top=%d base=%d\n", CI->pc, opnames[OP(i)], ARG_A(i), L->top - base, base);
+#endif
         switch (OP(i)) {
         case OP_NOP:
         case OP_EXTRAARG: break;
@@ -1139,10 +1142,10 @@ newframe:
         }
         case OP_JMP: CI->pc += ARG_SJ(i); break;
         case OP_JMPF:
-            if (isfalse(&S(--L->top))) CI->pc += ARG_SJ(i);
+            { Value *c_ = &S(--L->top); if (isfalse(c_)) CI->pc += ARG_SJ(i); }
             break;
         case OP_JMPT:
-            if (!isfalse(&S(--L->top))) CI->pc += ARG_SJ(i);
+            { Value *c_ = &S(--L->top); if (!isfalse(c_)) CI->pc += ARG_SJ(i); }
             break;
         case OP_JMPFK:
             if (isfalse(&S(L->top - 1))) CI->pc += ARG_SJ(i);

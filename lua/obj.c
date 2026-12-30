@@ -649,6 +649,7 @@ void gc_collect(lua_State *L) {
             }
         }
     }
+    g->mainthread->marked &= ~1;
     g->threshold = g->totalbytes * 2;
     if (g->threshold < (1u << 20)) g->threshold = 1u << 20;
     g->gcrunning = 0;
@@ -656,7 +657,11 @@ void gc_collect(lua_State *L) {
 
 void gc_check(lua_State *L) {
     Global *g = L->G;
+#ifdef LUA_GC_STRESS
+    if (!g->gcstopped) gc_collect(L);
+#else
     if (g->totalbytes > g->threshold && !g->gcstopped) gc_collect(L);
+#endif
 }
 
 // --- states ----------------------------------------------------------------------------------

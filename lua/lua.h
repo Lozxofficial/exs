@@ -206,10 +206,10 @@ typedef struct Global {
 // --- helpers ---------------------------------------------------------------------------------
 
 #define setnil(v) ((v)->t = T_NIL)
-#define setbool(v, x) ((v)->t = T_BOOL, (v)->u.b = (x) != 0)
-#define setint(v, x) ((v)->t = T_INT, (v)->u.i = (x))
-#define setflt(v, x) ((v)->t = T_FLT, (v)->u.n = (x))
-#define setgc(v, tt, x) ((v)->t = (tt), (v)->u.gc = (GCObj *)(x))
+#define setbool(v, x) do { Value *v_ = (v); v_->u.b = (x) != 0; v_->t = T_BOOL; } while (0)
+#define setint(v, x) do { Value *v_ = (v); v_->u.i = (x); v_->t = T_INT; } while (0)
+#define setflt(v, x) do { Value *v_ = (v); v_->u.n = (x); v_->t = T_FLT; } while (0)
+#define setgc(v, tt, x) do { Value *v_ = (v); v_->u.gc = (GCObj *)(x); v_->t = (tt); } while (0)
 #define setstr(v, x) setgc(v, T_STR, x)
 #define settab(v, x) setgc(v, T_TABLE, x)
 #define isfalse(v) ((v)->t == T_NIL || ((v)->t == T_BOOL && !(v)->u.b))
@@ -295,6 +295,11 @@ Proto *lua_undump(lua_State *L, const char *s, size_t len, const char *chunkname
 void lua_dump(lua_State *L, Proto *p, int strip, void (*w)(const void *, size_t, void *), void *ud);
 void proto_list(Proto *p, FILE *out, int full);
 
+struct LReg {
+    const char *name;
+    lua_CFunction fn;
+};
+
 // api.c: a small stack API for the libraries
 void lua_pushvalue_v(lua_State *L, const Value *v);
 void lua_pushnil(lua_State *L);
@@ -330,10 +335,6 @@ Table *new_lib(lua_State *L, const char *name, const struct LReg *r);
 void set_field(lua_State *L, Table *t, const char *k, const Value *v);
 void call_value(lua_State *L, int nargs, int nres); // function and args on top
 
-struct LReg {
-    const char *name;
-    lua_CFunction fn;
-};
 
 // growable string buffer (C memory)
 typedef struct Buf {
