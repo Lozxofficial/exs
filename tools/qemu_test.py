@@ -298,6 +298,19 @@ DISK_CLONE = [
 
 # lsblk lists the disks with their partitions under them. It runs before
 # DISK_CLONE, while sata3 is still blank.
+# as, the assembler: the examples in /usr/share/examples/asm, assembled and run
+ASM_DIR = "/usr/share/examples/asm"
+ASSEMBLER = [
+    (f"as -x {ASM_DIR}/hello.s -o /mnt/nvme0/hello && /mnt/nvme0/hello\n", "\nHello from x86-64 assembly on exs!\n",
+     "as assembles a program that runs"),
+    (f"as -x {ASM_DIR}/fib.s -o /mnt/nvme0/fib && /mnt/nvme0/fib\n", "\n2584\n4181\n", "as reads Intel syntax"),
+    (f"as {ASM_DIR}/hello.s -o /mnt/nvme0/hello.o && wc -c < /mnt/nvme0/hello.o\n", "1008",
+     "as makes ELF object files"),
+    ("echo 'movq %rax' | as -o /mnt/nvme0/bad.o\n", "<stdin>:1: error: movq takes 2 operands",
+     "as reports errors with their line"),
+    ("rm -f /mnt/nvme0/hello /mnt/nvme0/fib /mnt/nvme0/hello.o\n", None, None),
+]
+
 LSBLK = [
     ("lsblk\n", "\nNAME              SIZE TYPE MOUNTPOINT\n", "lsblk shows a header with the columns"),
     ("lsblk\n", "\nsata1              64M disk\n`-sata1p1        62.9M part /mnt/sata1p1\n",
@@ -1784,6 +1797,7 @@ def main():
         m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
+        m.run(ASSEMBLER, passed)
         linux(m, args.out, passed, args.linux)
         compat(m, args.out, passed, args.windows, args.linux)
         network(m, args.out, passed, args.bins)
