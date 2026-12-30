@@ -1,0 +1,42 @@
+Obs   id   name   dept   salary
+  1    1   Ann    IT       5000
+  2    2   Ben    HR       4200
+  3    3   Cid    IT       6100
+
+dept   n   avg_sal    top
+-------------------------
+IT     2    5550.0   6100
+HR     1    4200.0   4200
+
+name   salary   share
+---------------------
+Ann      5000   32.7%
+Ben      4200   27.5%
+Cid      6100   39.9%
+
+4 people: Dee, Cid, Ben, Ann
+Obs   _NAME_     _1     _2     _3     _5
+  1   salary   5000   4200   6100   3900
+
+Obs   dept   _TYPE_   _FREQ_    avg   total
+  1               0        3   5100   15300
+  2   HR          1        1   4200    4200
+  3   IT          1        2   5550   11100
+
+The CONTENTS Procedure
+
+Data Set Name   KEEP.SAVED
+Observations    3
+Variables       4
+
+Alphabetic List of Variables and Attributes
+
+#   Variable   Type   Len
+3   dept       Char     8
+1   id         Num      8
+2   name       Char     8
+4   salary     Num      8
+
+Obs   id   name   dept   salary
+  1    3   Cid    IT       6100
+
