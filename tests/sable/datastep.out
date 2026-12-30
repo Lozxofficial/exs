@@ -1,0 +1,47 @@
+                              Sales 2026
+
+Obs   region   month      amount        date
+  1   East         1   $1,200.00   05JAN2026
+  2   West         1     $950.00   10JAN2026
+  3   East         2   $1,100.50   03FEB2026
+  4   West         2           .   14FEB2026
+  5   East         3   $1,300.00   01MAR2026
+
+                              Sales 2026
+
+region   running
+East      3600.5
+West         950
+
+q1   q2   q3   q4     s    m   word        n   sc    cx          d   wd   dt                  idx   tr          ifc
+20   40   60   80   200   50   HELLO-200   3   two   a/b/c   24465    6   December 25, 2026     3   a cog sog   big
+
+Obs   x   y
+  1   1   a
+  2   1   b
+  3   2   a
+  4   2   b
+  5   3   a
+  6   3   b
+
+n=8 msg=eight
+Last region is West
+Obs   region   month      amount        date
+  1   East         1   $1,200.00   05JAN2026
+  2   East         2   $1,100.50   03FEB2026
+
+Obs   region   month      amount        date
+  1   East         1   $1,200.00   05JAN2026
+
+t    v   prev   change
+1   10      .        .
+2   12     10        2
+3    .     12        .
+4   15      .        .
+
+Obs   name     score
+  1   Ann         91
+  2   Bartho     100
+
+y=. z=1
+missing is smaller than any number

@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_PWSH, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_PWSH, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -160,6 +160,24 @@ static const struct lang langs[] = {
                "integer int real text blob numeric boolean varchar char float double date datetime",
                "null true false current_timestamp current_date current_time", "--", true, false, false, false,
                false, 'Q', HEX(0xD98FCB)},
+    [L_SAS] = {"SAS", ".sas",
+               "data set merge by if then else do end to while until output delete stop return retain keep drop "
+               "length format informat label array input infile datalines cards put file run quit proc select "
+               "when otherwise where and or not in eq ne lt le gt ge var class tables title libname options "
+               "create table as from group order having",
+               "print sort means summary freq contents datasets import export transpose sql",
+               "_n_ _error_ _null_ _all_ _numeric_ _character_ _temporary_", 0, true, false, false, false,
+               false, 'S', HEX(0x4FB3BF)},
+    [L_ASM] = {"Assembly", ".s .S .asm",
+               "mov movb movw movl movq movabs movzx movsx movzbl movzwl movsbl movswl movslq lea leaq add addl "
+               "addq sub subl subq inc dec neg not and andl andq or orl orq xor xorl xorq cmp cmpl cmpq cmpb test "
+               "testl testq testb shl shr sar rol ror imul mul idiv div push pushq pop popq call callq ret retq jmp "
+               "je jne jz jnz jl jle jg jge jb jbe ja jae js jns cmove cmovne sete setne cqto cltq syscall nop leave "
+               "int hlt xchg rep movsb stosb movss movsd addsd subsd mulsd divsd cvtsi2sd ucomisd xorps",
+               "rax rbx rcx rdx rsi rdi rbp rsp r8 r9 r10 r11 r12 r13 r14 r15 eax ebx ecx edx esi edi ebp esp r8d "
+               "r9d r10d r11d r12d r13d r14d r15d ax bx cx dx al bl cl dl ah sil dil rip xmm0 xmm1 xmm2 xmm3 xmm4 "
+               "xmm5 xmm6 xmm7 fs gs qword dword word byte ptr offset",
+               0, "#", true, false, false, false, false, 'A', HEX(0xD98C5F)},
     [L_PWSH] = {"PowerShell", ".ps1 .psm1 .psd1", // matched in lower case, like PowerShell itself
                 "if elseif else switch foreach for while do until break continue return function filter param "
                 "begin process end try catch finally throw trap class enum static hidden exit in "
@@ -2267,11 +2285,24 @@ static const char *rel_path(const char *path) {
     return path;
 }
 
+// The program an assembly file is assembled into with as -x: its name
+// without the extension.
+static void asm_program(const char *rel, char *out, size_t n) {
+    const char *dot = strrchr(base_name(rel), '.');
+    snprintf(out, n, "%.*s", (int)(dot ? dot - rel : (long)strlen(rel)), rel);
+}
+
 static void build(void) {
     char cmd[1024];
+    struct doc *d = current();
     if (config_get("build", cmd, sizeof(cmd))) start_job("build", cmd);
     else if (project_has("build.sh")) start_job("build", "sh build.sh");
-    else {
+    else if (d && d->lang == L_ASM) { // a program on its own: as -x
+        char prog[PATH_MAX];
+        asm_program(rel_path(d->path), prog, sizeof(prog));
+        snprintf(cmd, sizeof(cmd), "as -x '%s' -o '%s'", rel_path(d->path), prog);
+        start_job("build", cmd);
+    } else {
         show_output(true);
         output_printf("Nothing to build: add a build.sh to the project, or set a build command with the gear "
                       "button.\n\n");
@@ -2301,6 +2332,12 @@ static void run(void) {
     else if (d->lang == L_PWSH) snprintf(cmd, sizeof(cmd), "pwsh -NoProfile -File '%s'", rel);
     else if (d->lang == L_SQL) // on a database in memory, unless the script opens one with .open
         snprintf(cmd, sizeof(cmd), "sql -header -table < '%s'", rel);
+    else if (d->lang == L_SAS) snprintf(cmd, sizeof(cmd), "sable '%s'", rel); // the sable package
+    else if (d->lang == L_ASM) { // assemble it, then run it
+        char prog[PATH_MAX];
+        asm_program(rel, prog, sizeof(prog));
+        snprintf(cmd, sizeof(cmd), "as -x '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
+    }
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];

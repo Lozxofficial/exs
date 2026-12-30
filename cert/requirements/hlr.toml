@@ -619,7 +619,31 @@ tests = ["sql keeps tables in a file and queries them", "sql joins tables and gr
          "sql reports syntax errors"]
 
 [[req]]
-id = "HLR-CMD-012"
+id = "HLR-SABLE-001"
+title = "Statistical data language"
+text = """exs shall provide sable, an interpreter for programs written in the SAS language: DATA
+steps (DATALINES and INFILE input, SET, MERGE and BY with FIRST. and LAST., IF, DO, SELECT,
+arrays, RETAIN, OUTPUT, PUT), the procedures PRINT, SORT, MEANS, SUMMARY, FREQ, CONTENTS,
+DATASETS, IMPORT, EXPORT, TRANSPOSE and SQL, %LET and %MACRO, and formats. It shall read a
+program from a file or stdin, and report an error in one step without stopping the rest."""
+kind = "functional"
+tests = ["sable runs a DATA step with BY groups, FIRST./LAST. and a sum statement",
+         "sable sorts and prints a data set", "sable runs PROC SQL and puts a result in a macro variable",
+         "sable reads a program from stdin", "sable reports an unknown procedure"]
+
+[[req]]
+id = "HLR-CMD-011"
+title = "Assembler"
+text = """exs shall provide as, an x86-64 assembler reading GNU syntax (AT&T, and Intel after
+.intel_syntax). It shall make ELF64 relocatable objects, make a program that runs from one source
+file (as -x), and report errors with the file and line. The IDE shall build and run an assembly
+file opened on its own."""
+kind = "functional"
+tests = ["as assembles a program that runs", "as reads Intel syntax", "as makes ELF object files",
+         "as reports errors with their line", "Run (F5) in the IDE assembles an assembly file and runs it"]
+
+[[req]]
+id = "HLR-PWSH-001"
 title = "PowerShell"
 text = """exs shall provide pwsh (in a package), a PowerShell interpreter: it shall pass objects (not
 text) down pipelines of cmdlets and script blocks, show them as tables and lists, run scripts with
@@ -632,6 +656,7 @@ tests = ["pwsh passes objects down a pipeline of cmdlets and script blocks",
          "pwsh runs a script with classes, parameters and formatting", "pwsh lists processes as objects",
          "pwsh runs native programs and pipes their output", "pwsh converts objects to JSON",
          "pwsh catches cmdlet errors", "pwsh reads commands from standard input"]
+
 
 # --- packages ----------------------------------------------------------------
 
