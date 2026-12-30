@@ -148,7 +148,22 @@ static Obj *vector_subset(Obj *x, Obj *idx, Obj *call) {
             if ((k < 0 || k >= n) && t == T_LIST) OBJS(rn)[i] = idx->type == T_STR ? R_NaString : R_NaString;
         }
         // R uses "<NA>" names for NA list elements; plain NA for atomics
-        setattr(r, S_names, rn);
+        Obj *xd = getattr(x, S_dim);
+        Obj *xdn = xd != R_Nil && LEN(xd) == 1 ? getattr(x, S_dimnames) : R_Nil;
+        if (xdn != R_Nil && t != T_LIST) {
+            // a one-dimensional array stays one
+            protect(rn);
+            Obj *d = mk_int((int)m);
+            protect(d);
+            setattr(r, S_dim, d);
+            Obj *ndn = mk_list(1);
+            protect(ndn);
+            OBJS(ndn)[0] = rn;
+            Obj *dnn = getattr(xdn, S_names);
+            if (dnn != R_Nil) setattr(ndn, S_names, dnn);
+            setattr(r, S_dimnames, ndn);
+            unprotect(3);
+        } else setattr(r, S_names, rn);
     }
     free(p);
     if (inherits(x, "factor")) {

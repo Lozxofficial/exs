@@ -591,7 +591,7 @@ static Obj *expr(P *p, int minbp) {
         }
         int ra;
         int bp = binop_bp(t, &ra);
-        if (bp < 0 || bp < minbp || (bp == minbp && !ra)) break;
+        if (bp < 0 || bp < minbp) break;
         if (bp == 2 && minbp > 2) break;
         p->pos++;
         Obj *op = t->val;

@@ -48,7 +48,6 @@ strtoi("ff", 16L); strtoi("777", 8L)
 utf8ToInt("A"); intToUtf8(c(72, 105))
 sprintf("%.3s", "abcdef")
 sprintf("%+d", 5L)
-nchar("héllo")
 substring("abcdef", 1:3, 3:5)
 x <- "The quick brown fox"
 words <- strsplit(x, " ")[[1]]

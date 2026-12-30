@@ -407,8 +407,20 @@ static void print_matrix(Obj *x, int quote, int digits) {
     Obj *dim = getattr(x, S_dim);
     int nr = INTS(dim)[0], nc = INTS(dim)[1];
     Obj *rn = dimnames_part(x, 0), *cn = dimnames_part(x, 1);
-    if (nr == 0 || nc == 0) {
+    if (nc == 0 || (nr == 0 && cn == R_Nil && nc == 0)) {
         outf("<%d x %d matrix>\n", nr, nc);
+        return;
+    }
+    if (nr == 0) {
+        Buf hb = {0};
+        buf_puts(&hb, "    ");
+        for (int j = 0; j < nc; j++) {
+            if (cn != R_Nil) buf_printf(&hb, " %s", CS(OBJS(cn)[j]));
+            else buf_printf(&hb, " [,%d]", j + 1);
+        }
+        buf_puts(&hb, "\n");
+        out_str(hb.s);
+        buf_free(&hb);
         return;
     }
     char lab[64];
@@ -435,8 +447,12 @@ static void print_matrix(Obj *x, int quote, int digits) {
                 char b[64];
                 if (is_atomic(e) && LEN(e) == 1) {
                     Fmt ef = fmt_atomic(e, 0, 1, quote, digits, 0);
-                    cols[j].s[i] = dupstr(ef.s[0]);
+                    const char *t = ef.s[0];
+                    while (*t == ' ') t++;
+                    cols[j].s[i] = dupstr(t);
                     fmt_free(&ef);
+                } else if (e == R_Nil) {
+                    cols[j].s[i] = dupstr("NULL");
                 } else {
                     snprintf(b, sizeof b, "%s,%lld", e->type == T_DBL ? "numeric" : type_name(e), (long long)r_length(e));
                     cols[j].s[i] = dupstr(b);
@@ -458,14 +474,14 @@ static void print_matrix(Obj *x, int quote, int digits) {
         out_spaces(rlw);
         for (int j = j0; j < j1; j++) {
             out_str(" ");
-            out_padded(cl[j], cw[j], !isstr);
+            out_padded(cl[j], cw[j], !isstr && x->type != T_LIST);
         }
         out_str("\n");
         for (int i = 0; i < nr; i++) {
             out_padded(rl[i], rlw, 0);
             for (int j = j0; j < j1; j++) {
                 out_str(" ");
-                out_padded(cols[j].s[i], cw[j], !isstr);
+                out_padded(cols[j].s[i], cw[j], !isstr && x->type != T_LIST);
             }
             out_str("\n");
         }
@@ -554,6 +570,8 @@ void print_default_digits(Obj *x, Obj *env, int digits, int quote) {
             protect(y);
             y->attr = R_Nil;
             setattr(y, S_names, OBJS(dn1)[0]);
+            Obj *dnn = getattr(dn1, S_names);
+            if (dnn != R_Nil) { out_str(CS(OBJS(dnn)[0])); out_str("\n"); }
             print_atomic_vector(y, quote, digits, 0);
             unprotect(1);
         } else print_atomic_vector(x, quote, digits, 0);
@@ -776,6 +794,7 @@ static void deparse_formals(Buf *b, Obj *formals) {
     }
 }
 
+static int dp_incurly;
 void deparse_to(Buf *b, Obj *e, int indent) {
     switch (e->type) {
     case T_NULL: buf_puts(b, "NULL"); return;
@@ -812,11 +831,14 @@ void deparse_to(Buf *b, Obj *e, int indent) {
         const char *op = f->sym.name;
         if (f == S_brace) {
             buf_puts(b, "{\n");
+            int saved_curly = dp_incurly;
+            dp_incurly = 1;
             for (int i = 1; i <= n; i++) {
                 indent_to(b, indent + 1);
                 deparse_to(b, OBJS(e)[i], indent + 1);
                 buf_puts(b, "\n");
             }
+            dp_incurly = saved_curly;
             indent_to(b, indent);
             buf_puts(b, "}");
             return;
@@ -834,7 +856,11 @@ void deparse_to(Buf *b, Obj *e, int indent) {
             deparse_to(b, OBJS(e)[1], indent);
             buf_puts(b, ") ");
             deparse_to(b, OBJS(e)[2], indent);
-            if (n == 3) { buf_puts(b, " else "); deparse_to(b, OBJS(e)[3], indent); }
+            if (n == 3) {
+                if (dp_incurly) { buf_puts(b, "\n"); indent_to(b, indent); buf_puts(b, "else "); }
+                else buf_puts(b, " else ");
+                deparse_to(b, OBJS(e)[3], indent);
+            }
             return;
         }
         if (f == S_for && n == 3) {
