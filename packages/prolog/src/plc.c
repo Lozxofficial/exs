@@ -41,6 +41,13 @@ int main(int argc, char **argv) {
     args[k++] = "-o";
     args[k++] = (char *)out;
     args[k] = NULL;
+    // the prolog beside plc first (a build tree), then the installed one
+    const char *slash = strrchr(argv[0], '/');
+    if (slash) {
+        char near[4096];
+        snprintf(near, sizeof near, "%.*sprolog", (int)(slash - argv[0] + 1), argv[0]);
+        execv(near, args);
+    }
     execv("/usr/bin/prolog", args);
     execvp("prolog", args);
     perror("plc: can't run prolog");

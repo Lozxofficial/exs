@@ -1291,10 +1291,10 @@ BI(bi_flags) {
     FL("version", MKINT(10000));
     FL("dialect", ATOM("exs"));
     {
-        term av[64];
-        int k = 0;
-        for (int i = 0; i < pl_argc && k < 64; i++) av[k++] = ATOM(pl_argv[i]);
-        FL("argv", make_list(av, (size_t)k, a_nil));
+        term *av = malloc((size_t)(pl_argc + 1) * sizeof(term));
+        for (int i = 0; i < pl_argc; i++) av[i] = ATOM(pl_argv[i]);
+        FL("argv", make_list(av, (size_t)pl_argc, a_nil));
+        free(av);
     }
 #undef FL
     return unify(a[0], make_list(items, n, a_nil));

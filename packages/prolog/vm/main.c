@@ -153,7 +153,15 @@ static void toplevel(void) {
         }
         if (!tty && !quiet) {
             // echo the query when input is not a terminal, so transcripts read well
+            // with the query's own variable names
+            size_t mark = TRtop;
+            for (term l = deref(vn); TAG(l) == TAG_STR; l = deref(H[VAL(l) + 2])) {
+                term eq = deref(H[VAL(l) + 1]); // Name = Var
+                term v = deref(H[VAL(eq) + 2]);
+                if (TAG(v) == TAG_REF) bind_always(VAL(v), make_struct(f_var, &H[VAL(eq) + 1]));
+            }
             write_out(s_user_out, goal, W_QUOTED | W_NUMBERVARS);
+            undo_trail_to(mark);
             s_puts(s_user_out, ".\n");
         }
         rc = solve_start(goal);
@@ -243,10 +251,9 @@ int main(int argc, char **argv) {
             }
         }
     }
-    // argv flag: the program, then the arguments it didn't use
+    // argv flag: the arguments prolog didn't use (as SWI-Prolog 9 does)
     pl_argc = 0;
     pl_argv = malloc((size_t)(argc + 2) * sizeof(char *));
-    pl_argv[pl_argc++] = image ? (char *)image : argv[0];
     for (; i < argc; i++) pl_argv[pl_argc++] = argv[i];
 
     if (image) {
