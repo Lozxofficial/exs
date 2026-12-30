@@ -262,20 +262,15 @@ static int b_xpcall(lua_State *L) {
     // f, h, args -> h, f, args
     S(base) = h;
     S(base + 1) = f;
-    int st = vm_pcall(L, base + 1, -1);
+    int st = vm_pcallh(L, base + 1, -1, &h);
     if (st == ST_OK) {
         setbool(&S(base), 1);
         return L->top - base;
     }
     Value err = S(base + 1);
-    L->top = base + 1;
-    lua_pushvalue_v(L, &S(base));
-    lua_pushvalue_v(L, &err);
-    vm_pcall(L, base + 1, 1);
-    Value r = S(base + 1);
     L->top = base;
     lua_pushbool(L, 0);
-    lua_pushvalue_v(L, &r);
+    lua_pushvalue_v(L, &err);
     return 2;
 }
 

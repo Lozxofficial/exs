@@ -278,6 +278,7 @@ void vm_concat(lua_State *L, int n); // the n values on top
 void vm_len(lua_State *L, const Value *v, Value *out);
 void vm_call(lua_State *L, int func, int nresults); // unprotected
 int vm_pcall(lua_State *L, int func, int nresults); // returns status, error value on top
+int vm_pcallh(lua_State *L, int func, int nres, const Value *handler);
 void vm_close_upvals(lua_State *L, int level);
 int vm_resume(lua_State *L, lua_State *co, int nargs); // returns status
 int current_line(lua_State *L, CallInfo *ci);

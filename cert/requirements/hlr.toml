@@ -618,6 +618,18 @@ tests = ["sql keeps tables in a file and queries them", "sql joins tables and gr
          "sql rolls back a transaction", "sql draws a table", "sql compiles queries to bytecode",
          "sql reports syntax errors"]
 
+[[req]]
+id = "HLR-CMD-011"
+title = "Lua"
+text = """exs shall provide lua and luac (in a package), an implementation of Lua 5.4: lua shall run a
+statement, a script or standard input, including coroutines; luac shall compile a script to a
+bytecode file that lua runs with the same result, and list the bytecode; lua shall report runtime
+and syntax errors with the place and the name of the variable at fault."""
+kind = "functional"
+tests = ["lua runs a statement", "lua runs a script", "lua runs coroutines", "lua reads standard input",
+         "luac compiles a script to bytecode that lua runs", "luac lists the bytecode",
+         "lua reports runtime errors", "lua reports syntax errors"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

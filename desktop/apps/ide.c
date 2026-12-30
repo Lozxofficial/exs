@@ -3,7 +3,7 @@
 //     ide [folder | file]
 //
 // A project is a folder. Its files are in a tree on the left; open files are
-// tabs of a code editor with syntax highlighting (C, Java, Kotlin, Python,
+// tabs of a code editor with syntax highlighting (C, Java, Kotlin, Python, Lua,
 // shell, XML, Makefiles, Markdown, JSON and config files), line numbers,
 // bracket matching, auto-indent, undo, and find and replace. Below the editor
 // an output panel shows what Build (Ctrl+B) and Run (F5) print; a double click
@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_LUA, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -160,6 +160,9 @@ static const struct lang langs[] = {
                "integer int real text blob numeric boolean varchar char float double date datetime",
                "null true false current_timestamp current_date current_time", "--", true, false, false, false,
                false, 'Q', HEX(0xD98FCB)},
+    [L_LUA] = {"Lua", ".lua",
+               "and break do else elseif end for function goto if in local not or repeat return then until while",
+               "", "nil true false self _G _ENV", "--", false, false, false, false, false, 'L', HEX(0x6C8EEF)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -2292,6 +2295,7 @@ static void run(void) {
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
     else if (d->lang == L_SQL) // on a database in memory, unless the script opens one with .open
         snprintf(cmd, sizeof(cmd), "sql -header -table < '%s'", rel);
+    else if (d->lang == L_LUA || (dot && !strcmp(dot, ".luac"))) snprintf(cmd, sizeof(cmd), "lua '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];

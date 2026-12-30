@@ -815,7 +815,21 @@ void vm_call(lua_State *L, int func, int nres) {
     L->ncalls--;
 }
 
-int vm_pcall(lua_State *L, int func, int nres) {
+int vm_pcall(lua_State *L, int func, int nres) { return vm_pcallh(L, func, nres, NULL); }
+
+// calls handler(err) where the error happened, before the frames are dropped (for tracebacks)
+static void call_handler(lua_State *L, const Value *handler, Value *err) {
+    Value h = *handler;
+    stack_ensure(L, 2);
+    int f = L->top;
+    S(L->top++) = h;
+    S(L->top++) = *err;
+    vm_pcall(L, f, 1);
+    *err = S(f);
+    L->top = f;
+}
+
+int vm_pcallh(lua_State *L, int func, int nres, const Value *handler) {
     int oldnci = L->nci, oldcalls = L->ncalls, oldentries = L->nentries, oldtbc = L->ntbc;
     ErrJmp ej;
     ej.prev = L->errjmp;
@@ -828,9 +842,10 @@ int vm_pcall(lua_State *L, int func, int nres) {
     L->errjmp = ej.prev;
     L->ncalls = oldcalls;
     L->nentries = oldentries;
-    L->nci = oldnci;
     Value err = S(L->top - 1);
     int status = ej.status;
+    if (handler) call_handler(L, handler, &err);
+    L->nci = oldnci;
     if (L->ntbc > oldtbc) { // close them, protected
         ErrJmp ej2;
         ej2.prev = L->errjmp;
@@ -862,21 +877,14 @@ static void recover(lua_State *L, int pi) {
     Value err = S(L->top - 1);
     int func = L->ci[pi].func;
     int flags = L->ci[pi].flags;
+    if (flags & CI_XPCALL) {
+        Value h = S(func);
+        call_handler(L, &h, &err);
+    }
     L->nci = pi + 1;
     if (L->top < func + 2) L->top = func + 2;
     close_tbc(L, func + 1, &err);
     vm_close_upvals(L, func + 1);
-    if (flags & CI_XPCALL) {
-        stack_ensure(L, 2);
-        int f = L->top;
-        S(L->top++) = S(func);
-        S(L->top++) = err;
-        if (vm_pcall(L, f, 1) != ST_OK) {
-            // an error in the handler: Lua reports that as is
-        }
-        err = S(f);
-        L->top = f;
-    }
     setbool(&S(func), 0);
     S(func + 1) = err;
     L->top = func + 2;

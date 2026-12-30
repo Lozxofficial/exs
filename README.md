@@ -328,7 +328,7 @@ Mono text.
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
 in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
-Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
+Makefiles, Markdown, JSON, SQL, Lua and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
 
@@ -447,6 +447,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
 | `sql` | a SQL database kept in a file (see below) |
+| `lua` | Lua 5.4: `lua` runs scripts, `luac` compiles them to bytecode (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -496,6 +497,35 @@ list|table|csv|line`, `.headers on`, `.open FILE` and `.read FILE` work as in
 as tables.
 
 ![sql at its prompt on the text console](docs/screenshots/sql.png)
+
+### Lua: `lua` and `luac`
+
+The `lua` package is Lua 5.4, written from scratch for exs. `lua` compiles a
+script to bytecode and runs it on a small virtual machine; `luac` saves that
+bytecode to a file, which `lua` runs directly (no source needed, and it starts
+faster).
+
+```sh
+lua                                           # the interactive prompt (expressions print their values)
+lua script.lua arg1 arg2                      # run a script; its arguments are in `arg`
+lua -e 'print(("exs"):upper(), 2^10)'         # run a statement
+luac -o script.luac script.lua && lua script.luac
+luac -l -p script.lua                         # list the bytecode without writing a file
+```
+
+It has the whole language: integers and floats, closures, varargs,
+metatables and metamethods, `goto`, `<const>` and `<close>` variables,
+coroutines (which can yield from inside `pcall`), and a mark-and-sweep
+garbage collector. The standard libraries are there: `string` (with Lua
+patterns and `string.format`), `table`, `math`, `io`, `os`, `coroutine`,
+`utf8`, `debug.traceback` and `debug.getinfo`, and `require`, which finds modules in
+`/usr/lib/lua` and the current folder. Error messages name the variable at
+fault, as Lua's do. Examples are in `/usr/share/lua/examples`. In the IDE,
+Run (F5) on a `.lua` file runs it with `lua`.
+
+`make lua-test` runs the test programs in `lua/tests` with `lua` built for
+the host and for exs, as source and through `luac`, and compares what they
+print with Lua 5.4's output.
 
 ### Configuration
 
@@ -616,7 +646,7 @@ Tests:
 | Command | What it tests |
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `lua`, `disk_clone`, `lsblk`, `nano`, `ide`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
@@ -627,6 +657,7 @@ Tests:
 | `make test-config` | the configuration generator, and a boot with a static address |
 | `make test-server` | the package server, without QEMU |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
+| `make lua-test` | Lua test programs on `lua` (host and exs builds, source and bytecode) against Lua 5.4's output |
 | `make win-test` | Windows test programs on a host build of `exwin` |
 | `make verify-unit` | host unit tests of libc, pkg and kernel code |
 

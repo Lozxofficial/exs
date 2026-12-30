@@ -43,26 +43,16 @@ static int traceback_handler(lua_State *L) {
 
 // calls the function at func with its arguments above it, with a traceback on error
 static int docall(lua_State *L, int func, int nres) {
-    // put the handler below the function: xpcall-like through vm_pcall
-    stack_ensure(L, 2);
-    int handler = func;
+    Value h;
+    setgc(&h, T_CFUNC, cclosure_new(L, traceback_handler, "traceback", 0));
+    // keep the handler reachable below the function while it runs
+    stack_ensure(L, 1);
     for (int j = L->top; j > func; j--) S(j) = S(j - 1);
     L->top++;
-    setgc(&S(handler), T_CFUNC, cclosure_new(L, traceback_handler, "traceback", 0));
-    int st = vm_pcall(L, func + 1, nres);
-    if (st != ST_OK) {
-        Value err = S(func + 1);
-        L->top = func + 1;
-        lua_pushvalue_v(L, &S(handler));
-        lua_pushvalue_v(L, &err);
-        if (vm_pcall(L, func + 1, 1) != ST_OK) {}
-        Value msg = S(func + 1);
-        S(handler) = msg;
-        L->top = handler + 1;
-        return st;
-    }
-    // drop the handler
-    for (int j = handler; j < L->top - 1; j++) S(j) = S(j + 1);
+    S(func) = h;
+    int st = vm_pcallh(L, func + 1, nres, &h);
+    // drop the handler: results (or the message) move down one
+    for (int j = func; j < L->top - 1; j++) S(j) = S(j + 1);
     L->top--;
     return st;
 }

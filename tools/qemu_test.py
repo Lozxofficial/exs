@@ -365,7 +365,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(11 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(12 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -444,6 +444,28 @@ SQL = [
      "sql compiles queries to bytecode"),
     (f"sql {SQL_DB} .tables\n", "\nitems  sales\n", None),
     (f"sql {SQL_DB} 'SELEC 1'\n", "Error: near \"SELEC\": syntax error", "sql reports syntax errors"),
+]
+
+# lua (a package): Lua 5.4, compiled to bytecode. luac writes the bytecode to a file
+# on the NVMe disk, and lua runs it like the source.
+LUA_EX = "/usr/share/lua/examples"
+LUA = [
+    ("pkg -y install lua\n", "installing lua 5.4... done", None),
+    ("lua -v\n", "Lua 5.4 (exs)", None),
+    ("lua -e 'print(string.format(\"%d %s %s\", 6 * 7, (\"exs\"):upper(), 2^10))'\n", "\n42 EXS 1024.0\n",
+     "lua runs a statement"),
+    (f"lua {LUA_EX}/fib.lua\n", "\nfib(20) = 6765\nfib(90) = 2880067194370816120\n1 1 2 3 5 8 13 21 34 55\n",
+     "lua runs a script"),
+    (f"lua {LUA_EX}/coroutines.lua\n", "\nsquares: 1,4,9,16,25\ngot one\ngot two\ngot three\nproducer done\n",
+     "lua runs coroutines"),
+    (f"echo the cat and the dog and the bird | lua {LUA_EX}/words.lua\n", "\n8 words, 5 different\nthe        3\n",
+     "lua reads standard input"),
+    (f"luac -o /mnt/nvme0/fib.luac {LUA_EX}/fib.lua && lua /mnt/nvme0/fib.luac\n",
+     "\nfib(20) = 6765\nfib(90) = 2880067194370816120\n", "luac compiles a script to bytecode that lua runs"),
+    (f"luac -l -p {LUA_EX}/hello.lua\n", "GETTABUP", "luac lists the bytecode"),
+    ("lua -e 'local t = nil; print(t.x)'\n", "lua: (command line):1: attempt to index a nil value (local 't')",
+     "lua reports runtime errors"),
+    ("lua -e 'x = = 1'\n", "lua: (command line):1: unexpected symbol near '='", "lua reports syntax errors"),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -1675,7 +1697,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(12 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(13 packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1814,7 +1836,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + LUA + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
