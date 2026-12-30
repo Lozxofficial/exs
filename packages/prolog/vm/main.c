@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <termios.h>
 
 void core_init(void);
 void ops_init(void);
@@ -88,22 +89,38 @@ static void print_answer(term varnames, bool *any) {
     free(b.s);
 }
 
+// asks for more answers: one key in raw mode (";" n r space: more), else a line
 static bool want_more(void) {
     s_flush(s_user_out);
-    // a line: ";" (or n, r, space) asks for more; anything else stops
+    struct termios old, raw;
+    if (tcgetattr(0, &old) == 0) {
+        raw = old;
+        raw.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
+        raw.c_cc[VMIN] = 1;
+        raw.c_cc[VTIME] = 0;
+        if (tcsetattr(0, TCSANOW, &raw) == 0) {
+            unsigned char c = 0;
+            ssize_t n = read(0, &c, 1);
+            tcsetattr(0, TCSANOW, &old);
+            bool more = n == 1 && (c == ';' || c == 'n' || c == 'r' || c == ' ' || c == '\t');
+            s_puts(s_user_out, more ? ";\n" : ".\n\n");
+            return more;
+        }
+    }
     Stream *in = s_user_in;
     int c, first = -1;
     while ((c = s_getc(in)) >= 0 && c != '\n')
         if (first < 0 && c != ' ' && c != '\t') first = c;
-    if (c < 0 && first < 0) return false;
-    return first == ';' || first == 'n' || first == 'r' || first == ' ' || first == -1 ? first != -1 : false;
+    bool more = first == ';' || first == 'n' || first == 'r';
+    if (!more) s_puts(s_user_out, ".\n\n");
+    return more;
 }
 
 static void toplevel(void) {
     bool tty = isatty(0);
     if (!quiet) {
         s_puts(s_user_out, "Welcome to exs Prolog. Type a query and a full stop, like  member(X, [a,b]).\n");
-        s_puts(s_user_out, "For more answers type ; and Enter. halt. leaves.\n\n");
+        s_puts(s_user_out, "Press ; for more answers, Enter to stop. halt. leaves.\n\n");
     }
     for (;;) {
         engine_reset();
@@ -118,12 +135,17 @@ static void toplevel(void) {
         term rg = make_struct(functor_of(intern_z("read_term"), 3), args);
         int rc = solve_start(rg);
         solve_end();
+        if (tty) s_user_out->col = 0;
         if (rc < 0) {
             print_exception(s_user_err, block_to_heap(pl_ball));
             Htop = h;
             continue;
         }
         if (rc == 0) continue;
+        // the rest of the query's line, so ";" for more answers is read afresh
+        while (s_peekc(s_user_in) == ' ' || s_peekc(s_user_in) == '\t' || s_peekc(s_user_in) == '\r') s_getc(s_user_in);
+        if (s_peekc(s_user_in) == '\n') s_getc(s_user_in);
+        if (tty) s_user_out->col = 0;
         term goal = deref(q);
         if (goal == a_end_of_file) {
             if (tty) s_puts(s_user_out, "\n");
@@ -150,10 +172,10 @@ static void toplevel(void) {
             if (solve_has_more() && tty) {
                 s_puts(s_user_out, " ");
                 if (want_more()) {
-                    s_puts(s_user_out, ";\n");
                     rc = solve_next();
                     continue;
                 }
+                break;
             }
             s_puts(s_user_out, ".\n\n");
             break;
