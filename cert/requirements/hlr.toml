@@ -632,6 +632,17 @@ tests = ["sable runs a DATA step with BY groups, FIRST./LAST. and a sum statemen
          "sable reads a program from stdin", "sable reports an unknown procedure"]
 
 [[req]]
+id = "HLR-CMD-011"
+title = "Assembler"
+text = """exs shall provide as, an x86-64 assembler reading GNU syntax (AT&T, and Intel after
+.intel_syntax). It shall make ELF64 relocatable objects, make a program that runs from one source
+file (as -x), and report errors with the file and line. The IDE shall build and run an assembly
+file opened on its own."""
+kind = "functional"
+tests = ["as assembles a program that runs", "as reads Intel syntax", "as makes ELF object files",
+         "as reports errors with their line", "Run (F5) in the IDE assembles an assembly file and runs it"]
+
+[[req]]
 id = "HLR-PKG-PERL-001"
 title = "Perl"
 text = """exs shall provide perl (in a package), which compiles Perl 5 programs to bytecode and runs
