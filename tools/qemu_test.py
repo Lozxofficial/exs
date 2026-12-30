@@ -399,11 +399,11 @@ PACKAGES = [
 ]
 
 # emat (a package): programs in the MATLAB language. The examples it installs
-# use scripts, functions from other files, cell arrays, errors and A\b. Typed
-# commands avoid " (the keys after it get lost on the way into the guest).
+# use scripts, functions from other files, cell arrays, errors and A\b. The
+# install waits for its own marker: keys typed while pkg runs are lost.
 EMAT_EX = "/usr/share/emat/examples"
 EMAT = [
-    ("pkg -y install emat\n", None, None),
+    ("pkg -y install emat > /dev/null; echo emat-installed\n", "\nemat-installed\n", None),
     ("emat -e 'm = magic(3); disp(sum(m))'\n", "15   15   15", "emat runs MATLAB-language code"),
     (f"emat {EMAT_EX}/hello.m\n", "Every row, column and diagonal adds up to 34.", "emat runs a script file"),
     (f"emat {EMAT_EX}/stats.m\n", "The longest word is \"kernel\" (6 letters).\nCaught: describe needs",

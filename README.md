@@ -328,7 +328,7 @@ Mono text.
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
 in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
-Makefiles, Markdown, JSON and config files, line numbers, bracket matching,
+Makefiles, Markdown, JSON, MATLAB (`.m`) and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
 
@@ -345,7 +345,7 @@ run = sh run.sh
 
 Without one, Build runs `build.sh` and Run runs `run.sh`, else the file in the
 editor: a shell script with `sh`, a `.class`, `.java` (its compiled class) or
-`.jar` with `java`, and a program as it is. exs has no C compiler yet, so C
+`.jar` with `java`, a `.m` file with `emat`, and a program as it is. exs has no C compiler yet, so C
 code is edited here and built elsewhere.
 
 | Keys | |
@@ -446,6 +446,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `stress` | burn in the hardware: CPU work with known answers, memory patterns, disk reads (read only), an optional scratch-file write test, CPU temperature, and a pass/fail summary |
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
+| `emat` | runs programs in the MATLAB language (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -532,6 +533,26 @@ blocks, Java 25's compact source files and `IO`, `java.util`, `regex`,
 `java.math`, `java.io` and `java.nio.file`. Limits: one thread, no reflection
 on methods and fields, no networking, `java.time`, AWT or Swing, and it is
 interpreted, so slower than the JDK.
+
+### MATLAB language
+
+`pkg install emat` brings an interpreter for programs written in the MATLAB
+language, written for exs (`packages/emat/src/emat.c`; not affiliated with
+MathWorks). It runs scripts and function files, finds functions in other
+`.m` files next to the script, and gives a `>>` prompt:
+
+```sh
+emat /usr/share/emat/examples/hello.m
+emat -e 'x = magic(4); disp(sum(x))'
+emat                                          # interactive
+```
+
+It covers matrices with implicit expansion, `end` and logical indexing, text
+and "strings", cell arrays, structs, anonymous functions, `try`/`catch`,
+`global`/`persistent`, `A\b` and about 280 functions (`sprintf`, `cellfun`,
+`sort`, `unique`, `polyfit`, file I/O...). Not there: complex numbers, N-D
+arrays, classes, regular expressions and plots. `packages/emat/tests/run.sh`
+tests it on the host.
 
 ### Kotlin apps
 
