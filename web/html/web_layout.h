@@ -109,6 +109,7 @@ struct box {
 
 struct web_page;
 // Loads a picture for <img src>; returns 0 if it can't (the page shows alt text).
+// The picture stays the loader's: the page doesn't free it.
 typedef struct web_image *(*web_image_fn)(const char *src, void *data);
 
 struct web_page {

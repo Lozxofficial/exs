@@ -4,6 +4,7 @@
 // backgrounds, text, inline-blocks and images); positioned boxes go last,
 // by z-index.
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "exs_css.h"
@@ -370,7 +371,7 @@ static void paint_box(struct painter *p, struct box *b) {
         return;
     }
     int visible = st->visibility == CSS_VISIBLE;
-    if (visible && b->kind != BOX_ROW && b->node != p->g->px /* never */) {
+    if (visible && b->kind != BOX_ROW) {
         int is_root = b->node && b->node->parent && b->node->parent->type == HTML_DOCUMENT;
         if (!is_root) paint_background_and_borders(p, st, b->x, b->y, b->w, b->h, b->border, 1, 1);
     } else if (visible && b->kind == BOX_ROW && (st->background_color >> 24)) {
@@ -415,7 +416,7 @@ void web_paint(struct web_page *page, struct gfx *g, int sx, int sy) {
     g->oy = oy - sy;
     // negative z-index positioned boxes, the flow, then the rest by z-index
     struct box **pos = malloc(sizeof(struct box *) * (size_t)(page->npositioned + 1));
-    memcpy(pos, page->positioned, sizeof(struct box *) * (size_t)page->npositioned);
+    if (page->npositioned) memcpy(pos, page->positioned, sizeof(struct box *) * (size_t)page->npositioned);
     // a stable sort: insertion
     for (int i = 1; i < page->npositioned; i++)
         for (int j = i; j > 0 && cmp_z(&pos[j - 1], &pos[j]) > 0; j--) {

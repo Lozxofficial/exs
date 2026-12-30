@@ -115,11 +115,7 @@ static void free_box(struct box *b) {
     free(b->items);
     free(b->frags);
     free(b->anon_st);
-    free(b->label);
-    if (b->image) {
-        free(b->image->px);
-        free(b->image);
-    }
+    free(b->label); // pictures belong to whoever loaded them (web_image_fn)
     free(b);
 }
 
@@ -355,6 +351,19 @@ static int list_index(html_node *li) {
     return start + k;
 }
 
+// absolutely positioned and fixed boxes are laid out last (layout_positioned)
+static void add_positioned(struct builder *bd, struct box *container, struct box *b) {
+    b->parent = container;
+    b->static_after = container->last;
+    b->is_bfc = 1;
+    struct web_page *pg = bd->page;
+    if (pg->npositioned == pg->cap_positioned) {
+        pg->cap_positioned = pg->cap_positioned ? pg->cap_positioned * 2 : 8;
+        pg->positioned = realloc(pg->positioned, sizeof(struct box *) * (size_t)pg->cap_positioned);
+    }
+    pg->positioned[pg->npositioned++] = b;
+}
+
 static void build_node(struct builder *bd, struct box *container, html_node *n, int blockify) {
     if (n->type == HTML_TEXT) {
         add_text(container, n->text, strlen(n->text), n->style, n, 0);
@@ -410,9 +419,8 @@ static void build_node(struct builder *bd, struct box *container, html_node *n, 
         b->image = img;
         if (display == CSS_DISPLAY_INLINE) display = CSS_DISPLAY_INLINE_BLOCK;
         if (positioned) {
-            b->parent = container;
-            b->static_after = container->last;
-            goto positioned_box;
+            add_positioned(bd, container, b);
+            return;
         }
         if (floating) {
             struct item *it = add_item(inline_target(container), IT_FLOAT, st, n);
@@ -429,6 +437,14 @@ static void build_node(struct builder *bd, struct box *container, html_node *n, 
         }
         return;
     }
+    if (container->kind == BOX_TABLE &&
+        (display == CSS_DISPLAY_TABLE_ROW_GROUP || display == CSS_DISPLAY_TABLE_HEADER_GROUP ||
+         display == CSS_DISPLAY_TABLE_FOOTER_GROUP)) {
+        // row groups (tbody, thead, tfoot): their rows join the table
+        build_children(bd, container, n, 0);
+        return;
+    }
+    if (display == CSS_DISPLAY_TABLE_COLUMN || display == CSS_DISPLAY_TABLE_COLUMN_GROUP) return;
     struct box *b = make_box(bd, n, display);
     if (replaced) build_replaced(bd, b, n);
     if (display == CSS_DISPLAY_LIST_ITEM) b->list_index = list_index(n);
@@ -442,16 +458,7 @@ static void build_node(struct builder *bd, struct box *container, html_node *n, 
         }
     }
     if (positioned) {
-        b->parent = container;
-        b->static_after = container->last;
-    positioned_box:
-        b->is_bfc = 1;
-        struct web_page *pg = bd->page;
-        if (pg->npositioned == pg->cap_positioned) {
-            pg->cap_positioned = pg->cap_positioned ? pg->cap_positioned * 2 : 8;
-            pg->positioned = realloc(pg->positioned, sizeof(struct box *) * (size_t)pg->cap_positioned);
-        }
-        pg->positioned[pg->npositioned++] = b;
+        add_positioned(bd, container, b);
         return;
     }
     if (floating) {
@@ -843,7 +850,7 @@ static void prepare_margins(struct box *b, int cb_w) {
 // a block with nothing in it, whose margins collapse through it
 static int is_empty_block(const struct box *b) {
     return b->kind == BOX_BLOCK && b->h == 0 && !b->first && !b->nfrags && !establishes_bfc(b) &&
-           is_auto(b->st->height) && b->st->min_height.kind != CSS_LEN;
+           is_auto(b->st->height) && css_resolve(b->st->min_height, 0, 0) <= 0;
 }
 
 // --- inline layout ------------------------------------------------------------------------------
@@ -928,6 +935,21 @@ static void trim_trailing_space(struct line *ln) {
     }
 }
 
+// how far sub and sup (on the text or the inline elements around it) move text down
+static float text_shift(const struct frag *f) {
+    float shift = 0;
+    const html_node *n = f->node;
+    if (n && n->type == HTML_TEXT) n = n->parent;
+    for (; n && n->type == HTML_ELEMENT && n->style && n->style->display == CSS_DISPLAY_INLINE; n = n->parent) {
+        const struct css_style *st = n->style;
+        if (st->vertical_align == CSS_VA_SUB) shift += st->font_size * 0.25f;
+        else if (st->vertical_align == CSS_VA_SUPER) shift -= st->font_size * 0.4f;
+    }
+    if (f->st->vertical_align == CSS_VA_SUB) shift += f->st->font_size * 0.25f;
+    else if (f->st->vertical_align == CSS_VA_SUPER) shift -= f->st->font_size * 0.4f;
+    return shift;
+}
+
 static void end_line(struct line *ln, int last) {
     struct box *b = ln->b;
     trim_trailing_space(ln);
@@ -957,9 +979,7 @@ static void end_line(struct line *ln, int last) {
             web_font(f->st, &font);
             float a, d;
             half_leading(f->st, &font, &a, &d);
-            float shift = f->st->vertical_align == CSS_VA_SUB ? font.size * 0.25f
-                          : f->st->vertical_align == CSS_VA_SUPER ? -font.size * 0.4f
-                                                                   : 0;
+            float shift = text_shift(f);
             asc = fmaxf(asc, a - shift);
             desc = fmaxf(desc, d + shift);
         } else if (f->kind == FRAG_ATOMIC) {
@@ -974,7 +994,7 @@ static void end_line(struct line *ln, int last) {
                 desc = fmaxf(desc, h - asc);
             } else if (va == CSS_VA_BOTTOM || va == CSS_VA_TEXT_BOTTOM) {
                 asc = fmaxf(asc, h - desc);
-            } else if (ab->has_baseline && ab->kind != BOX_REPLACED) {
+            } else if (ab->has_baseline) {
                 float ba = (float)(ab->baseline - ab->y + ab->margin[CSS_TOP]);
                 asc = fmaxf(asc, ba);
                 desc = fmaxf(desc, h - ba);
@@ -1008,9 +1028,7 @@ static void end_line(struct line *ln, int last) {
         if (f->kind == FRAG_TEXT) {
             struct web_font font;
             web_font(f->st, &font);
-            float shift = f->st->vertical_align == CSS_VA_SUB ? font.size * 0.25f
-                          : f->st->vertical_align == CSS_VA_SUPER ? -font.size * 0.4f
-                                                                   : 0;
+            float shift = text_shift(f);
             f->baseline = baseline + (int)lroundf(shift);
             f->y = f->baseline - (int)lroundf(font.ascent);
             f->h = (int)lroundf(font.ascent + font.descent);
@@ -1029,7 +1047,7 @@ static void end_line(struct line *ln, int last) {
             if (va == CSS_VA_MIDDLE) top = baseline - (int)lroundf((float)ln->strut_asc * 0.35f) - h / 2;
             else if (va == CSS_VA_TOP || va == CSS_VA_TEXT_TOP) top = ln->top;
             else if (va == CSS_VA_BOTTOM || va == CSS_VA_TEXT_BOTTOM) top = ln->top + line_h - h;
-            else if (ab->has_baseline && ab->kind != BOX_REPLACED)
+            else if (ab->has_baseline)
                 top = baseline - (ab->baseline - ab->y + ab->margin[CSS_TOP]);
             else top = baseline - h;
             int want_x = (int)lroundf(f->x) + ab->margin[CSS_LEFT];
@@ -1801,6 +1819,17 @@ static void layout_box(struct box *b, struct bfc *bfc, int cb_x, int cb_w, int c
         b->y = y;
         b->margin[CSS_LEFT] = ml;
         b->has_baseline = 0;
+        // form controls line up their text with the text around them
+        if (!b->image && b->node && strcmp(b->node->tag, "img") && rh > 16) {
+            struct web_font f;
+            web_font(st, &f);
+            int cy = y + b->border[CSS_TOP] + b->padding[CSS_TOP];
+            int line = (int)lroundf(f.ascent + f.descent);
+            b->baseline = strcmp(b->node->tag, "textarea") ? cy + (rh + (int)lroundf(f.ascent - f.descent)) / 2
+                                                          : cy + 4 + (int)lroundf(f.ascent);
+            (void)line;
+            b->has_baseline = 1;
+        }
         return;
     }
     if (shrink == 2) {
