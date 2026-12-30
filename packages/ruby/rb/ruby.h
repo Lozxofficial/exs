@@ -412,6 +412,13 @@ void init_io(void);
 VALUE io_write_str(VALUE io, VALUE s);
 void flush_stdout(void);
 VALUE enum_for(VALUE obj, const char *meth, int argc, VALUE *argv);
+VALUE get_gvar_c(const char *name);
+VALUE set_gvar_c(const char *name, VALUE v);
+VALUE ary_sort_bang(VALUE a, VALUE blk);
+void init_exceptions(void);
+void ids_init(void);
+void run_at_exit(void);
+Iseq *compile_program(const char *src, long len, const char *file, int line, VALUE *err);
 
 // --- regex.c ---
 Regex *regex_compile(const char *src, long n, int opts, char *err, int errlen);

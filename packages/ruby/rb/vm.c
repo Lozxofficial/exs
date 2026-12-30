@@ -1474,3 +1474,12 @@ void error_print(VALUE exc) {
         for (long i = 1; i < RARY(bt)->len; i++) fprintf(stderr, "\tfrom %s\n", str_cz(RARY(bt)->ptr[i]));
     fflush(stderr);
 }
+
+VALUE get_gvar_c(const char *name) { return get_gvar(intern(name)); }
+VALUE set_gvar_c(const char *name, VALUE v) {
+    if (!globals) globals = tbl_new();
+    tbl_set(globals, intern(name), v);
+    if (!strcmp(name, "$stdout")) v_stdout = v;
+    if (!strcmp(name, "$stderr")) v_stderr = v;
+    return v;
+}
