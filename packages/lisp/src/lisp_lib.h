@@ -1058,7 +1058,7 @@ B(f_remove_duplicates) {
         if (i >= k.start && i < k.end) {
             V key = kkey(&k, sv.items[i]);
             if (k.from_end != NIL) {
-                for (int64_t j = k.start; j < i && !dup; j++) if (ktest(&k, kkey(&k, sv.items[j]), sv.items[i]) && (void)key, ktest(&k, key, sv.items[j])) dup = true;
+                for (int64_t j = k.start; j < i && !dup; j++) if (ktest(&k, key, sv.items[j])) dup = true;
             } else {
                 for (int64_t j = i + 1; j < k.end && !dup; j++) if (ktest(&k, key, sv.items[j])) dup = true;
             }

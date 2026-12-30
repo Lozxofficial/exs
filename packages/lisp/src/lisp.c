@@ -398,7 +398,7 @@ B(f_read_from_string) {
         if (errp != NIL) reader_eof(s);
         x = eofv;
     }
-    size_t pos = s->u.stream->pos - (s->u.stream->unread >= 0 ? 1 : 0);
+    size_t pos = s->u.stream->pos - s->u.stream->unread;
     return values2(x, MKFIX(pos));
 }
 B(f_make_string_output_stream) {
@@ -508,7 +508,7 @@ B(f_file_position) {
         long p = a[1] == intern_kw("START") ? 0 : a[1] == intern_kw("END") ? -1 : (long)fixval(a[1]);
         if (p < 0) fseek(st->f, 0, SEEK_END);
         else fseek(st->f, p, SEEK_SET);
-        st->unread = -1;
+        st->unread = 0;
         return T;
     }
     return MKFIX(ftell(st->f));
@@ -1183,7 +1183,7 @@ static void init_classes(void) {
     CC("FLOATING-POINT-UNDERFLOW", NULL, 1, FC("ARITHMETIC-ERROR"));
     CC("STREAM-ERROR", "STREAM", 1, FC("ERROR"));
     CC("END-OF-FILE", NULL, 1, FC("STREAM-ERROR"));
-    CC("READER-ERROR", NULL, 2, FC("SIMPLE-CONDITION"), FC("PARSE-ERROR"));
+    CC("READER-ERROR", NULL, 1, FC("PARSE-ERROR"));
     CC("FILE-ERROR", "PATHNAME", 2, FC("SIMPLE-CONDITION"), FC("ERROR"));
     CC("PACKAGE-ERROR", "PACKAGE", 1, FC("ERROR"));
     CC("PRINT-NOT-READABLE", "OBJECT", 1, FC("ERROR"));

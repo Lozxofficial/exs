@@ -1,6 +1,6 @@
 // lisp_io.h: streams, the reader, the printer and FORMAT.
 
-static V S_STDOUT, S_STDIN, S_STDERR; // the console streams
+
 static V V_STANDARD_OUTPUT, V_STANDARD_INPUT, V_ERROR_OUTPUT, V_TERMINAL_IO, V_TRACE_OUTPUT;
 static V V_PRINT_ESCAPE, V_PRINT_READABLY, V_PRINT_BASE, V_PRINT_CIRCLE, V_READ_EVAL, V_FEATURES, V_PACKAGE;
 static V V_PRINT_PRETTY, V_PRINT_LENGTH, V_PRINT_LEVEL;
@@ -13,7 +13,7 @@ static V make_stream(int kind, int dir) {
     st->dir = dir;
     st->str = NIL;
     st->name = NIL;
-    st->unread = -1;
+    st->unread = 0;
     st->open = 1;
     st->line = 1;
     s->u.stream = st;
@@ -30,7 +30,7 @@ static V make_string_input(V str, size_t start, size_t end) {
 
 static V get_stream(V d, int dir) {
     if (d == NIL) d = sym_value(dir == 1 ? V_STANDARD_INPUT : V_STANDARD_OUTPUT);
-    else if (d == T) d = sym_value(V_TERMINAL_IO);
+    else if (d == T) d = dir == 1 ? S_STDIN : S_STDOUT;
     if (!IS_PTR(d) || d->type != T_STREAM) type_error(d, "STREAM");
     if (d->u.stream->kind == ST_BROADCAST && dir == 1) d = S_STDIN;
     return d;
@@ -39,11 +39,7 @@ static V get_stream(V d, int dir) {
 static int s_getc(V stream) {
     Stream *s = stream->u.stream;
     int c;
-    if (s->unread >= 0) {
-        c = s->unread;
-        s->unread = -1;
-        return c;
-    }
+    if (s->unread > 0) return s->ubuf[--s->unread];
     if (!s->open) lerror("stream ~S is closed", stream);
     switch (s->kind) {
     case ST_STRING_IN:
@@ -66,7 +62,7 @@ static int s_getc(V stream) {
     return c;
 }
 static void s_ungetc(V stream, int c) {
-    if (c >= 0) stream->u.stream->unread = c;
+    if (c >= 0 && stream->u.stream->unread < 4) stream->u.stream->ubuf[stream->u.stream->unread++] = c;
 }
 static int s_peek(V stream) {
     int c = s_getc(stream);
@@ -83,7 +79,10 @@ static void s_write(V stream, const char *p, size_t n) {
     }
     switch (s->kind) {
     case ST_STRING_OUT: str_append(s->str, p, n); break;
-    case ST_CONSOLE_OUT: fwrite(p, 1, n, s->fd == 2 ? stderr : stdout); break;
+    case ST_CONSOLE_OUT:
+        if (s->fd == 2) fflush(stdout);
+        fwrite(p, 1, n, s->fd == 2 ? stderr : stdout);
+        break;
     case ST_FILE:
         if (!(s->dir & 2)) lerror("~S is not an output stream", stream);
         fwrite(p, 1, n, s->f);
@@ -421,7 +420,11 @@ static V read_dispatch(V s) {
         return eval(form, NIL, NIL);
     }
     }
-    reader_error(s, "unknown # dispatch character");
+    {
+        char msg[64];
+        snprintf(msg, sizeof msg, "unknown # dispatch character: #%c on line %d", c > 0 ? c : 63, s->u.stream->line);
+        reader_error(s, msg);
+    }
 }
 
 static V read_obj(V s) {
@@ -791,6 +794,8 @@ static void roman(V out, int64_t n, bool old) {
 // Also records the ~; separators at this level.
 static const char *find_close(const char *p, const char *end, char close, const char **seps, int *nseps, bool *colon_sep) {
     int depth = 0;
+    int dummy;
+    if (!nseps) nseps = &dummy;
     *nseps = 0;
     while (p < end) {
         if (*p != '~') { p++; continue; }
@@ -864,7 +869,13 @@ static void format_float(V out, V x, int params[], bool has[], bool at, char d) 
         }
     } else if (d == 'E') {
         if (has[1]) snprintf(buf, sizeof buf, "%.*e", params[1], v);
-        else snprintf(buf, sizeof buf, "%e", v);
+        else {
+            int prec = 1;
+            for (; prec < 17; prec++) {
+                snprintf(buf, sizeof buf, "%.*e", prec, v);
+                if (strtod(buf, NULL) == v) break;
+            }
+        }
         // 1.5e+02 -> 1.5e+2
         char *e = strchr(buf, 'e');
         if (e) {

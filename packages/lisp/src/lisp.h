@@ -111,7 +111,8 @@ typedef struct Stream {
     size_t pos;    // read position in str
     size_t end;
     int col;       // output column (for fresh-line, ~&, ~T)
-    int unread;    // pushed back character, or -1
+    int unread;    // number of pushed back characters
+    int ubuf[4];   // pushed back characters (last pushed at the end)
     int open;
     V name;
     int line;

@@ -539,7 +539,7 @@ static V default_print_object(int n, V *a) {
 
 static void print_object_dispatch(V x, V s) {
     V argv[2] = {x, s};
-    if (GF_PRINT_OBJECT->u.gf->methods == NIL || CDR(GF_PRINT_OBJECT->u.gf->methods) == NIL) {
+    if (!GF_PRINT_OBJECT || GF_PRINT_OBJECT->u.gf->methods == NIL || CDR(GF_PRINT_OBJECT->u.gf->methods) == NIL) {
         default_print_object(2, argv);
         return;
     }
