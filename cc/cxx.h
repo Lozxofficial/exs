@@ -126,3 +126,4 @@ bool has_auto(Type *ty);
 Type *cxx_func_params(Token **rest, Token *tok, Type *ret);
 extern int range_for_body_depth;
 extern int fn_cleanup_base;
+bool cxx_indirect_param(Type *t);

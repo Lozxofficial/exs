@@ -57,6 +57,11 @@ Node *declaration(Token **rest, Token *tok, Type *basety, VarAttr *attr) {
 
     while (!equal(tok, ";")) {
         if (i++ > 0) tok = skip(tok, ",");
+        if (cplusplus && has_auto(basety) && (equal(tok, "[") || ((equal(tok, "&") || equal(tok, "&&")) && equal(tok->next, "[")))) {
+            extern Node *cxx_structured_binding(Token * *rest, Token * tok, Type * basety);
+            cur = cur->next = cxx_structured_binding(&tok, tok, basety);
+            continue;
+        }
         VarAttr a = attr ? *attr : (VarAttr){0};
         a.asm_label = NULL;
         VarAttr *saved = decl_attr;
@@ -96,6 +101,13 @@ Node *declaration(Token **rest, Token *tok, Type *basety, VarAttr *attr) {
             ifn->cond = new_unary(ND_NOT, new_var_node(guard, tok), tok);
             Node *set = new_unary(ND_EXPR_STMT, new_binary(ND_ASSIGN, new_var_node(guard, tok), new_num(1, tok), tok), tok);
             if (init) set->next = new_unary(ND_EXPR_STMT, init, tok);
+            extern Node *cxx_atexit_destroy(Obj * var, Token * tok);
+            Node *ax = cxx_atexit_destroy(var, tok);
+            if (ax) {
+                Node *x = set;
+                while (x->next) x = x->next;
+                x->next = new_unary(ND_EXPR_STMT, ax, tok);
+            }
             Node *blk = new_node(ND_BLOCK, tok);
             blk->body = set;
             ifn->then = blk;
@@ -185,7 +197,8 @@ static Node *block_declaration(Token **rest, Token *tok) {
         return new_node(ND_BLOCK, tok);
     }
     if (cplusplus && consume(rest, tok, ";")) return new_node(ND_BLOCK, tok);
-    if (is_function(tok)) {
+    bool binding = cplusplus && has_auto(basety) && (equal(tok, "[") || equal(tok->next, "["));
+    if (!binding && is_function(tok)) {
         if (cplusplus) {
             extern Token *cxx_local_function(Token * tok, Type * basety, VarAttr * attr);
             *rest = cxx_local_function(tok, basety, &attr);
@@ -683,6 +696,12 @@ static void resolve_goto_labels(void) {
 static void create_param_lvars(Type *param) {
     if (!param) return;
     create_param_lvars(param->next);
+    if (cplusplus && cxx_indirect_param(param)) {
+        // a class that is not trivially copyable arrives by address (the caller owns the copy)
+        Type *r = ref_to(param, false);
+        r->name = param->name;
+        param = r;
+    }
     if (param->name) new_lvar(get_ident(param->name), param);
     else new_anon_lvar(param);
 }
@@ -706,7 +725,7 @@ void parse_function_body(Obj *fn, Token *tok, Token **rest) {
         fn_cleanup_base = cleanup_depth();
         cleanup_push();
         for (Obj *v = fn->params; v; v = v->next)
-            if (v->ty->cls) cleanup_register(v);
+            if (v->ty->cls && v->ty->kind != TY_REF) cleanup_register(v);
         Node *pro = NULL;
         if (fn->is_ctor) pro = ctor_prologue2(fn, equal(tok, ":") ? tok : NULL, &tok);
         bool fn_try = consume(&tok, tok, "try");

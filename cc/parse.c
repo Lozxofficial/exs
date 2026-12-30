@@ -332,6 +332,7 @@ bool is_typename(Token *tok) {
     }
     if (cplusplus) {
         if (tok->kind == TK_STR || tok->kind == TK_NUM) return false;
+        if (tok->kind == TK_IDENT && equal(tok->next, "::")) return cxx_is_type_start(tok);
         if (find_typedef(tok)) return true;
         return cxx_is_type_start(tok);
     }

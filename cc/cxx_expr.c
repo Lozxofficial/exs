@@ -645,6 +645,16 @@ static Node *prepare_arg(Node *a, Type *p, Token *tok) {
     }
     if (p->kind == TY_REF) return new_cast(bind_ref(p, a, tok), p);
     Class *pc = class_of(p);
+    if (pc && cxx_indirect_param(p)) {
+        // passed by address: a copy the caller destroys after the call
+        Class *ac = class_of(a->ty);
+        if (ac == pc && owned_temp(a)) return new_cast(addr_of(a, tok), pointer_to(unqual(p)));
+        Obj *v = new_anon_lvar(unqual(p));
+        a->next = NULL;
+        Node *init = construct(new_unary(ND_ADDR, new_var_node(v, tok), tok), unqual(p), a, tok);
+        temps_register(v);
+        return new_cast(comma(init, new_unary(ND_ADDR, new_var_node(v, tok), tok), tok), pointer_to(unqual(p)));
+    }
     if (pc) {
         Class *ac = class_of(a->ty);
         if (ac == pc && take_temp(a)) return a;
@@ -1257,17 +1267,14 @@ Node *cxx_primary(Token **rest, Token *tok) {
         Token *t = tok;
         Type *ty = NULL;
         if (cxx_is_type_start(tok) && !equal(tok, "decltype")) ty = cxx_type_name(&t, tok);
-        if (!ty) {
+        if (!ty && !(tok->kind == TK_IDENT && (equal(tok->next, "::") || equal(tok->next, "<")))) {
             Token *t2;
             ty = declspec(&t2, tok, NULL);
             t = t2;
         }
         if (ty && (equal(t, "(") || equal(t, "{"))) return functional_cast(rest, t, ty);
-        if (ty && equal(t, "::")) {
-            // T::member where T is a typedef of a class
-        } else {
+        if (ty && !equal(t, "::") && !(tok->kind == TK_IDENT && (equal(tok->next, "::") || equal(tok->next, "<"))))
             error_tok(tok, "expected an expression");
-        }
     }
 
     if (tok->kind != TK_IDENT && !equal(tok, "::") && !equal(tok, "operator") && !equal(tok, "~")) return NULL;
@@ -2679,4 +2686,108 @@ Node *copy_ctor_body(Obj *fn, Obj *other) {
         }
     }
     return block_of(head.next, tok);
+}
+
+// `auto [a, b] = e;` (tok at `&` or `[`): each name refers to a member (or element) of a hidden variable.
+Node *cxx_structured_binding(Token **rest, Token *tok, Type *basety) {
+    bool by_ref = false;
+    if (equal(tok, "&") || equal(tok, "&&")) {
+        by_ref = true;
+        tok = tok->next;
+    }
+    tok = skip(tok, "[");
+    Token *names[16];
+    int n = 0;
+    while (!equal(tok, "]")) {
+        if (n) tok = skip(tok, ",");
+        if (n == 16) error_tok(tok, "too many names");
+        names[n++] = tok;
+        tok = tok->next;
+    }
+    tok = tok->next;
+    int mark = temps_mark();
+    bool paren;
+    Node *e = auto_init_expr(&tok, tok, &paren);
+    add_type(e);
+    Node *init;
+    Obj *hidden;
+    if (by_ref) {
+        Type *rt = ref_to(e->ty, false);
+        hidden = new_anon_lvar(rt);
+        init = new_binary(ND_ASSIGN, new_var_node(hidden, tok), new_cast(bind_ref(rt, e, tok), rt), tok);
+        Obj *t = temp_of(e);
+        if (t && temps_release(t)) cleanup_register(t);
+    } else {
+        hidden = new_anon_lvar(unqual(decay_type(e->ty)));
+        if (owned_temp(e) && class_of(e->ty)) {
+            take_temp(e);
+            init = new_binary(ND_ASSIGN, new_var_node(hidden, tok), e, tok);
+        } else {
+            init = init_from(hidden, e, tok);
+        }
+        cleanup_register(hidden);
+    }
+    Node *obj = deref_ref(new_var_node(hidden, tok));
+    add_type(obj);
+    Node *code = init;
+    if (obj->ty->kind == TY_ARRAY) {
+        for (int i = 0; i < n; i++) {
+            Node *el = new_unary(ND_DEREF, new_add(obj, new_long(i, tok), tok), tok);
+            add_type(el);
+            Obj *v = new_lvar(get_ident(names[i]), ref_to(el->ty, false));
+            code = comma(code, new_binary(ND_ASSIGN, new_var_node(v, tok), new_cast(addr_of(el, tok), v->ty), tok), tok);
+        }
+    } else {
+        Member *m = obj->ty->members;
+        for (int i = 0; i < n; i++) {
+            while (m && (m->is_base || !m->name || tok_is(m->name, "__vptr"))) m = m->next;
+            if (!m) error_tok(names[i], "too many names in the binding");
+            Node *f = new_unary(ND_MEMBER, obj, tok);
+            f->member = m;
+            add_type(f);
+            Type *ft = m->ty->kind == TY_REF ? m->ty : ref_to(m->ty, false);
+            Obj *v = new_lvar(get_ident(names[i]), ft);
+            Node *src = m->ty->kind == TY_REF ? f : new_cast(addr_of(f, tok), ft);
+            code = comma(code, new_binary(ND_ASSIGN, new_var_node(v, tok), src, tok), tok);
+            m = m->next;
+            obj = deref_ref(new_var_node(hidden, tok));
+        }
+    }
+    *rest = tok;
+    code = full_expr(code, mark);
+    add_type(code);
+    return expr_stmt_of(code);
+}
+
+bool cxx_indirect_param(Type *t) {
+    if (t->kind != TY_STRUCT && t->kind != TY_UNION) return false;
+    Class *c = t->cls;
+    return c && c->complete && !class_trivially_copyable(c);
+}
+
+// atexit(thunk) where the thunk destroys var: for function-local statics.
+Node *cxx_atexit_destroy(Obj *var, Token *tok) {
+    Type *bt = var->ty;
+    while (bt->kind == TY_ARRAY) bt = bt->base;
+    if (!bt->cls || !class_dtor(bt->cls)) return NULL;
+    Obj *fn = new_global_obj(format("%s.dtor", new_unique_name()), func_type(ty_void));
+    fn->is_function = true;
+    fn->is_static = true;
+    fn->is_definition = true;
+    Obj *sf = current_fn, *sl = locals;
+    current_fn = fn;
+    locals = NULL;
+    Node *d = destroy(new_unary(ND_ADDR, new_var_node(var, tok), tok), var->ty, tok);
+    Node *b = block_of(d ? expr_stmt_of(d) : NULL, tok);
+    add_type_all(b);
+    fn->body = b;
+    fn->alloca_bottom = new_anon_lvar(pointer_to(ty_char));
+    fn->locals = locals;
+    current_fn = sf;
+    locals = sl;
+    Obj *atexit_fn = c_function("atexit", ty_int, pointer_to(func_type(ty_void)), NULL);
+    mark_referenced(atexit_fn);
+    mark_referenced(fn);
+    Node *arg = new_cast(new_unary(ND_ADDR, new_var_node(fn, tok), tok), pointer_to(func_type(ty_void)));
+    return make_call(new_var_node(atexit_fn, tok), arg, tok);
 }
