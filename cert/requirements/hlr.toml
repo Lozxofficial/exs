@@ -618,6 +618,20 @@ tests = ["sql keeps tables in a file and queries them", "sql joins tables and gr
          "sql rolls back a transaction", "sql draws a table", "sql compiles queries to bytecode",
          "sql reports syntax errors"]
 
+[[req]]
+id = "HLR-PKG-PHP-001"
+title = "PHP"
+text = """exs shall provide php (in a package), which compiles PHP 8 scripts to bytecode and runs them on
+its own virtual machine: it shall run a script file, code given with -r, or a script on standard
+input; support classes, interfaces, traits, enums, closures, generators and exceptions; provide the
+common string, array, math, JSON, regular expression and file functions; and report syntax errors
+and uncaught exceptions the way PHP does."""
+kind = "functional"
+tests = ["php reports its version", "php runs code given with -r", "php runs classes, enums and closures",
+         "php runs generators", "php catches exceptions", "php reads standard input",
+         "php matches regular expressions and writes JSON", "php reports an uncaught exception",
+         "php reports syntax errors"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]
