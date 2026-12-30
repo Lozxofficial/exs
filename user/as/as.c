@@ -1428,7 +1428,7 @@ static void fixup(Asm *a, int sect, int64_t off, uint8_t *at, int size, int kind
     int need4 = type == R_X86_64_PLT32 || type == R_X86_64_GOTPCREL || type == R_X86_64_GOTTPOFF ||
                 type == R_X86_64_TLSGD || type == R_X86_64_TLSLD || type == R_X86_64_GOT32;
     if (need4 && size != 4) return as_error(a, "this relocation needs 4 bytes");
-    if (v.mod == MOD_GOTPCREL || v.mod == MOD_GOT || v.mod == MOD_GOTTPOFF || v.mod == MOD_TLSGD || v.mod == MOD_TLSLD)
+    if (v.mod != MOD_NONE && v.mod != MOD_PLT)
         sym_get(a, "_GLOBAL_OFFSET_TABLE_")->used = 1; // GNU as names it whenever the GOT is used
     add_reloc(a, sect, off, type, s, addend);
 }
