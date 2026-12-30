@@ -438,6 +438,8 @@ static size_t var_extent(const char *s, size_t n, size_t i, int mode) {
         return j;
     }
     while (j < n && s[j] == '$') j++; // $$x
+    if (sig == '$' && j > i + 1 && !(j < n && (is_word_start(s[j]) || s[j] == '{' || s[j] == ':')))
+        return i + 2; // $$, the process id
     if (j < n && s[j] == '{') {
         size_t e = skip_brackets(s, n, j);
         if (!e) return 0;
@@ -860,7 +862,9 @@ static bool all_upper(const char *s) {
 // the first argument of open/close/eof/binmode/opendir/...: a bareword is a handle
 static Node *parse_fh_arg(Parser *P) {
     Tok *t = peek_term(P);
-    if (t->t == T_IDENT && !known_sub(P, t->s) && !find_builtin(t->s) && t->nextc != '(' && !t->fatcomma) {
+    if (t->t == T_IDENT && !known_sub(P, t->s) && !find_builtin(t->s) && t->nextc != '(' && !t->fatcomma &&
+        strcmp(t->s, "my") && strcmp(t->s, "our") && strcmp(t->s, "local") && strcmp(t->s, "state") &&
+        strcmp(t->s, "do") && strcmp(t->s, "__PACKAGE__") && !(t->nextc == ':' && P->L.pos + 1 < P->L.len && P->L.src[P->L.pos + 1] == ':')) {
         Tok w = take(P);
         Node *f = bareword_fh(P, &w);
         tok_free(&w);
