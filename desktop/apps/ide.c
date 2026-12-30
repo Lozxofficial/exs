@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_PROLOG, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -160,6 +160,11 @@ static const struct lang langs[] = {
                "integer int real text blob numeric boolean varchar char float double date datetime",
                "null true false current_timestamp current_date current_time", "--", true, false, false, false,
                false, 'Q', HEX(0xD98FCB)},
+    [L_PROLOG] = {"Prolog", ".pro .prolog", // .pl is Perl's
+                  "is mod rem div xor rdiv not call findall bagof setof forall assert asserta assertz retract "
+                  "format write writeln print nl halt catch throw dynamic discontiguous initialization module "
+                  "use_module",
+                  0, "true fail false", "%", true, false, false, false, false, 'P', HEX(0xE0A35C)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -2292,6 +2297,7 @@ static void run(void) {
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
     else if (d->lang == L_SQL) // on a database in memory, unless the script opens one with .open
         snprintf(cmd, sizeof(cmd), "sql -header -table < '%s'", rel);
+    else if (d->lang == L_PROLOG) snprintf(cmd, sizeof(cmd), "prolog -t halt '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];

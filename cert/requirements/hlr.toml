@@ -618,6 +618,18 @@ tests = ["sql keeps tables in a file and queries them", "sql joins tables and gr
          "sql rolls back a transaction", "sql draws a table", "sql compiles queries to bytecode",
          "sql reports syntax errors"]
 
+[[req]]
+id = "HLR-PKG-PROLOG-001"
+title = "Prolog"
+text = """exs shall provide prolog (in a package), which compiles Prolog clauses to bytecode for its
+own abstract machine and runs them: it shall load programs from files, answer queries read from
+standard input, evaluate arithmetic with unbounded integers, translate DCG rules, report errors
+with their ISO error terms, and (as plc) compile Prolog files into a program that runs by itself."""
+kind = "functional"
+tests = ["prolog evaluates arithmetic with big integers", "prolog runs a program from a file",
+         "prolog answers queries read from standard input", "prolog parses text with a DCG",
+         "plc compiles Prolog into a program that runs by itself", "prolog reports errors"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]
