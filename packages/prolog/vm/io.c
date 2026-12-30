@@ -507,10 +507,7 @@ static void do_format(Stream *s, term fmtt, term args) {
                     break;
                 }
             }
-            char spec[16], tmp[512];
-            snprintf(spec, sizeof spec, "%%.%d%c", num < 0 ? 6 : num, d);
-            snprintf(tmp, sizeof tmp, spec, v);
-            buf_adds(&out, tmp);
+            format_double(&out, v, num < 0 ? 6 : num, d);
             break;
         }
         case 'n':

@@ -238,6 +238,8 @@ term parse_atom_text(const char *s, size_t n, ReadInfo *ri);
 enum { W_QUOTED = 1, W_IGNORE_OPS = 2, W_NUMBERVARS = 4, W_NOLISTS = 8, W_SPACING = 16, W_CANON = 32 };
 void write_term(Buf *b, term t, int flags, int prec);
 void write_out(Stream *s, term t, int flags);
+void format_double(Buf *b, double d, int prec, char conv);
+double text_to_double(const char *s);
 void format_float(Buf *b, double d);
 void format_int(Buf *b, sint i);
 

@@ -3,6 +3,7 @@
 // several files: the exs package build compiles each src/*.c on its own).
 #include "../vm/core.c"
 #include "../vm/arith.c"
+#include "../vm/float.c"
 #include "../vm/read.c"
 #include "../vm/stream.c"
 #include "../vm/write.c"

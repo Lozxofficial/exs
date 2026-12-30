@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 void format_big(Buf *b, term t);
@@ -18,8 +19,11 @@ void format_float(Buf *b, double d) {
     }
     char tmp[64];
     for (int prec = 15; prec <= 17; prec++) {
-        snprintf(tmp, sizeof tmp, "%.*g", prec, d);
-        if (strtod(tmp, NULL) == d) break;
+        Buf g = {0};
+        format_double(&g, d, prec, 'g');
+        snprintf(tmp, sizeof tmp, "%s", g.s);
+        free(g.s);
+        if (text_to_double(tmp) == d) break;
     }
     // 1e+22 -> 1.0e22, 5 -> 5.0
     char out[80];

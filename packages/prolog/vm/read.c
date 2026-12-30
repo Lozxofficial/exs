@@ -303,7 +303,7 @@ done:
             return;
         }
         t->kind = T_FLT;
-        t->num = make_float(strtod(b->s, NULL));
+        t->num = make_float(text_to_double(b->s));
     } else {
         t->kind = T_INT;
         if (b->len < 18) t->num = make_int(strtoll(b->s, NULL, 10));

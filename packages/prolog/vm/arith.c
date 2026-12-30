@@ -14,6 +14,8 @@ typedef struct {
 
 static char *arena;
 static size_t arena_top, arena_cap;
+static char **old_arenas; // outgrown arenas, still in use until the next reset
+static size_t nold;
 static void *amalloc(size_t n) {
     n = (n + 15) & ~(size_t)15;
     if (arena_top + n > arena_cap) {
@@ -25,10 +27,8 @@ static void *amalloc(size_t n) {
             arena = malloc(c);
         } else {
             // keep old pointers valid: leak the old arena into a list
-            static char **old;
-            static size_t nold;
-            old = realloc(old, (nold + 1) * sizeof(char *));
-            old[nold++] = arena;
+            old_arenas = realloc(old_arenas, (nold + 1) * sizeof(char *));
+            old_arenas[nold++] = arena;
             arena = malloc(c);
             arena_top = 0;
         }
@@ -39,7 +39,10 @@ static void *amalloc(size_t n) {
     arena_top += n;
     return p;
 }
-void arith_reset(void) { arena_top = 0; }
+void arith_reset(void) {
+    arena_top = 0;
+    while (nold) free(old_arenas[--nold]);
+}
 
 static Big *big_new(size_t n) {
     Big *b = amalloc(sizeof(Big));
@@ -182,11 +185,8 @@ static void mag_divmod(const Big *a, const Big *b, Big **q, Big **r) {
     *q = qq;
     *r = rr;
 }
-static double big_to_f(const Big *b) {
-    double d = 0;
-    for (size_t i = b->n; i-- > 0;) d = d * 4294967296.0 + b->l[i];
-    return b->neg ? -d : d;
-}
+static double big_to_double(const Big *a);
+static double big_to_f(const Big *b) { return big_to_double(b); }
 static Big *big_from_f(double d) {
     bool neg = d < 0;
     if (neg) d = -d;
@@ -537,7 +537,7 @@ static Num apply(int op, Num a, Num b) {
     case OP_LOG2:
         if (as_f(a) <= 0) eval_error("undefined");
         return nf(log2(as_f(a)));
-    case OP_COPYSIGN: return nf(copysign(as_f(a), as_f(b)));
+    case OP_COPYSIGN: return nf(signbit(as_f(b)) ? -fabs(as_f(a)) : fabs(as_f(a)));
     case OP_POW:
     case OP_CARET:
         if (a.k != N_FLT && b.k != N_FLT) {
