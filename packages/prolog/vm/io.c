@@ -798,7 +798,7 @@ static void portray(Stream *s, term cl) {
     free(vars);
     cl = deref(cl);
     Buf b = {0};
-    int fl = W_QUOTED | W_NUMBERVARS;
+    int fl = W_QUOTED | W_NUMBERVARS | W_SPACING;
     if (TAG(cl) == TAG_STR && VAL(H[VAL(cl)]) == f_neck2 && deref(H[VAL(cl) + 2]) != a_true) {
         write_term(&b, H[VAL(cl) + 1], fl, 1199);
         buf_adds(&b, " :-");

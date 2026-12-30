@@ -690,7 +690,10 @@ uint32_t cur_bi_fun = UINT32_MAX;
 
 static term err_ctx(void) {
     if (cur_bi_fun == UINT32_MAX) return new_var();
-    term pi[2] = {MK(TAG_ATM, functors[cur_bi_fun].atom), MKINT(functors[cur_bi_fun].arity)};
+    // library helpers like '$arg'/3 report as the predicate the program called (arg/3)
+    const char *n = atoms[functors[cur_bi_fun].atom].name;
+    term name = n[0] == '$' && n[1] ? ATOM(n + 1) : MK(TAG_ATM, functors[cur_bi_fun].atom);
+    term pi[2] = {name, MKINT(functors[cur_bi_fun].arity)};
     term c[2] = {make_struct(f_slash, pi), new_var()};
     return make_struct(functor_of(intern_z("context"), 2), c);
 }

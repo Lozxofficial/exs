@@ -1148,6 +1148,8 @@ static void do_abolish(Pred *p) {
         perm_error("modify", "static_procedure", make_struct(f_slash, pi));
     }
     pred_wipe(p);
+    p->dynamic = 0;
+    if (p->kind == P_USER) p->kind = P_UNDEF;
 }
 BI(bi_dynamic) {
     pi_each(a[0], make_dynamic);

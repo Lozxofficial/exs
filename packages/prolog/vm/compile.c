@@ -466,6 +466,12 @@ void free_graveyard(void) {
 }
 
 void pred_wipe(Pred *p) {
+    // erase_clause may unlink clauses: mark them all first, then sweep once
     for (Clause *c = p->first; c; c = c->next)
-        if (!c->died) erase_clause(c);
+        if (!c->died) {
+            c->died = ++db_gen;
+            p->nclauses--;
+            p->ndead++;
+        }
+    if (!p->refs) pred_sweep(p);
 }

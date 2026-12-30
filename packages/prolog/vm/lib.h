@@ -489,7 +489,7 @@ const char *pl_library =
     "'$dcg_body'((A | B), S0, S, (A1 ; B1)) :- !, '$dcg_body'(A, S0, S, A1), '$dcg_body'(B, S0, S, B1).\n"
     "'$dcg_body'((A -> B), S0, S, (A1 -> B1)) :- !, '$dcg_body'(A, S0, S1, A1), '$dcg_body'(B, S1, S, B1).\n"
     "'$dcg_body'(\\+ A, S0, S, (\\+ A1, S0 = S)) :- !, '$dcg_body'(A, S0, _, A1).\n"
-    "'$dcg_body'({}(G), S0, S, (call(G), S0 = S)) :- !.\n"
+    "'$dcg_body'({}(G), S0, S, (G, S = S0)) :- !.\n"
     "'$dcg_body'(!, S0, S, (!, S0 = S)) :- !.\n"
     "'$dcg_body'([], S0, S, S0 = S) :- !.\n"
     "'$dcg_body'(L, S0, S, S0 = L1) :- is_list(L), !, '$append'(L, S, L1).\n"

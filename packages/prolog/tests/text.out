@@ -1,0 +1,56 @@
+Warning: text.pl:4:
+Warning:    Singleton variables: [Y5,X1]
+hi/[h,i]/2
+x
+12/'3.5'
+97/1.5
+"abc"/[a,b,c]/"x"/x
+"abcd"/4
+[''+abc,a+bc,ab+c,abc+'']
+[1-1-1]
+[ab,bc,cd]
+6
+"hello"
+'HELLO WORLD'/'hello world'
+"ABC"/"abc"
+'a1s2.5'
+'a, b, c'
+[usr,local,bin]
+["hello","world"]
+["","home","","user",""]
+'foo(bar,"s",\'A\',[1])'
+shared
+f/2
+"a1\"q\""
+'x-y'
+[104,105]
+n7
+A b|'A b'|A b|'A b'
+codes and ok
+1.250000e+01|1.250e+01|2|0.1
+xxx
+shown
+------------------------------
+a                             b
+     right   aligned
+
+no args
+~ single
+a/1
+97
+types_ok
+['A'-'b c',[],{},{},hello(world),"str\n",'it\'s',\,a+'B',- - 1,- -a,1- -1,2- - 1,f(','),(a,b),f((a,b)),f(:-),[a|b],-a,\+a,1+2+3,1+(2+3),(a:-b,c),f((a:-b)),2^3^4,(2^3)^4,- 1,- 1.5,a=b,f(=),[=],{a,b},B,B1,"a\"b",'a\'b',' ']
+D
+D
+'$VAR'(3)
+[a,'B c',"s",f(A,_,A)]
+[1,2]
+'a b'
+f(- 1,- 1,1-1,a- -1)
+is_string
+97
+42
+3
+copy_ok
+foo
+2
