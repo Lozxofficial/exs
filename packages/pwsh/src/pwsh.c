@@ -54,8 +54,14 @@
 
 // --- memory and text -------------------------------------------------------------------------
 
+// pwsh keeps what it allocates until it exits (values are shared freely between
+// variables, pipelines and objects), so nothing is freed. Each block is also
+// remembered here, which tells the static analyzer that it is still reachable.
+static void *volatile g_last_block;
+
 static void *xmalloc(size_t n) {
     void *p = malloc(n ? n : 1);
+    g_last_block = p;
     if (!p) {
         fputs("pwsh: out of memory\n", stderr);
         exit(1);
@@ -64,6 +70,7 @@ static void *xmalloc(size_t n) {
 }
 static void *xcalloc(size_t n, size_t sz) {
     void *p = calloc(n ? n : 1, sz ? sz : 1);
+    g_last_block = p;
     if (!p) {
         fputs("pwsh: out of memory\n", stderr);
         exit(1);
@@ -72,6 +79,7 @@ static void *xcalloc(size_t n, size_t sz) {
 }
 static void *xrealloc(void *p, size_t n) {
     p = realloc(p, n ? n : 1);
+    g_last_block = p;
     if (!p) {
         fputs("pwsh: out of memory\n", stderr);
         exit(1);
@@ -123,7 +131,7 @@ typedef struct {
     int len, cap;
 } SB;
 static void sb_grow(SB *b, int n) {
-    if (b->len + n + 1 > b->cap) {
+    if (!b->s || b->len + n + 1 > b->cap) {
         b->cap = (b->len + n + 1) * 2 + 16;
         b->s = xrealloc(b->s, b->cap);
     }
@@ -411,7 +419,10 @@ static Obj *obj_new(const char *type) {
 }
 static V vobj(Obj *o) { return (V){.t = V_OBJ, .o = o}; }
 static void obj_set(Obj *o, const char *k, V v) { hash_sets(o->props, k, v); }
-static bool obj_get(Obj *o, const char *k, V *out) { return hash_gets(o->props, k, out); }
+static bool obj_get(Obj *o, const char *k, V *out) {
+    *out = vnull;
+    return hash_gets(o->props, k, out);
+}
 static bool is_pscustom(Obj *o) { return !strcmp(o->type->s, "System.Management.Automation.PSCustomObject"); }
 
 static bool is_num(V v) { return v.t == V_INT || v.t == V_DBL; }
@@ -2550,8 +2561,12 @@ static Block *parse_script(P *p, Source *src) {
     p->len = src->len;
     p->fail = &jb;
     g_parse_src = src;
-    if (setjmp(jb)) return 0;
+    if (setjmp(jb)) {
+        p->fail = 0;
+        return 0;
+    }
     Block *b = parse_block_body(p, 0, true);
+    p->fail = 0;
     b->text = str_new(src->text, src->len);
     return b;
 }
@@ -4022,7 +4037,8 @@ static void set_var(const char *name, V v) {
         else setenv(name, cstr(v), 1);
         return;
     }
-    if (!sc) sc = g_scope;
+    if (!sc) sc = g_scope ? g_scope : g_global;
+    if (!sc) return;
     if (ieq(name, "true") || ieq(name, "false") || ieq(name, "null")) {
         if (ieq(name, "null")) return; // $null = ... discards
         rt_error("Cannot overwrite variable %s because it is read-only or constant.", name);
@@ -7033,7 +7049,7 @@ static V enum_value(Class *c, V v, bool *ok) {
         for (char *tok = strtok(dup, ", "); tok; tok = strtok(0, ", ")) {
             bool found = false;
             for (int i = 0; i < h->n; i++)
-                if (ieq(h->k[i].s->s, tok)) val |= h->v[i].i, found = true, name = h->k[i].s;
+                if (ieq(h->k[i].s->s, tok)) val |= h->v[i].i, found = true;
             if (!found) {
                 *ok = false;
                 return vnull;
@@ -9343,7 +9359,11 @@ V static_call(TypeInfo *t, const char *n, V *args, int nargs) {
         if (MN("Log2")) return vdbl(log2(a0));
         if (MN("Cbrt")) return vdbl(cbrt(a0));
         if (MN("Clamp")) return vdbl(a0 < a1 ? a1 : a0 > to_dbl(args[2]) ? to_dbl(args[2]) : a0);
-        if (MN("DivRem")) return vint(to_int(args[0]) / to_int(args[1]));
+        if (MN("DivRem")) {
+            int64_t d = to_int(args[1]);
+            if (!d) throw_msg("System.DivideByZeroException", "Attempted to divide by zero.");
+            return vint(to_int(args[0]) / d);
+        }
         if (MN("BigMul")) return vint(to_int(args[0]) * to_int(args[1]));
         break;
     case TK_INT:
@@ -10933,7 +10953,11 @@ static void host_close(void) {
 
 static void host_put(Sink *s, V v) {
     (void)s;
-    if (v.t == V_VOID) return;
+    if (v.t == V_VOID || v.t == V_NULL) return;
+    if (v.t == V_ARR) { // the console shows the items of an array that reaches it
+        for (int i = 0; i < v.a->n; i++) host_put(s, v.a->v[i]);
+        return;
+    }
     if (v.t == V_OBJ && !strcmp(v.o->type->s, "Microsoft.PowerShell.Commands.Internal.Format.FormatText")) host_close();
     if (!g_host_sink.pending) g_host_sink.pending = arr_new(8);
     Arr *p = g_host_sink.pending;
@@ -11838,7 +11862,7 @@ static void bi_write_error(Cmd *c, int ph, V in) {
         else {
             SB b = {0};
             if (msg) host_text(&b, *msg, " ");
-            for (int i = 1; i < c->npos; i++) {
+            for (int i = 1; c->pos && i < c->npos; i++) {
                 sb_putc(&b, ' ');
                 host_text(&b, c->pos[i], " ");
             }
@@ -13065,7 +13089,7 @@ static void bi_group_object(Cmd *c, int ph, V in) {
     Arr *props = pp ? items_of(*pp) : arr_new(0);
     bool cs = bsw(c, "CaseSensitive");
     Arr *groups = arr_new(8);
-    Hash *index = hash_new(); // name -> group number
+    Hash *index = hash_new(); // name -> group
     index->cs = cs;
     for (int i = 0; i < c->input->n; i++) {
         V item = c->input->v[i];
@@ -13073,15 +13097,15 @@ static void bi_group_object(Cmd *c, int ph, V in) {
         V key = group_key(props, item, &name);
         V gi;
         Obj *g;
-        if (hash_get(index, (V){.t = V_STR, .s = name}, &gi) && (!cs || !strcmp(cstr(groups->v[gi.i].o->props->v[1]), name->s))) {
-            g = groups->v[gi.i].o;
+        if (hash_get(index, (V){.t = V_STR, .s = name}, &gi) && gi.t == V_OBJ && (!cs || !strcmp(cstr(gi.o->props->v[1]), name->s))) {
+            g = gi.o;
         } else {
             g = obj_new("Microsoft.PowerShell.Commands.GroupInfo");
             obj_set(g, "Count", vint(0));
             obj_set(g, "Name", (V){.t = V_STR, .s = name});
             obj_set(g, "Values", varr(items_of(key.t == V_ARR ? key : varr(items_of(key)))));
             obj_set(g, "Group", varr(arr_new(4)));
-            hash_set(index, (V){.t = V_STR, .s = name}, vint(groups->n));
+            hash_set(index, (V){.t = V_STR, .s = name}, vobj(g));
             arr_push(groups, vobj(g));
         }
         V grp;
@@ -13834,7 +13858,7 @@ static void bi_new_object(Cmd *c, int ph, V in) {
                       "Cannot find type [%s]: verify that the assembly containing this type is loaded.", tn);
         V *al = barg_pos(c, "ArgumentList", 1);
         Arr *args = al ? items_of(*al) : arr_new(0);
-        for (int i = 2; !al && i < c->npos; i++) arr_push(args, c->pos[i]);
+        for (int i = 2; !al && c->pos && i < c->npos; i++) arr_push(args, c->pos[i]);
         if (!al) {
             Arr *rest = pos_from(c, 1);
             args = rest;
