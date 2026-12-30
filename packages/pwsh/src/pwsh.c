@@ -238,6 +238,7 @@ struct Obj {
     Str *tostr;    // what ToString() gives, if not the default
     Class *cls;    // the class of an instance of a PowerShell class
     void *native;  // native state (StringBuilder text, Stopwatch start...)
+    int flags;     // ErrorRecord: 1 = ends the script (throw, -ErrorAction Stop)
     int nkind;
 };
 struct Ref {
@@ -2317,6 +2318,22 @@ static Node *parse_enum(P *p) {
 
 static Node *parse_statement(P *p) {
     skip_ws(p);
+    // attributes before a class or enum ([Flags()] enum E { ... }) are accepted and ignored
+    if (ch(p, 0) == '[') {
+        int save = p->pos;
+        while (ch(p, 0) == '[') {
+            int depth = 0;
+            while (p->pos < p->len) {
+                char c = ch(p, 0);
+                p->pos++;
+                if (c == '[') depth++;
+                else if (c == ']' && --depth == 0) break;
+                else if (c == '\n') break;
+            }
+            skip_wsnl(p);
+        }
+        if (!(at_kw(p, "enum") || at_kw(p, "class"))) p->pos = save;
+    }
     int pos = p->pos;
     Str *label = 0;
     if (ch(p, 0) == ':' && isalpha(ch(p, 1))) {
@@ -3658,6 +3675,7 @@ struct Catch {
     Catch *prev;
 };
 static Catch *g_catch;
+static int g_try_depth; // try blocks running (errors then go to their catch)
 static const char *g_cmd_name; // cmdlet whose error is reported ("Get-Item: ...")
 static V g_exc; // the ErrorRecord being thrown
 
@@ -3813,6 +3831,24 @@ __attribute__((noreturn)) static void throw_msg(const char *type, const char *fm
     throw_rec(make_error_rec(make_exception(type, buf), short_type, vnull));
 }
 #define rt_error(...) throw_msg("System.Management.Automation.RuntimeException", __VA_ARGS__)
+// A failed conversion: a RuntimeException around the PSInvalidCastException, as PowerShell throws it.
+__attribute__((noreturn)) static void throw_cast(const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    V inner = make_exception("System.Management.Automation.PSInvalidCastException", buf);
+    V exc = make_exception("System.Management.Automation.RuntimeException", buf);
+    obj_set(exc.o, "InnerException", inner);
+    V rec = make_error_rec(exc, "InvalidCastFromStringToInteger", vnull);
+    V ci;
+    if (obj_get(rec.o, "CategoryInfo", &ci)) {
+        obj_set(ci.o, "Category", vstr("InvalidArgument"));
+        ci.o->tostr = str_c("InvalidArgument");
+    }
+    throw_rec(rec);
+}
 
 static int ea_pref(void) {
     if (g_ea >= 0) return g_ea;
@@ -3830,7 +3866,10 @@ static void show_error(V rec, const char *cmd);
 static void write_error_rec(V rec) {
     g_last_ok = false;
     int ea = ea_pref();
-    if (ea == EA_STOP) throw_rec(rec);
+    if (ea == EA_STOP) {
+        rec.o->flags |= 1;
+        throw_rec(rec);
+    }
     if (ea != EA_IGNORE) arr_insert(g_errors, 0, rec);
     if (ea == EA_SILENT || ea == EA_IGNORE) return;
     if (g_err_mode == 1) return;
@@ -4035,8 +4074,7 @@ static V num_result(double d) {
 
 __attribute__((noreturn)) static void cant_convert(V v, const char *type) {
     Str *s = to_str(v);
-    throw_msg("System.Management.Automation.PSInvalidCastException",
-              "Cannot convert value \"%s\" to type \"%s\". Error: \"The input string '%s' was not in a correct format.\"",
+    throw_cast("Cannot convert value \"%s\" to type \"%s\". Error: \"The input string '%s' was not in a correct format.\"",
               s->s, type, s->s);
 }
 
@@ -4661,6 +4699,16 @@ static V eval(Node *n) {
         }
         V v = eval(n->a);
         bool ok;
+        // [int][char]'A': a char converts to its code
+        if (n->a->type == N_CAST && (ieq(n->a->name->s, "char") || ieq(n->a->name->s, "System.Char")) && v.t == V_STR &&
+            v.s->len && !ieq(n->name->s, "string") && !ieq(n->name->s, "char")) {
+            const unsigned char *s = (const unsigned char *)v.s->s;
+            int cp = s[0];
+            if (cp >= 0xF0 && v.s->len >= 4) cp = ((cp & 7) << 18) | ((s[1] & 63) << 12) | ((s[2] & 63) << 6) | (s[3] & 63);
+            else if (cp >= 0xE0 && v.s->len >= 3) cp = ((cp & 15) << 12) | ((s[1] & 63) << 6) | (s[2] & 63);
+            else if (cp >= 0xC0 && v.s->len >= 2) cp = ((cp & 31) << 6) | (s[1] & 63);
+            v = vint(cp);
+        }
         return cast_to(t, v, true, &ok);
     }
     case N_UNARY: return eval_unary(n);
@@ -4669,7 +4717,9 @@ static V eval(Node *n) {
         if (n->op == '|') return vbool(to_bool(eval(n->a)) || to_bool(eval(n->b)));
         V a = eval(n->a);
         V b = eval(n->b);
-        g_cur = n;
+        Node *left = n;
+        while ((left->type == N_BINARY || left->type == N_INDEX || left->type == N_MEMBER) && left->a && left->a->pos < left->pos) left = left->a;
+        g_cur = left;
         return binop(n->op, a, b, n);
     }
     case N_MEMBER: {
@@ -4888,6 +4938,8 @@ static bool catch_matches(Node *types, V rec) {
     for (int i = 0; i < types->nkids; i++) {
         const char *want = types->kids[i]->v.s->s;
         if (exc_is(exc.o->type->s, want)) return true;
+        V inner;
+        if (obj_get(exc.o, "InnerException", &inner) && inner.t == V_OBJ && exc_is(inner.o->type->s, want)) return true;
         // a class derived from an exception type
         if (exc.o->cls) {
             for (Class *c = exc.o->cls; c; c = c->base) {
@@ -4910,10 +4962,14 @@ static void exec_try(Node *n) {
     const char *save_cmd = g_cmd_name;
     g_catch = &c;
     volatile bool threw = false;
+    int save_try = g_try_depth;
     if (!setjmp(c.jb)) {
+        g_try_depth++;
         exec_block(n->a);
+        g_try_depth = save_try;
         g_catch = c.prev;
     } else {
+        g_try_depth = save_try;
         g_catch = c.prev;
         threw = true;
         g_scope = save_scope;
@@ -4989,23 +5045,31 @@ static void set_category(V rec, const char *cat) {
 static void exec_throw(Node *n) {
     if (!n->a) {
         V cur = get_var("_");
-        if (cur.t == V_OBJ && !strcmp(cur.o->type->s, "System.Management.Automation.ErrorRecord")) throw_rec(cur);
+        if (cur.t == V_OBJ && !strcmp(cur.o->type->s, "System.Management.Automation.ErrorRecord")) {
+            cur.o->flags |= 1;
+            throw_rec(cur);
+        }
         throw_msg("System.Management.Automation.RuntimeException", "ScriptHalted");
     }
     V v = capture_node(n->a);
-    if (v.t == V_OBJ && !strcmp(v.o->type->s, "System.Management.Automation.ErrorRecord")) throw_rec(v);
+    if (v.t == V_OBJ && !strcmp(v.o->type->s, "System.Management.Automation.ErrorRecord")) {
+        v.o->flags |= 1;
+        throw_rec(v);
+    }
     if (v.t == V_OBJ && (strstr(v.o->type->s, "Exception") || (v.o->cls && v.o->cls->base_name))) {
         V msg;
         if (!obj_get(v.o, "Message", &msg)) msg = vstr(v.o->type->s);
         if (!v.o->tostr) v.o->tostr = to_str(msg);
         V rec = make_error_rec(v, cstr(msg), vnull);
         set_category(rec, "OperationStopped");
+        rec.o->flags |= 1;
         throw_rec(rec);
     }
     Str *msg = to_str(v);
     V exc = make_exception("System.Management.Automation.RuntimeException", msg->s);
     V rec = make_error_rec(exc, msg->s, v);
     set_category(rec, "OperationStopped");
+    rec.o->flags |= 1;
     throw_rec(rec);
 }
 
@@ -5113,9 +5177,51 @@ static void predefine(Node *b) {
     }
 }
 
+static void show_error(V rec, const char *cmd);
+
+// A runtime error outside any try ends only its statement: it is shown and the next one runs.
+// throw, -ErrorAction Stop and $ErrorActionPreference = 'Stop' end the script instead.
 static void exec_block(Node *b) {
     if (!b) return;
-    for (int i = 0; i < b->nkids && !g_ctl; i++) exec_stmt(b->kids[i]);
+    for (int i = 0; i < b->nkids && !g_ctl; i++) {
+        if (g_try_depth) {
+            exec_stmt(b->kids[i]);
+            continue;
+        }
+        Catch c;
+        c.prev = g_catch;
+        Scope *save_scope = g_scope;
+        Sink *save_out = g_out;
+        int save_ea = g_ea, save_err = g_err_mode, save_depth = g_depth;
+        const char *save_cmd = g_cmd_name;
+        bool save_im = g_in_method;
+        g_catch = &c;
+        if (!setjmp(c.jb)) {
+            exec_stmt(b->kids[i]);
+            g_catch = c.prev;
+            continue;
+        }
+        g_catch = c.prev;
+        V rec = g_exc;
+        V exc;
+        bool fatal = (rec.o->flags & 1) || !obj_get(rec.o, "Exception", &exc) || exc.t != V_OBJ ||
+                     strstr(exc.o->type->s, "PipelineStopped") || strstr(exc.o->type->s, "ParseException");
+        g_scope = save_scope;
+        g_out = save_out;
+        g_ea = save_ea;
+        g_err_mode = save_err;
+        g_depth = save_depth;
+        g_cmd_name = save_cmd;
+        g_in_method = save_im;
+        if (!fatal && ea_pref() == EA_STOP) fatal = true;
+        if (fatal) {
+            rec.o->flags |= 1;
+            throw_rec(rec);
+        }
+        arr_insert(g_errors, 0, rec);
+        g_last_ok = false;
+        show_error(rec, 0);
+    }
 }
 
 // --- commands and pipelines ------------------------------------------------------------------
@@ -6571,12 +6677,10 @@ static V cast_fail(bool throw_on_fail, bool *ok, V v, TypeInfo *t) {
     if (!throw_on_fail) return vnull;
     Str *s = to_str(v);
     if (v.t == V_STR)
-        throw_msg("System.Management.Automation.PSInvalidCastException",
-                  "Cannot convert value \"%s\" to type \"%s\". Error: \"The input string '%s' was not in a correct format.\"",
+        throw_cast("Cannot convert value \"%s\" to type \"%s\". Error: \"The input string '%s' was not in a correct format.\"",
                   s->s, t->full->s, s->s);
     Str *from = is_nullish(v) ? str_c("null") : type_of(v).ty->full;
-    throw_msg("System.Management.Automation.PSInvalidCastException",
-              "Cannot convert the \"%s\" value of type \"%s\" to type \"%s\".", s->s, from->s, t->full->s);
+    throw_cast("Cannot convert the \"%s\" value of type \"%s\" to type \"%s\".", s->s, from->s, t->full->s);
 }
 
 static V cast_to(V type, V v, bool throw_on_fail, bool *ok) {
@@ -6607,8 +6711,7 @@ static V cast_to(V type, V v, bool throw_on_fail, bool *ok) {
         if (n.t == V_DBL) {
             if (isnan(n.d) || !int_range(t, round_even(n.d))) {
                 if (!throw_on_fail) return *ok = false, vnull;
-                throw_msg("System.Management.Automation.PSInvalidCastException",
-                          "Cannot convert value \"%s\" to type \"%s\". Error: \"Value was either too large or too small for %s.\"",
+                throw_cast("Cannot convert value \"%s\" to type \"%s\". Error: \"Value was either too large or too small for %s.\"",
                           cstr(v), t->full->s, t->name->s);
             }
             if (t->kind == TK_BIGINT) return vdbl(round_even(n.d));
@@ -6616,8 +6719,7 @@ static V cast_to(V type, V v, bool throw_on_fail, bool *ok) {
         }
         if (!int_range(t, (double)n.i)) {
             if (!throw_on_fail) return *ok = false, vnull;
-            throw_msg("System.Management.Automation.PSInvalidCastException",
-                      "Cannot convert value \"%s\" to type \"%s\". Error: \"Value was either too large or too small for %s.\"",
+            throw_cast("Cannot convert value \"%s\" to type \"%s\". Error: \"Value was either too large or too small for %s.\"",
                       cstr(v), t->full->s, t->name->s);
         }
         return n;
@@ -8116,7 +8218,7 @@ static V hash_enumerator(Hash *h) {
         Obj *e = obj_new("System.Collections.DictionaryEntry");
         obj_set(e, "Key", h->k[i]);
         obj_set(e, "Value", h->v[i]);
-        e->methods = hash_new(); // Name is an alias of Key
+        obj_set(e, "Name", h->k[i]);
         arr_push(r, vobj(e));
     }
     return varr(r);
@@ -9917,11 +10019,11 @@ static V fmt_value(V v, const char *fmt) {
         case 'P':
             if (d < 0) sb_putc(&b, '-');
             put_fixed(&b, d * 100, prec < 0 ? 2 : prec, true, 1);
-            sb_putc(&b, '%');
+            sb_puts(&b, " %"); // the invariant culture puts a space before %
             return vstr_sb(&b);
         case 'C':
             if (d < 0) sb_putc(&b, '-');
-            sb_putc(&b, '$');
+            sb_puts(&b, "\u00a4"); // the invariant culture has no currency symbol of its own
             put_fixed(&b, d, prec < 0 ? 2 : prec, true, 1);
             return vstr_sb(&b);
         case 'X': {
@@ -10430,7 +10532,24 @@ static void trim_line(SB *out, int line_start) {
     out->s[out->len] = 0;
 }
 
+// The console keeps the first table of a run open: later objects without a view of their
+// own become rows of it (as PowerShell's Out-Default does).
+static struct {
+    bool on;
+    int n;
+    Col cols[64];
+    int w[64];
+    bool right[64];
+    bool from_view; // started by a type with its own view: other types are listed instead
+    Str *shape;
+} g_sticky;
+static bool g_tbl_save, g_tbl_use;
+
 static void format_table(SB *out, Arr *items, Col *cols, int ncols, bool hide_headers) {
+    if (g_tbl_use) {
+        cols = g_sticky.cols;
+        ncols = g_sticky.n;
+    }
     if (!ncols || !items->n) return;
     // hashtables are listed one row per entry
     Arr *rows = items;
@@ -10479,7 +10598,17 @@ static void format_table(SB *out, Arr *items, Col *cols, int ncols, bool hide_he
         if (last < 5) last = 5;
         w[ncols - 1] = last;
     }
-    sb_putc(out, '\n');
+    if (g_tbl_use) {
+        for (int c = 0; c < ncols; c++) w[c] = g_sticky.w[c], right[c] = g_sticky.right[c];
+        hide_headers = true;
+    } else {
+        sb_putc(out, '\n');
+    }
+    if (g_tbl_save) {
+        g_sticky.on = true;
+        g_sticky.n = ncols < 64 ? ncols : 64;
+        for (int c = 0; c < g_sticky.n; c++) g_sticky.cols[c] = cols[c], g_sticky.w[c] = w[c], g_sticky.right[c] = right[c];
+    }
     if (!hide_headers) {
         int ls = out->len;
         for (int c = 0; c < ncols; c++) {
@@ -10510,7 +10639,7 @@ static void format_table(SB *out, Arr *items, Col *cols, int ncols, bool hide_he
             if (c) sb_putc(out, ' ');
             put_cell(out, cells[r * ncols + c], w[c], right[c], c == ncols - 1);
         }
-        trim_line(out, ls);
+        (void)ls;
         sb_putc(out, '\n');
     }
 }
@@ -10588,6 +10717,17 @@ static Str *display_text(V v) {
 
 static void error_text(SB *out, V rec, const char *cmd, bool color);
 
+static bool g_host_mode; // formatting for the console (tables stay open)
+
+// Objects that print as text, except while a table with its own view is open: then they are listed.
+static bool host_text_like(V v) {
+    if (!shows_as_text(v)) return false;
+    if (g_sticky.on && g_sticky.from_view && v.t == V_OBJ && v.o->props->n && !is_errrec(v) &&
+        strcmp(v.o->type->s, "Microsoft.PowerShell.Commands.Internal.Format.FormatText"))
+        return false;
+    return true;
+}
+
 // Formats a run of values the way Out-Default does.
 static void format_auto(SB *out, Arr *items) {
     int i = 0;
@@ -10598,7 +10738,7 @@ static void format_auto(SB *out, Arr *items) {
             i++;
             continue;
         }
-        if (shows_as_text(v)) {
+        if (g_host_mode ? host_text_like(v) : shows_as_text(v)) {
             Str *s = display_text(v);
             sb_putn(out, s->s, s->len);
             sb_putc(out, '\n');
@@ -10608,7 +10748,9 @@ static void format_auto(SB *out, Arr *items) {
         // a group of objects of the same shape
         Str *key = shape_key(v);
         int j = i + 1;
-        while (j < items->n && !shows_as_text(items->v[j]) && !strcmp(shape_key(items->v[j])->s, key->s)) j++;
+        while (j < items->n && !(g_host_mode ? host_text_like(items->v[j]) : shows_as_text(items->v[j])) &&
+               !strcmp(shape_key(items->v[j])->s, key->s))
+            j++;
         Arr *group = arr_new(j - i);
         for (int k = i; k < j; k++) arr_push(group, items->v[k]);
         // file listings get a "Directory:" heading per directory
@@ -10639,6 +10781,49 @@ static void format_auto(SB *out, Arr *items) {
         Col cols[64];
         int nc = default_cols(v, cols, 64);
         bool has = has_view(v) || v.t == V_HASH;
+        if (g_host_mode && g_sticky.on && g_sticky.from_view && strcmp(key->s, g_sticky.shape->s)) {
+            // out of band: each object as a list of its own
+            for (int k = 0; k < group->n; k++) {
+                V x = group->v[k];
+                Arr *one = arr_new(4);
+                if (x.t == V_HASH) {
+                    for (int e = 0; e < x.h->n; e++) {
+                        Obj *de = obj_new("System.Collections.DictionaryEntry");
+                        obj_set(de, "Key", x.h->k[e]);
+                        obj_set(de, "Value", x.h->v[e]);
+                        obj_set(de, "Name", x.h->k[e]);
+                        arr_push(one, vobj(de));
+                    }
+                } else {
+                    arr_push(one, x);
+                }
+                for (int e = 0; e < one->n; e++) {
+                    Arr *single = arr_new(1);
+                    arr_push(single, one->v[e]);
+                    format_list(out, single, 0, 0);
+                }
+            }
+            i = j;
+            continue;
+        }
+        if (g_host_mode && g_sticky.on) {
+            g_tbl_use = true;
+            format_table(out, group, cols, nc, false);
+            g_tbl_use = false;
+            i = j;
+            continue;
+        }
+        if (g_host_mode && nc > 0 && (has || nc <= 4)) {
+            if (v.t == V_OBJ && !strcmp(v.o->type->s, "System.Management.Automation.PSMemberInfo"))
+                sb_printf(out, "\n   TypeName: %s\n", cstr(get_member(v, vstr("TypeName"), false)));
+            g_tbl_save = true;
+            format_table(out, group, cols, nc, false);
+            g_tbl_save = false;
+            g_sticky.from_view = has;
+            g_sticky.shape = key;
+            i = j;
+            continue;
+        }
         if (!has && nc > 4) {
             format_list(out, group, 0, 0);
         } else if (nc == 0) {
@@ -10668,17 +10853,30 @@ static void host_flush(void) {
     if (!g_host_sink.pending || !g_host_sink.pending->n) return;
     SB b = {0};
     g_color_out = isatty(1);
+    g_host_mode = true;
     format_auto(&b, g_host_sink.pending);
+    g_host_mode = false;
     g_host_sink.pending->n = 0;
     host_write(&b);
+}
+
+// Ends the open table (a blank line follows it).
+static void host_close(void) {
+    host_flush();
+    if (g_sticky.on) {
+        g_sticky.on = false;
+        fputc('\n', stdout);
+        fflush(stdout);
+    }
 }
 
 static void host_put(Sink *s, V v) {
     (void)s;
     if (v.t == V_VOID) return;
+    if (v.t == V_OBJ && !strcmp(v.o->type->s, "Microsoft.PowerShell.Commands.Internal.Format.FormatText")) host_close();
     if (!g_host_sink.pending) g_host_sink.pending = arr_new(8);
     Arr *p = g_host_sink.pending;
-    if (shows_as_text(v) && !is_errrec(v)) {
+    if (host_text_like(v) && !is_errrec(v)) {
         host_flush();
         Str *t = display_text(v);
         fwrite(t->s, 1, t->len, stdout);
@@ -10780,17 +10978,16 @@ static void error_text(SB *out, V rec, const char *cmd, bool color) {
             int wl = text_width(m, w - m);
             bool last = w >= end || *w == '\n';
             int need = wl + (last ? 0 : 1);
-            if (used && used + need > maxw) {
+            if (used && used + 1 + need > maxw) {
                 sb_puts(out, "\n     | ");
                 used = 0;
+            } else if (used) {
+                sb_putc(out, ' ');
+                used++;
             }
             sb_putn(out, m, w - m);
             used += wl;
-            if (!last) {
-                sb_putc(out, ' ');
-                used++;
-                w++;
-            }
+            if (!last) w++;
             m = w;
         }
         sb_printf(out, "%s\n", reset);
@@ -11177,6 +11374,12 @@ static Arr *csv_to_objects(const char *text, int len, char delim, Arr *header) {
         arr_push(out, vobj(o));
     }
     return out;
+}
+
+// The full type name of a value ([string] -> System.String).
+static Str *vtype_name(V v) {
+    V t = type_of(v);
+    return t.t == V_TYPE ? t.ty->full : str_c("System.Object");
 }
 
 // --- cmdlets ---------------------------------------------------------------------------------
@@ -11960,7 +12163,7 @@ static void gci_dir(Cmd *c, const char *dir, const char *rel, int depth, int max
             if (g_ctl) return;
         }
     }
-    if (max_depth == 0 || depth >= max_depth) return;
+    if (max_depth == 0 || (max_depth > 0 && depth >= max_depth)) return;
     for (int i = 0; i < n; i++) {
         char *full = path_join(dir, names[i]);
         struct stat st;
@@ -12957,7 +13160,7 @@ static void bi_get_unique(Cmd *c, int ph, V in) {
     if (c->n1) {
         V prev = c->sv[0];
         bool same = as_str || prev.t == V_STR ? !strcmp(cstr(prev), cstr(in)) : ps_eq(prev, in, true);
-        if (bsw(c, "OnType")) same = !strcmp(type_name_of(prev)->s, type_name_of(in)->s);
+        if (bsw(c, "OnType")) same = !strcmp(vtype_name(prev)->s, vtype_name(in)->s);
         if (same) return;
     }
     c->sv[0] = in;
@@ -13005,6 +13208,7 @@ static bool sls_line(Cmd *c, const char *line, int len, const char *file, int li
     obj_set(o, "Filename", vstr(file ? base_name(file) : "InputStream"));
     obj_set(o, "Path", vstr(file ? file : "InputStream"));
     obj_set(o, "Pattern", vstr(hit_pat ? hit_pat : pats->n ? cstr(pats->v[0]) : ""));
+    obj_set(o, "Context", vnull);
     obj_set(o, "Matches", varr(matches));
     if (file) o->tostr = str_c(cstr(vstrf("%s:%d:%.*s", relative_to_cwd(file) + (strncmp(relative_to_cwd(file), "./", 2) ? 0 : 2), lineno, len, line)));
     else o->tostr = str_new(line, len);
@@ -13088,12 +13292,12 @@ static const char *short_type(V v) {
     case V_HASH: return "hashtable";
     case V_DATE: return "datetime";
     case V_SB: return "scriptblock";
-    default: return type_name_of(v)->s;
+    default: return vtype_name(v)->s;
     }
 }
 
 static void members_of(V v, Arr *out, const char *want_type, const char *name_pat, bool stat) {
-    const char *tn = type_name_of(v)->s;
+    const char *tn = vtype_name(v)->s;
     Arr *m = arr_new(16);
     static const char *str_methods[] = {"Clone", "CompareTo", "Contains", "EndsWith", "Equals", "GetHashCode", "GetType",
                                         "IndexOf", "IndexOfAny", "Insert", "LastIndexOf", "PadLeft", "PadRight", "Remove",
@@ -13172,7 +13376,7 @@ static void members_of(V v, Arr *out, const char *want_type, const char *name_pa
 static void bi_get_member(Cmd *c, int ph, V in) {
     if (ph == PH_PROCESS) {
         if (!c->st) c->st = hash_new();
-        Str *tn = type_name_of(in);
+        Str *tn = vtype_name(in);
         if (in.t == V_OBJ && is_pscustom(in.o)) tn = shape_key(in);
         if (hash_find(c->st, (V){.t = V_STR, .s = tn}) >= 0) return;
         hash_set(c->st, (V){.t = V_STR, .s = tn}, vbool(true));
@@ -13313,7 +13517,9 @@ static void emit_text_block(SB *b) {
     int len = b->len;
     while (len > 0 && b->s[len - 1] == '\n') len--;
     // keep one blank line after the table, as the console shows it
-    g_out->put(g_out, vstrn(b->s ? b->s : "", len < b->len ? len + 1 : len));
+    Obj *o = obj_new("Microsoft.PowerShell.Commands.Internal.Format.FormatText");
+    o->tostr = str_new(b->s ? b->s : "", len < b->len ? len + 1 : len);
+    g_out->put(g_out, vobj(o));
 }
 
 static void bi_format_table(Cmd *c, int ph, V in) {
@@ -13470,7 +13676,7 @@ static Arr *csv_lines(Cmd *c, Arr *items, bool header) {
     Str **names;
     int n;
     csv_names(items->v[0], &names, &n);
-    if (bsw(c, "IncludeTypeInformation")) arr_push(out, vstrf("#TYPE %s", type_name_of(items->v[0])->s));
+    if (bsw(c, "IncludeTypeInformation")) arr_push(out, vstrf("#TYPE %s", vtype_name(items->v[0])->s));
     if (header) {
         SB b = {0};
         for (int i = 0; i < n; i++) {
@@ -14721,7 +14927,7 @@ static bool run_text(const char *name, const char *text, int len) {
     }
     RunReq r = {b, 0, 0, 0, true};
     bool done = run_protected(run_req, &r);
-    host_flush();
+    host_close();
     if (!done) g_last_ok = false;
     return done;
 }
@@ -14761,7 +14967,7 @@ static int run_script_file(const char *path, char **args, int nargs) {
     }
     RunReq r = {b, raw, n, found, false};
     bool done = run_protected(run_req, &r);
-    host_flush();
+    host_close();
     if (g_ctl == CTL_EXIT) return g_exit_code;
     return done ? 0 : 1;
 }
@@ -15160,6 +15366,15 @@ static void init_session(int argc, char **argv) {
     for (int i = 0; i < argc; i++) arr_push(args, vstr(argv[i]));
     hash_sets(g, "args", varr(args));
     setenv("PWD", cwd(), 1);
+    if (!g_types) g_types = hash_new();
+    // .NET enums scripts use often
+    static const char prelude[] =
+        "enum StringComparison { CurrentCulture; CurrentCultureIgnoreCase; InvariantCulture; InvariantCultureIgnoreCase; Ordinal; OrdinalIgnoreCase }\n"
+        "[Flags()] enum StringSplitOptions { None = 0; RemoveEmptyEntries = 1; TrimEntries = 2 }\n"
+        "enum ConsoleColor { Black; DarkBlue; DarkGreen; DarkCyan; DarkRed; DarkMagenta; DarkYellow; Gray; DarkGray; Blue; Green; Cyan; Red; Magenta; Yellow; White }\n"
+        "enum MidpointRounding { ToEven; AwayFromZero; ToZero; ToNegativeInfinity; ToPositiveInfinity }\n"
+        "enum ActionPreference { SilentlyContinue; Stop; Continue; Inquire; Ignore; Suspend; Break }\n";
+    run_text("", prelude, sizeof prelude - 1);
 }
 
 static void usage(void) {
