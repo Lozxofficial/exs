@@ -45,7 +45,8 @@ with open(os.path.join(work, "bin.dat"), "rb") as f:
 print(len(b), b[:4], b[-1], sum(b))
 
 print(sorted(os.listdir(work)))
-# (no os.rename here: exs's kernel hangs renaming a file in a FAT subdirectory, mv too)
+os.rename(os.path.join(work, "out.txt"), os.path.join(work, "renamed.txt"))
+print(sorted(os.listdir(work)))
 for f in os.listdir(work):
     os.remove(os.path.join(work, f))
 os.rmdir(work)

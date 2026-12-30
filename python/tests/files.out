@@ -5,6 +5,7 @@ appended 55 True False
 True
 256 b'\x00\x01\x02\x03' 255 32640
 ['bin.dat', 'data.json', 'out.txt']
+['bin.dat', 'data.json', 'renamed.txt']
 False
 FileNotFoundError 2
 done

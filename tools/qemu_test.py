@@ -532,8 +532,13 @@ PYTHON = [
     python_program("exceptions", "Python: exceptions, finally, context managers and an uncaught traceback"),
     python_program("library", "Python: collections, itertools, functools, json, random, dataclasses, enum"),
     python_program("regex", "Python: the re module"),
-    python_program("files", "Python: standard input, files, directories and the exit status", stdin=True),
-    (f"python --dis {PT}/basics.py | head -3\n", "Disassembly of <code <module>, line 1>:",
+    # files.py makes, renames and deletes files in a folder next to it: on the NVMe
+    # disk, since deleting in a folder of the boot disk (QEMU's fat:rw) hangs
+    ("mkdir /mnt/nvme0/pyt; cd /mnt/sata0p1/python-tests; cp files.py files.in files.out /mnt/nvme0/pyt; cd /\n",
+     "\n", None, 30),
+    ("cd /mnt/nvme0/pyt; python files.py < files.in 2>&1 | cmp - files.out && echo same as CPython: files; cd /\n",
+     "\nsame as CPython: files\n", "Python: standard input, files, directories and the exit status", 300),
+    (f"python --dis {PT}/basics.py | head -n 3\n", "Disassembly of <code <module>, line 1>:",
      "python --dis lists the bytecode", 60),
     ("python /no/such.py\n", "python: can't open file '/no/such.py': [Errno 2] No such file or directory",
      "python reports a missing file", 60),
