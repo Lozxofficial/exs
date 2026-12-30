@@ -41,6 +41,7 @@ typedef struct LPlace {
     Opnd o;
     Opnd meta;
     bool has_meta;
+    bool fat;  // addr_of result: a 16-byte pointer
 } LPlace;
 
 typedef struct LLoop {
@@ -183,6 +184,7 @@ static LPlace addr_of(LCtx *lc, LPlace p) {
     i->dst = t.o;
     i->a = p.o;
     mov(lc, O_off(t.o, 8), p.meta, 8);
+    t.fat = true;
     return t;
 }
 
@@ -345,7 +347,7 @@ static LPlace overloaded_deref(LCtx *lc, LPlace p, Type *t, bool mut, Loc loc) {
     if (!in->ty) infer_instance(in);
     Type *rt = in->ret_ty;  // &Target
     LPlace a = addr_of(lc, p);
-    Arg args[1] = {{a.o, a.has_meta ? 16 : 8}};
+    Arg args[1] = {{a.o, a.fat ? 16 : 8}};
     LPlace r = call_inst(lc, in->idx, args, 1, rt);
     return deref_value(lc, r, R(rt)->args[0]);
 }
@@ -554,7 +556,7 @@ static Arg recv_arg(LCtx *lc, Node *e, Node *recv) {
             return (Arg){r.o, 16};
         }
         LPlace a = addr_of(lc, p);
-        return (Arg){a.o, a.has_meta ? 16 : 8};
+        return (Arg){a.o, a.fat ? 16 : 8};
     }
     return (Arg){p.o, L(t).size};
 }
@@ -871,7 +873,7 @@ static LPlace lower_place(LCtx *lc, Node *e, bool mut) {
             if (!ci->ty) infer_instance(ci);
             LPlace a = addr_of(lc, base);
             LPlace iv = lower(lc, e->b);
-            Arg args[2] = {{a.o, a.has_meta ? 16 : 8}, {iv.o, L(it).size}};
+            Arg args[2] = {{a.o, a.fat ? 16 : 8}, {iv.o, L(it).size}};
             Type *rt = ci->ret_ty;
             LPlace r = call_inst(lc, ci->idx, args, 2, rt);
             return deref_value(lc, r, R(R(rt)->args[0]));
@@ -967,7 +969,7 @@ static LPlace lower_binary(LCtx *lc, Node *e) {
             if (!c) fatal_at(e->loc, "no implementation of `%s` for `%s`", tr->name, ty_str(lt));
             Instance *ci = instance_get(concrete(c), e->loc);
             LPlace pa = addr_of(lc, a), pb = addr_of(lc, b);
-            Arg args[2] = {{pa.o, pa.has_meta ? 16 : 8}, {pb.o, pb.has_meta ? 16 : 8}};
+            Arg args[2] = {{pa.o, pa.fat ? 16 : 8}, {pb.o, pb.fat ? 16 : 8}};
             return call_inst(lc, ci->idx, args, 2, T_BOOL);
         }
         const char *method;
@@ -1234,7 +1236,7 @@ static LPlace lower_format(LCtx *lc, Node *e) {
         Opnd prec = O_slot(new_slot(lc, 8, 8), 0);
         if (pc->prec_arg >= 0) mov(lc, prec, vals[pc->prec_arg].o, 8);
         else movi(lc, prec, pc->prec < 0 ? 0 : pc->prec, 8);
-        Arg a[7] = {A8(sa), {ap.o, ap.has_meta ? 16 : 8}, {fill, 4}, {align, 1}, {flags, 4}, {width, 8}, {prec, 8}};
+        Arg a[7] = {A8(sa), {ap.o, ap.fat ? 16 : 8}, {fill, 4}, {align, 1}, {flags, 4}, {width, 8}, {prec, 8}};
         Type *targs[1] = {at};
         call_lang(lc, fn, targs, 1, a, 7, T_UNIT, loc);
     }
@@ -1683,7 +1685,7 @@ static void lower_pat(LCtx *lc, Node *p, LPlace v, Type *t, int fail) {
         if (mode == BM_MOVE) mov(lc, lp.o, v.o, L(l->ty).size);
         else {
             LPlace a = addr_of(lc, v);
-            mov(lc, lp.o, a.o, a.has_meta ? 16 : 8);
+            mov(lc, lp.o, a.o, a.fat ? 16 : 8);
         }
         return;
     }

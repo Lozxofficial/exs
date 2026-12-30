@@ -369,7 +369,39 @@ static Type *conv_path(Env *env, Node *t) {
             if (n == 1) return base;
             if (n == 2) {
                 const char *name = ((PathSeg *)p->segs.items[1])->name;
+                // inside a trait, Self::Name of a supertrait: <Self as Super<Args>>::Name
+                if (s0->name == SS() && env->cur_trait) {
+                    TraitDef *ct = env->cur_trait;
+                    bool own = false;
+                    for (int q = 0; q < ct->assoc.len; q++)
+                        if (((AssocTy *)ct->assoc.items[q])->name == name) own = true;
+                    for (int b = 0; !own && b < ct->supers.len; b++) {
+                        Path *sp = ct->supers.items[b];
+                        TraitDef *st = path_trait(ct->mod, sp, loc);
+                        for (int q = 0; q < st->assoc.len; q++)
+                            if (((AssocTy *)st->assoc.items[q])->name == name) {
+                                int nt;
+                                Type **ta = trait_args_from_path(env, st, sp, &nt);
+                                return project(env, st, base, ta, nt, name, loc);
+                            }
+                    }
+                }
                 TraitDef *tr = assoc_trait_for(env, s0->name, base, name, loc);
+                // inside the trait itself: Self::Output is <Self as Trait<Params>>::Output
+                if (tr == env->cur_trait && tr->generics && tr->generics->params.len) {
+                    int ng = tr->generics->params.len;
+                    Type **ta = xmalloc(sizeof(Type *) * ng);
+                    for (int k = 0; k < ng; k++) {
+                        const char *pn = ((GenericParam *)tr->generics->params.items[k])->name;
+                        ta[k] = NULL;
+                        for (int i = env->n - 1; i >= 0; i--)
+                            if (env->names[i] == pn) {
+                                ta[k] = env->types[i];
+                                break;
+                            }
+                    }
+                    return project(env, tr, base, ta, ng, name, loc);
+                }
                 return project(env, tr, base, NULL, 0, name, loc);
             }
             fatal_at(loc, "unsupported type path");
@@ -636,6 +668,14 @@ Type *project(Env *env, TraitDef *tr, Type *self, Type **targs, int ntargs, cons
     }
     if (self->kind == TY_DYN && self->dyn->fn_ret && (!strcmp(name, "Item") || !strcmp(name, "Output")))
         return self->dyn->fn_ret;
+    // trait arguments not given: Self::Output inside `trait Index<Idx>` etc.
+    int ng = tr->generics ? tr->generics->params.len : 0;
+    if (ntargs < ng) {
+        Type **t2 = xmalloc(sizeof(Type *) * ng);
+        for (int k = 0; k < ng; k++) t2[k] = k < ntargs && targs[k] ? targs[k] : ty_var(0);
+        targs = t2;
+        ntargs = ng;
+    }
     Type **iargs;
     ImplDef *im = find_impl(tr, self, targs, ntargs, &iargs);
     if (!im) {
@@ -712,7 +752,10 @@ bool solve_obligs(Ctx *cx, bool final) {
             Type *s = ty_resolve(o->self);
             if (s->kind == TY_VAR) continue;
             if (o->kind == OB_PROJ) {
-                if (ty_has_vars(s) && !final) {
+                bool tv = ty_has_vars(s);
+                for (int k = 0; k < o->ntargs; k++)
+                    if (o->targs[k] && ty_has_vars(o->targs[k])) tv = true;
+                if (tv && !final) {
                     // try: might be unique already
                     int count = 0;
                     int mark = trail_mark();

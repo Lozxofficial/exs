@@ -221,7 +221,9 @@ int emit_program(const char *rt_path, const char *out_path, Instance *entry) {
             fprintf(m, "%llx %s%s%s", (unsigned long long)(base1 + code_start + mc.fn_off[i]), in->kind == INST_CLOSURE ? "{closure in} " : "",
                     in->fn && in->fn->impl ? "<impl>::" : in->fn && in->fn->trait ? "<trait>::" : "", in->fn ? in->fn->name : "?");
             for (int k = 0; k < in->ntargs; k++) fprintf(m, "%s%s", k ? ", " : " [", ty_str(in->targs[k]));
-            fprintf(m, "%s\n", in->ntargs ? "]" : "");
+            fprintf(m, "%s", in->ntargs ? "]" : "");
+            if (in->fn && in->fn->loc.file) fprintf(m, " @%s:%d", in->fn->loc.file->path, in->fn->loc.line);
+            fprintf(m, "\n");
         }
         if (m) fclose(m);
     }
