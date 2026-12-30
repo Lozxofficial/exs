@@ -1180,3 +1180,38 @@ the JDK's message, helpful NullPointerException messages included, and stack tra
 and exit with status 1 without affecting the system."""
 kind = "robustness"
 tests = ["java reports a missing main class", "Java: standard input, files and an uncaught exception"]
+
+# --- R -----------------------------------------------------------------------
+
+[[req]]
+id = "HLR-PKG-R-001"
+title = "R programs"
+text = """pkg install r shall install R (r/vm: a parser, bytecode compiler and VM written for exs)
+with Rscript, which runs an R file or -e expressions, and an R prompt that reads piped input
+as R does. R programs using vectors, closures and lazy arguments, strings and regular
+expressions, matrices, lists, factors, tables and data frames, conditions and restarts, S3
+classes and environments, and R's random number generator shall print exactly what
+R 4.3 prints for them."""
+kind = "functional"
+tests = ["pkg installs R and Rscript -e runs an expression", "Rscript runs a file with arguments",
+         "R: vectors, arithmetic and printing match R",
+         "R: closures, lazy arguments, apply functions and loops match R",
+         "R: strings, sprintf, regular expressions and cat match R",
+         "R: matrices, lists, factors, tables and data frames match R",
+         "R: tryCatch, warnings, restarts and errors match R",
+         "R: S3 classes, methods and environments match R",
+         "R: sorting, recursion and statistics programs match R",
+         "R: set.seed, runif, rnorm and sample give R's numbers",
+         "R: number formatting, deparse and types match R",
+         "the R prompt reads piped input and prints values"]
+verification = ["make r-test"]
+note = """The expected output (r/tests/*.out) is made by the real Rscript 4.3.3 with C collation and
+UTF-8 text (make r-test UPDATE=1); make r-test runs the same programs on the host build."""
+
+[[req]]
+id = "HLR-PKG-R-002"
+title = "R errors"
+text = """Rscript shall report an error that no handler catches as R does (Error in call : message),
+stop the script with "Execution halted" and exit with status 1."""
+kind = "robustness"
+tests = ["Rscript reports an error and stops", "R: tryCatch, warnings, restarts and errors match R"]

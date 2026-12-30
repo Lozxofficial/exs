@@ -84,7 +84,7 @@ Obj *eval_toplevel_text(const char *text, const char *filename, int echo) {
     return run_exprs(exprs, R_Global) ? NULL : R_Nil;
 }
 
-static void repl(void) {
+static int repl(void) {
     Buf src = {0};
     for (;;) {
         out_str(src.n ? "+ " : "> ");
@@ -92,6 +92,7 @@ static void repl(void) {
         size_t len;
         char *line = stdin_line(&len);
         if (!line) { out_str("\n"); break; }
+        if (!R_Interactive) { out_str(line); out_str("\n"); } // R echoes piped input
         buf_add(&src, line, len);
         buf_add(&src, "\n", 1);
         free(line);
@@ -104,12 +105,14 @@ static void repl(void) {
             out_err(b.s);
             buf_free(&b);
             src.n = 0;
+            if (script_mode) { buf_free(&src); return 1; }
             continue;
         }
         src.n = 0;
-        run_exprs(exprs, R_Global);
+        if (run_exprs(exprs, R_Global) && script_mode) { buf_free(&src); return 1; }
     }
     buf_free(&src);
+    return 0;
 }
 
 static void usage(void) {
@@ -210,7 +213,12 @@ int r_main(int argc, char **argv) {
                     "A bytecode compiler and VM written for exs.\n"
                     "Type 'q()' to quit.\n\n");
         }
-        repl();
+        script_mode = !R_Interactive; // piped input stops at the first error, as in R
+        if (repl()) {
+            out_flush();
+            out_err("Execution halted\n");
+            status = 1;
+        }
     }
     buf_free(&exprs);
     out_flush();

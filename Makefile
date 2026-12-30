@@ -175,6 +175,11 @@ JVM_OBJS   := $(patsubst %.c,$(BUILD)/%.o,$(wildcard java/vm/*.c)) $(BUILD)/user
 JAVA_ROOT  := $(BUILD)/pkgbin/java/root
 JAVA_PKG_FILES := $(if $(HAVE_JAVAC),$(JAVA_ROOT)/bin/java $(JAVA_ROOT)/lib/java/rt.jar)
 JAVA_LIB_SRCS  := $(shell find java/lib -name '*.java')
+# R: the `r` package is built from r/ (see "R" below)
+R_ROOT      := $(BUILD)/pkgbin/r/root
+R_OBJS      := $(patsubst %.c,$(BUILD)/%.o,$(wildcard r/vm/*.c))
+R_TESTS     := $(patsubst r/tests/%,$(R_ROOT)/share/r/tests/%,$(wildcard r/tests/*.R r/tests/*.out))
+R_PKG_FILES := $(R_ROOT)/bin/Rscript $(R_ROOT)/bin/R $(R_TESTS)
 # compat: running other systems' programs. exwin (compat/win) loads Windows
 # .exe files, exlinux (compat/linux) Linux programs with their own Linux root.
 COMPAT_ROOT      := $(BUILD)/pkgbin/compat/root
@@ -341,10 +346,6 @@ $(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(R_PKG_FILES) 
 # --- R: exs's R (r/vm: parser, bytecode compiler and VM), the r package ---
 # Rscript and R are one program; the package also carries the test programs
 # (share/r/tests) that the boot test runs on exs.
-R_ROOT      := $(BUILD)/pkgbin/r/root
-R_OBJS      := $(patsubst %.c,$(BUILD)/%.o,$(wildcard r/vm/*.c))
-R_TESTS     := $(patsubst r/tests/%,$(R_ROOT)/share/r/tests/%,$(wildcard r/tests/*.R r/tests/*.out))
-R_PKG_FILES := $(R_ROOT)/bin/Rscript $(R_ROOT)/bin/R $(R_TESTS)
 
 $(BUILD)/r/vm/%.o: r/vm/%.c r/vm/r.h r/vm/bc.h
 	@mkdir -p $(dir $@)

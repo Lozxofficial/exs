@@ -365,7 +365,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(10 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(11 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -505,6 +505,38 @@ JAVA = [
                  stdin=True),
     ("java NoSuchClass\n", "Error: Could not find or load main class NoSuchClass",
      "java reports a missing main class", 60),
+]
+
+# R (a package): Rscript runs the programs in r/tests, which the package
+# installs in /usr/share/r/tests, and each prints exactly what R 4.3 printed
+# for it (r/tests/*.out, made with `make r-test UPDATE=1`); the R prompt reads
+# piped input like R does, and an error stops a script.
+RT = "/usr/share/r/tests"
+
+
+def r_program(name, label, timeout=120):
+    return (f"cd {RT}; Rscript {name}.R 2>&1 | cmp - {name}.out && echo same as R: {name}; cd /\n",
+            f"\nsame as R: {name}\n", label, timeout)
+
+
+R = [
+    ("pkg -y install r > /dev/null; echo r-installed\n", "\nr-installed\n", None, 120),
+    ("Rscript -e 'cat(sprintf(\"%d squared is %d\\n\", 7L, 7L^2L))'\n", "\n7 squared is 49\n",
+     "pkg installs R and Rscript -e runs an expression"),
+    ("Rscript /usr/share/r/examples/hello.R exs\n", "\nHello, exs! (R 4.3.3)\n", "Rscript runs a file with arguments"),
+    r_program("basics", "R: vectors, arithmetic and printing match R"),
+    r_program("functions", "R: closures, lazy arguments, apply functions and loops match R"),
+    r_program("strings", "R: strings, sprintf, regular expressions and cat match R"),
+    r_program("data", "R: matrices, lists, factors, tables and data frames match R"),
+    r_program("conditions", "R: tryCatch, warnings, restarts and errors match R"),
+    r_program("oop", "R: S3 classes, methods and environments match R"),
+    r_program("algorithms", "R: sorting, recursion and statistics programs match R"),
+    r_program("random", "R: set.seed, runif, rnorm and sample give R's numbers"),
+    r_program("printing", "R: number formatting, deparse and types match R"),
+    ("printf 'x <- 6\\nx * 7\\n' | R -q\n", "\n> x <- 6\n> x * 7\n[1] 42\n",
+     "the R prompt reads piped input and prints values"),
+    ("Rscript -e 'f <- function() stop(\"bad input\")' -e 'f()'\n", "\nError in f() : bad input\nExecution halted\n",
+     "Rscript reports an error and stops"),
 ]
 
 IPC = [
@@ -1642,7 +1674,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(11 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(12 packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1782,6 +1814,7 @@ def main():
     try:
         passed.append("boots to the shell prompt")
         m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
+        m.run(R, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
