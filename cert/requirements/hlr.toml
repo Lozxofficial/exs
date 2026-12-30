@@ -618,6 +618,27 @@ tests = ["sql keeps tables in a file and queries them", "sql joins tables and gr
          "sql rolls back a transaction", "sql draws a table", "sql compiles queries to bytecode",
          "sql reports syntax errors"]
 
+[[req]]
+id = "HLR-CMD-011"
+title = "Python"
+text = """exs shall provide python (in a package), which shall compile Python 3 programs to bytecode
+and run them, from a file, a -c argument or standard input, with the language's classes,
+functions, generators, exceptions and its library (collections, itertools, functools, json, re,
+random, dataclasses, enum), printing what CPython prints for the same program; it shall read
+standard input and files, make and delete files and folders, return the program's exit status,
+print a traceback for an uncaught exception, show the bytecode with --dis, and report a missing
+program file."""
+kind = "functional"
+tests = ["pkg installs Python", "python --version", "python -c runs a one-line program",
+         "python runs a program from standard input",
+         "Python: numbers, strings, lists, dicts, sets and comprehensions print what CPython prints",
+         "Python: closures, generators, decorators, keyword arguments",
+         "Python: classes, inheritance, properties, dunder methods, built-in subclasses",
+         "Python: exceptions, finally, context managers and an uncaught traceback",
+         "Python: collections, itertools, functools, json, random, dataclasses, enum",
+         "Python: the re module", "Python: standard input, files, directories and the exit status",
+         "python --dis lists the bytecode", "python reports a missing file"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

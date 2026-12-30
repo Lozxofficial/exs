@@ -291,6 +291,7 @@ static int run_main(int argc, char **argv) {
     if (is_dir(lib)) path_add(lib);
     // a build tree: python/lib next to the binary's directory
     snprintf(lib, sizeof lib, "%s/../python/lib", home);
+    if (!is_dir(lib)) snprintf(lib, sizeof lib, "%s/../../python/lib", home); // build/host/python
     if (!is_dir(lib)) snprintf(lib, sizeof lib, "%s/python/lib", home);
     if (is_dir(lib)) path_add(lib);
     modules_init();
