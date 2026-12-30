@@ -675,6 +675,7 @@ static void parse_format_string(Parser *P, Node *n, Token *ft, List *names, int 
             if (lit.len) {
                 FmtPiece *pc = xmalloc(sizeof *pc);
                 pc->arg = -1;
+                pc->width = pc->prec = pc->width_arg = pc->prec_arg = -1;
                 pc->lit = lit.s;
                 pc->litlen = lit.len;
                 list_push(&n->list2, pc);
@@ -793,7 +794,7 @@ static void parse_format_string(Parser *P, Node *n, Token *ft, List *names, int 
     int nargs = n->list.len;
     for (int k = 0; k < n->list2.len; k++) {
         FmtPiece *pc = n->list2.items[k];
-        if (pc->arg >= nargs || pc->width_arg >= nargs || pc->prec_arg >= nargs)
+        if (pc->arg >= 0 && (pc->arg >= nargs || pc->width_arg >= nargs || pc->prec_arg >= nargs))
             fatal_at(ft->loc, "invalid reference to positional argument in format string (there %s %d argument%s)",
                      npos == 1 ? "is" : "are", npos, npos == 1 ? "" : "s");
     }
@@ -864,6 +865,7 @@ static Node *panic_with(Parser *P, const char *msg, Loc loc) {
     n->op = FMT_PANIC;
     FmtPiece *pc = xmalloc(sizeof *pc);
     pc->arg = -1;
+    pc->width = pc->prec = pc->width_arg = pc->prec_arg = -1;
     pc->lit = msg;
     pc->litlen = strlen(msg);
     list_push(&n->list2, pc);
@@ -899,6 +901,7 @@ static Node *parse_macro(Parser *P, const char *name, Loc loc) {
                                 : !strcmp(name, "todo") ? "not yet implemented: " : "not implemented: ";
                 FmtPiece *pc = xmalloc(sizeof *pc);
                 pc->arg = -1;
+                pc->width = pc->prec = pc->width_arg = pc->prec_arg = -1;
                 pc->lit = pre;
                 pc->litlen = strlen(pre);
                 List l = {0};
@@ -1115,6 +1118,8 @@ static Node *parse_if(Parser *P, Loc loc) {
     return n;
 }
 
+static Node *parse_primary(Parser *P, bool no_struct);
+static Node *parse_postfix(Parser *P, Node *e, bool no_struct);
 static Node *parse_match(Parser *P, Loc loc) {
     Node *n = mk(P, E_MATCH, loc);
     n->a = parse_expr_ns(P);
@@ -1127,7 +1132,14 @@ static Node *parse_match(Parser *P, Loc loc) {
         arm->pat = parse_pattern_top(P);
         if (eat_kw(P, K_if)) arm->guard = parse_expr(P);
         expect(P, "=>");
-        arm->body = parse_expr(P);
+        // a block-like body ends the arm: `{ .. } (a, b) => ..` is two arms
+        if (at(P, "{") || at_kw(P, K_if) || at_kw(P, K_match) || at_kw(P, K_loop) || at_kw(P, K_while) ||
+            at_kw(P, K_for) || (at_kw(P, K_unsafe) && is_p(peekn(P, 1), "{"))) {
+            arm->body = parse_primary(P, false);
+            if (at(P, ".") || at(P, "?"))
+                arm->body = parse_postfix(P, arm->body, false);  // `{ .. }.method()`
+        } else
+            arm->body = parse_expr(P);
         bool comma = eat(P, ",");
         if (!comma && !at(P, "}") && !block_like(arm->body)) expected(P, "`,` or `}`");
         if (!skip) list_push(&n->list, arm);
@@ -1613,7 +1625,19 @@ static Node *parse_block_expr_tail(Parser *P, Node *blk) {
             list_push(&blk->list, s);
             continue;
         }
-        Node *e = parse_expr(P);
+        Node *e;
+        // an expression statement that starts block-like ends at its `}`:
+        // `if c { } (a, b)` is two statements
+        if (at(P, "{") || at_kw(P, K_if) || at_kw(P, K_match) || at_kw(P, K_loop) || at_kw(P, K_while) ||
+            at_kw(P, K_for) || (at_kw(P, K_unsafe) && is_p(peekn(P, 1), "{")) ||
+            (peek(P)->kind == TK_LIFETIME && is_p(peekn(P, 1), ":"))) {
+            e = parse_primary(P, false);
+            if (at(P, ".") || at(P, "?")) {
+                e = parse_postfix(P, e, false);
+                if (!at(P, ";") && !at(P, "}")) fatal_at(peek(P)->loc, "this expression form is not supported here; wrap it in parentheses");
+            }
+        } else
+            e = parse_expr(P);
         if (eat(P, ";")) {
             Node *s = mk(P, S_SEMI, loc);
             s->a = e;
@@ -2368,11 +2392,15 @@ static void derive_one(Buf *b, AdtDef *a, const char *d) {
         const char *eq = ord ? "::std::cmp::Ordering::Equal" : "::std::option::Option::Some(::std::cmp::Ordering::Equal)";
         buf_printf(b, "fn %s(&self, other: &Self) -> %s {\n", m, ord ? "::std::cmp::Ordering" : "::std::option::Option<::std::cmp::Ordering>");
         if (a->kind == ADT_ENUM) {
-            buf_adds(b, "let __i = match self {");
-            for (int k = 0; k < a->variants.len; k++) buf_printf(b, " %s::%s { .. } => %d,", a->name, ((Variant *)a->variants.items[k])->name, k);
-            buf_adds(b, " };\nlet __j = match other {");
-            for (int k = 0; k < a->variants.len; k++) buf_printf(b, " %s::%s { .. } => %d,", a->name, ((Variant *)a->variants.items[k])->name, k);
-            buf_printf(b, " };\nif __i != __j { return ::std::cmp::%s::%s(&__i, &__j); }\n", ord ? "Ord" : "PartialOrd", m);
+            for (int w = 0; w < 2; w++) {
+                buf_adds(b, w ? "let __j = match other {" : "let __i = match self {");
+                for (int k = 0; k < a->variants.len; k++) {
+                    Variant *v = a->variants.items[k];
+                    buf_printf(b, " %s::%s%s => %d,", a->name, v->name, v->kind == VK_TUPLE ? "(..)" : v->kind == VK_STRUCT ? " { .. }" : "", k);
+                }
+                buf_adds(b, " };\n");
+            }
+            buf_printf(b, "if __i != __j { return ::std::cmp::%s::%s(&__i, &__j); }\n", ord ? "Ord" : "PartialOrd", m);
         }
         buf_adds(b, "match (self, other) {\n");
         for (int k = 0; k < a->variants.len; k++) {
@@ -2430,6 +2458,7 @@ static void derive_items(Parser *P, Module *m, AdtDef *a) {
     Buf b = {0};
     for (int i = 0; i < a->derives.len; i++) derive_one(&b, a, a->derives.items[i]);
     buf_addc(&b, 0);
+    if (getenv("EXS_RUSTC_SHOW_DERIVES")) fprintf(stderr, "%s", b.s);
     SrcFile *f = xmalloc(sizeof *f);
     f->path = a->loc.file ? a->loc.file->path : "<derive>";
     f->text = b.s;
@@ -2437,7 +2466,8 @@ static void derive_items(Parser *P, Module *m, AdtDef *a) {
     Parser Q = *P;
     Q.file = f;
     Q.t = lex(f, &Q.n);
-    for (int i = 0; i < Q.n; i++) Q.t[i].loc = a->loc;
+    if (!getenv("EXS_RUSTC_SHOW_DERIVES"))
+        for (int i = 0; i < Q.n; i++) Q.t[i].loc = a->loc;
     Q.pos = 0;
     Q.splice = NULL;
     Q.nsplice = 0;

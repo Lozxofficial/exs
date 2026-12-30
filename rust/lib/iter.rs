@@ -69,10 +69,10 @@ pub trait Iterator {
     fn scan<St, B, F: FnMut(&mut St, Self::Item) -> Option<B>>(self, initial_state: St, f: F) -> Scan<Self, St, F> where Self: Sized {
         Scan { iter: self, f: f, state: initial_state }
     }
-    fn flat_map<U: IntoIterator, F: FnMut(Self::Item) -> U>(self, f: F) -> FlatMap<Self, U::IntoIter, F> where Self: Sized {
+    fn flat_map<U: IntoIterator, F: FnMut(Self::Item) -> U>(self, f: F) -> FlatMap<Self, U, F> where Self: Sized {
         FlatMap { iter: self, f: f, front: None, back: None }
     }
-    fn flatten(self) -> Flatten<Self, <Self::Item as IntoIterator>::IntoIter> where Self: Sized, Self::Item: IntoIterator {
+    fn flatten(self) -> Flatten<Self> where Self: Sized, Self::Item: IntoIterator {
         Flatten { iter: self, front: None, back: None }
     }
     fn fuse(self) -> Fuse<Self> where Self: Sized { Fuse { iter: Some(self) } }
@@ -563,8 +563,8 @@ impl<B, I: Iterator, St, F: FnMut(&mut St, I::Item) -> Option<B>> Iterator for S
     }
 }
 
-pub struct FlatMap<I, U, F> { iter: I, f: F, front: Option<U>, back: Option<U> }
-impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U> Iterator for FlatMap<I, U::IntoIter, F> {
+pub struct FlatMap<I, U: IntoIterator, F> { iter: I, f: F, front: Option<U::IntoIter>, back: Option<U::IntoIter> }
+impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U> Iterator for FlatMap<I, U, F> {
     type Item = U::Item;
     fn next(&mut self) -> Option<U::Item> {
         loop {
@@ -580,7 +580,7 @@ impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U> Iterator for FlatMap<
         }
     }
 }
-impl<I: DoubleEndedIterator, U: IntoIterator, F: FnMut(I::Item) -> U> DoubleEndedIterator for FlatMap<I, U::IntoIter, F>
+impl<I: DoubleEndedIterator, U: IntoIterator, F: FnMut(I::Item) -> U> DoubleEndedIterator for FlatMap<I, U, F>
     where U::IntoIter: DoubleEndedIterator {
     fn next_back(&mut self) -> Option<U::Item> {
         loop {
@@ -597,8 +597,8 @@ impl<I: DoubleEndedIterator, U: IntoIterator, F: FnMut(I::Item) -> U> DoubleEnde
     }
 }
 
-pub struct Flatten<I, U> { iter: I, front: Option<U>, back: Option<U> }
-impl<I: Iterator> Iterator for Flatten<I, <I::Item as IntoIterator>::IntoIter> where I::Item: IntoIterator {
+pub struct Flatten<I: Iterator> where I::Item: IntoIterator { iter: I, front: Option<<I::Item as IntoIterator>::IntoIter>, back: Option<<I::Item as IntoIterator>::IntoIter> }
+impl<I: Iterator> Iterator for Flatten<I> where I::Item: IntoIterator {
     type Item = <I::Item as IntoIterator>::Item;
     fn next(&mut self) -> Option<<I::Item as IntoIterator>::Item> {
         loop {
@@ -755,7 +755,9 @@ pub trait Step: Copy + PartialOrd {
 impl Step for __Int {
     fn __forward(self, n: usize) -> Self { self + (n as Self) }
     fn __backward(self, n: usize) -> Self { self - (n as Self) }
-    fn __between(a: Self, b: Self) -> usize { if b > a { (b as i128 - a as i128) as usize } else { 0 } }
+    fn __between(a: Self, b: Self) -> usize {
+        if b <= a { 0 } else if crate::intrinsics::is_signed::<Self>() { ((b as i64) - (a as i64)) as usize } else { ((b as u64) - (a as u64)) as usize }
+    }
 }
 impl Step for char {
     fn __forward(self, n: usize) -> char {

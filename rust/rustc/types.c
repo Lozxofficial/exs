@@ -190,7 +190,7 @@ bool ty_unify(Type *a, Type *b) {
         if (a->mut != b->mut) return false;
         return ty_unify(a->args[0], b->args[0]);
     case TY_SLICE: return ty_unify(a->args[0], b->args[0]);
-    case TY_ARRAY: return a->len == b->len && ty_unify(a->args[0], b->args[0]);
+    case TY_ARRAY: return (a->len == b->len || a->len < 0 || b->len < 0) && ty_unify(a->args[0], b->args[0]);
     case TY_TUPLE:
         if (a->nargs != b->nargs) return false;
         for (int i = 0; i < a->nargs; i++)

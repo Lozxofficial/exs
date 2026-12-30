@@ -566,7 +566,8 @@ static ImplDef *find_impl_depth(TraitDef *tr, Type *self_ty, Type **trait_args, 
     if (count) *count = nfound;
     if (nfound != 1) {
         if (nfound > 1 && !ty_has_vars(self_ty)) {
-            bool tvars = false;
+            // trait arguments not given count as unknown
+            bool tvars = tr->generics && ntargs < tr->generics->params.len;
             for (int k = 0; k < ntargs; k++)
                 if (trait_args[k] && ty_has_vars(trait_args[k])) tvars = true;
             if (!tvars) {
@@ -638,7 +639,10 @@ Type *project(Env *env, TraitDef *tr, Type *self, Type **targs, int ntargs, cons
     Type **iargs;
     ImplDef *im = find_impl(tr, self, targs, ntargs, &iargs);
     if (!im) {
-        if (env && env->ctx && (ty_has_vars(self))) {
+        bool vars = ty_has_vars(self);
+        for (int k = 0; k < ntargs; k++)
+            if (targs[k] && ty_has_vars(targs[k])) vars = true;
+        if (env && env->ctx && vars) {
             Oblig *o = xmalloc(sizeof *o);
             o->kind = OB_PROJ;
             o->trait = tr;

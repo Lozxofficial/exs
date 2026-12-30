@@ -154,12 +154,6 @@ impl<T> [T] {
         while k < n { v.extend_from_slice(self); k += 1; }
         v
     }
-    pub fn concat<U: Clone>(&self) -> Vec<U> where T: crate::borrow::Borrow<[U]> {
-        let mut v = Vec::new();
-        let mut i = 0;
-        while i < self.len() { v.extend_from_slice(self[i].borrow()); i += 1; }
-        v
-    }
 
     // sorting: a stable merge sort
     pub fn sort(&mut self) where T: Ord { merge_sort(self, &mut |a: &T, b: &T| a.lt(b)); }
@@ -221,18 +215,6 @@ impl<T> [T] {
     pub fn select_nth_unstable(&mut self, index: usize) where T: Ord { self.sort(); let _ = index; }
 }
 
-impl<T: Clone> [T] {
-    pub fn join<S: Clone>(&self, sep: &S) -> Vec<S> where T: crate::borrow::Borrow<[S]> {
-        let mut v = Vec::new();
-        let mut i = 0;
-        while i < self.len() {
-            if i > 0 { v.push(sep.clone()); }
-            v.extend_from_slice(self[i].borrow());
-            i += 1;
-        }
-        v
-    }
-}
 
 impl [u8] {
     pub fn is_ascii(&self) -> bool { self.iter().all(|b| *b < 128) }

@@ -1110,6 +1110,9 @@ static Type *check_index(Ctx *cx, Node *e) {
             in_probe--;
             trail_undo(mark);
             if (ok) {
+                // bind what the impl decides (e.g. `v[1..]`'s integers are usize)
+                Type **iargs;
+                find_impl(idx, t, targs, 1, &iargs);
                 adj.derefs = step;
                 Adjust *a = xmalloc(sizeof *a);
                 *a = adj;

@@ -211,6 +211,20 @@ int emit_program(const char *rt_path, const char *out_path, Instance *entry) {
     extern int entry_func_inst;
     uint64_t entry_addr = base1 + code_start + mc.fn_off[entry_func_inst];
     memcpy(out + file_off_of(ep->value), &entry_addr, 8);
+    // EXS_RUSTC_MAP=file: where each function went, for debugging
+    const char *mapf = getenv("EXS_RUSTC_MAP");
+    if (mapf) {
+        FILE *m = fopen(mapf, "w");
+        for (int i = 0; m && i < instances.len; i++) {
+            Instance *in = instances.items[i];
+            if (!in->ir || mc.fn_off[i] < 0) continue;
+            fprintf(m, "%llx %s%s%s", (unsigned long long)(base1 + code_start + mc.fn_off[i]), in->kind == INST_CLOSURE ? "{closure in} " : "",
+                    in->fn && in->fn->impl ? "<impl>::" : in->fn && in->fn->trait ? "<trait>::" : "", in->fn ? in->fn->name : "?");
+            for (int k = 0; k < in->ntargs; k++) fprintf(m, "%s%s", k ? ", " : " [", ty_str(in->targs[k]));
+            fprintf(m, "%s\n", in->ntargs ? "]" : "");
+        }
+        if (m) fclose(m);
+    }
     memcpy(out + foff1, seg, seg1_size);
     FILE *f = fopen(out_path, "wb");
     if (!f) fatal("cannot write %s", out_path);
