@@ -1,0 +1,4 @@
+name: sable
+version: 1.0
+description: A statistical data language: DATA steps, PROC PRINT/SORT/MEANS/FREQ/SQL (SAS-compatible syntax)
+depends:
