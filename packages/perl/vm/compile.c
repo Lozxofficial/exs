@@ -102,7 +102,6 @@ typedef struct Compiler {
 static const char *cur_file = "-";
 static void compile_expr(FuncState *fs, Node *n, int ctx);
 static void compile_stmt(FuncState *fs, Node *n);
-static void compile_block_body(FuncState *fs, Node *b);
 static void compile_lv(FuncState *fs, Node *n);
 static void compile_agg(FuncState *fs, Node *n, bool lv);
 static Proto *compile_sub(FuncState *outer, Node *body, const char *name, const char *pkg, bool is_eval, int line);

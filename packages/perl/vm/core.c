@@ -448,6 +448,12 @@ static char *sv_strdup(SV *s) {
 
 // parses the number at the start of p (Perl's rules: leading space, then
 // as much as looks like a number). Returns true if it is an integer.
+static bool ci_prefix(const char *p, const char *w) { // case-blind prefix
+    for (; *w; p++, w++)
+        if (tolower((unsigned char)*p) != *w) return false;
+    return true;
+}
+
 static bool parse_num(const char *p, size_t n, int64_t *iv, double *nv, bool *whole) {
     size_t i = 0;
     while (i < n && isspace((unsigned char)p[i])) i++;
@@ -455,8 +461,8 @@ static bool parse_num(const char *p, size_t n, int64_t *iv, double *nv, bool *wh
     bool neg = false;
     if (i < n && (p[i] == '+' || p[i] == '-')) neg = p[i++] == '-';
     // Inf / NaN
-    if (i + 3 <= n && (!strncasecmp(p + i, "inf", 3) || !strncasecmp(p + i, "nan", 3))) {
-        bool isnan_ = !strncasecmp(p + i, "nan", 3);
+    if (i + 3 <= n && (ci_prefix(p + i, "inf") || ci_prefix(p + i, "nan"))) {
+        bool isnan_ = ci_prefix(p + i, "nan");
         *nv = isnan_ ? NAN : (neg ? -INFINITY : INFINITY);
         if (whole) *whole = false;
         return false;

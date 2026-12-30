@@ -49,7 +49,8 @@ typedef struct VM {
     int neval, capeval;
     jmp_buf *jb;
     int cur_pc;
-    bool started, exiting;
+    bool started;
+    int exiting; // 1 running END blocks, 2 global destruction
     int in_die_handler;
 } VM;
 

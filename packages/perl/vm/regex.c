@@ -939,8 +939,11 @@ static int64_t rx_run(Regex *re, int pc0, int64_t pos, RxMatch *m) {
             }
             if (in->op == RX_BACKREF)
                 ok = !memcmp(s + a, s + pos, len);
-            else
-                ok = !strncasecmp(s + a, s + pos, len);
+            else {
+                ok = true;
+                for (size_t q = 0; q < (size_t)len && ok; q++)
+                    ok = tolower((unsigned char)s[a + q]) == tolower((unsigned char)s[pos + q]);
+            }
             if (ok) pos += len;
             pc++;
             break;

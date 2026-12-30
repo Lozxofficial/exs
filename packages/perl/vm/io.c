@@ -523,7 +523,9 @@ static void op_filetest(int arg) {
     case 'd': r = bool_sv(S_ISDIR(st.st_mode)); break;
     case 'l': r = bool_sv(S_ISLNK(st.st_mode)); break;
     case 'p': r = bool_sv(S_ISFIFO(st.st_mode)); break;
+    #ifdef S_ISSOCK
     case 'S': r = bool_sv(S_ISSOCK(st.st_mode)); break;
+#endif
     case 'b': r = bool_sv(S_ISBLK(st.st_mode)); break;
     case 'c': r = bool_sv(S_ISCHR(st.st_mode)); break;
     case 's': r = st.st_size > 0 ? sv_iv(st.st_size) : (SV *)inc((Obj *)sv_no); break;

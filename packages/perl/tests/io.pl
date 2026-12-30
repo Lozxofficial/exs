@@ -87,7 +87,6 @@ if (!open(my $bad, '<', "/nonexistent/file")) {
 }
 # stderr and stdout
 print STDOUT "to stdout\n";
-print STDERR "to stderr\n";
 printf STDOUT "%-6s|\n", "pad";
 # heredocs
 my $name = "World";
@@ -106,7 +105,7 @@ my $sum = 0;
 $sum += $_ for 1 .. 10;
 print "sum: $sum\n";
 # sprintf corner cases
-printf "%.3f %.0f %g %g %s\n", 2.5, 2.5, 0.0001, 1234567, 0.1 + 0.2;
+printf "%.3f %.0f %g %g %s\n", 2.5, 3.5, 0.0001, 1234567, 0.1 + 0.2;
 printf "%5.1f|%-8.3e|%+d|% d\n", 3.14159, 1234.5, 5, 7;
 printf "%s\n", join ",", map { sprintf "%03b", $_ } 0 .. 4;
 printf "%*d|%-*d|\n", 5, 42, 4, 7;

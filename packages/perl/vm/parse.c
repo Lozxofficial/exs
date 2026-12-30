@@ -1149,9 +1149,6 @@ static Node *parse_subscript_key(Parser *P) {
 }
 
 // element and slice access after a variable: $x[..] $x{..} @x[..] @x{..}
-static Node *parse_subscripts(Parser *P, Node *base) {
-    return parse_postfix_ops(P, base, false);
-}
 
 static Node *elem_of(Node *agg, Node *idx, int line) {
     Node *e = mk(N_ELEM, line);
