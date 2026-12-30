@@ -244,7 +244,11 @@ void stats_init(void);
 void print_init(void);
 void cond_builtins_init(void);
 void def_builtin(const char *name, BuiltinFn fn, int kind);
-int match_args(Obj *call, int argc, Obj **argv, Obj **names, const char **formals, Obj **out, Obj **rest, int maxrest);
+int match_args(Obj *call, int argc, Obj **argv, Obj **names, const char **formals, int nf, Obj **out);
+#define BI(name) static Obj *name(Obj *call, int argc, Obj **argv, Obj **names, Obj *env)
+#define MATCH(f, a) match_args(call, argc, argv, names, f, ARRLEN(f), a)
+double tgamma_r(double x);
+double lgamma_r(double x);
 Obj *arith_op(int op, Obj *x, Obj *y, Obj *call);
 Obj *compare_op(int op, Obj *x, Obj *y, Obj *call);
 Obj *subset(Obj *x, int nidx, Obj **idx, int drop, Obj *call);
@@ -288,6 +292,5 @@ int utf8_decode(const char *s, int *cp);
 int utf8_encode(int cp, char *out);
 Obj *mk_env_from_list(Obj *list, Obj *parent);
 #define ARRLEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
-#define CHECK_ARGS(n) do { if (argc < (n)) rerror(call, "%d arguments passed to '%s' which requires %d", argc, CS(call ? call : R_Nil), n); } while (0)
 
 #endif

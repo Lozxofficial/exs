@@ -237,7 +237,7 @@ _Noreturn void jump_to_ctx(Ctx *target, Obj *val) {
     // run on.exit code of the functions being left
     while (ctx_top && ctx_top != target) {
         Ctx *c = ctx_top;
-        if (c->kind == CTX_FUN && c->onexit) {
+        if ((c->kind == CTX_FUN || c->kind == CTX_CATCH) && c->onexit) {
             vm_sp = c->sp;
             protect_reset(c->ph);
             Obj *saved = val;
