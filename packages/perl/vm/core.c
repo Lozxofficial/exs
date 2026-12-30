@@ -238,6 +238,7 @@ static void obj_free(Obj *o) {
         Iter *it = (Iter *)o;
         DEC(it->list);
         DEC(it->acc);
+        if (it->ext_free) it->ext_free(it->ext);
         break;
     }
     }

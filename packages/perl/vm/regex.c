@@ -959,14 +959,11 @@ static int64_t rx_run(Regex *re, int pc0, int64_t pos, RxMatch *m) {
                 int64_t *save = xmalloc(m->ncaps * sizeof(int64_t));
                 memcpy(save, m->caps, m->ncaps * sizeof(int64_t));
                 for (int64_t start = pos; start >= 0 && !found; start--) {
-                    Regex tmp = *re;
                     // run the sub-program, which must end exactly at pos
-                    MatchEnd:;
-                    int64_t e = rx_run(&tmp, pc + 1, start, m);
+                    int64_t e = rx_run(re, pc + 1, start, m);
                     if (e == pos) found = true;
                     else memcpy(m->caps, save, m->ncaps * sizeof(int64_t));
                     if (pos - start > 255) break;
-                    (void)&&MatchEnd;
                 }
                 if (in->look == 3) memcpy(m->caps, save, m->ncaps * sizeof(int64_t));
                 free(save);

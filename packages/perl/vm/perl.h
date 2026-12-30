@@ -147,6 +147,8 @@ typedef struct Iter {
     int64_t from, to;
     bool reverse;
     AV *acc;        // map/grep results
+    void *ext;      // s/// state
+    void (*ext_free)(void *);
 } Iter;
 
 // --- the symbol table --------------------------------------------------------
@@ -232,6 +234,13 @@ typedef struct Proto {
     int nregex;
     struct Proto *outer;
     bool is_main;
+    void **ptrs; // GV*, Regex*, Proto*, translation tables
+    int nptrs, capptrs;
+    SV **statics; // `state` variables
+    char *static_init;
+    int nstatics;
+    struct CV **binds; // named subs to bind to this (main) frame's pad
+    int nbinds;
 } Proto;
 
 #endif
