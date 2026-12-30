@@ -604,6 +604,14 @@ typedef struct SortCtx {
 } SortCtx;
 
 static int sort_cmp(SortCtx *c, SV *x, SV *y) {
+    if (c->mode && any_overload && (has_overload(x) || has_overload(y))) {
+        // $a <=> $b on objects: their own comparison
+        SV *r = binop(c->mode <= 2 ? OPB_NCMP : OPB_SCMP, x, y);
+        int64_t v = sv_ivval(r);
+        DEC(r);
+        int k = v < 0 ? -1 : v > 0;
+        return c->mode == 2 || c->mode == 4 ? -k : k;
+    }
     switch (c->mode) {
     case 1: case 2: {
         int64_t ia, ib;

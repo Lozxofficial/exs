@@ -53,8 +53,8 @@ package main;
 
 my $d = Dog->new(name => 'Rex');
 my $c = Cat->new(name => 'Tom');
-my $a = Animal->new;
-print $_->speak, "\n" for ($d, $c, $a);
+my $an = Animal->new;
+print $_->speak, "\n" for ($d, $c, $an);
 $d->add_trick('sit')->add_trick('roll');
 print "tricks: ", join(", ", $d->tricks), "\n";
 print "isa: ", ($d->isa('Animal') ? 1 : 0), ($d->isa('Cat') ? 1 : 0), (Dog->isa('Animal') ? 1 : 0), "\n";
@@ -106,3 +106,9 @@ print "UNIVERSAL::isa: ", (UNIVERSAL::isa($st, 'Stack') ? 1 : 0), (UNIVERSAL::is
 local $@;
 eval { Animal->nosuch };
 print "error: ", $@ =~ /Can't locate object method "nosuch" via package "Animal"/ ? "ok" : $@, "\n";
+package Num;
+use overload '<=>' => sub { my ($x, $y, $sw) = @_; my $r = $x->{v} <=> (ref $y ? $y->{v} : $y); $sw ? -$r : $r }, '""' => sub { "N" . $_[0]{v} };
+sub new { bless { v => $_[1] }, $_[0] }
+package main;
+print join(" ", sort { $a <=> $b } map { Num->new($_) } 5, 2, 9, 1), "\n";
+print join(" ", sort { $b <=> $a } map { Num->new($_) } 5, 2, 9, 1), "\n";

@@ -18,7 +18,7 @@ sub area { $_[0]{w} * $_[0]{h} }
 
 package Square;
 our @ISA = ('Rect');
-sub new { my ($class, %args) = @_; return Rect::new($class, w => $args{side}, h => $args{side}) }
+sub new { my ($class, %args) = @_; return $class->SUPER::new(w => $args{side}, h => $args{side}) }
 
 package main;
 

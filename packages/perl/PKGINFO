@@ -1,0 +1,4 @@
+name: perl
+version: 1.0
+description: Perl 5: runs Perl programs (compiled to bytecode for its own VM)
+depends:

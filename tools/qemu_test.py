@@ -365,7 +365,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(11 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(12 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -411,6 +411,28 @@ STRESS = [
     ("ls -a /mnt/sata1p1 | grep -c stress\n", "\n0\n", "stress removes its scratch file"),
     ("stress -w /dev\n", "not a device", "stress never writes to a device"),
     ("stress -x\n", "usage: stress", "stress explains its options"),
+]
+
+# perl (a package): Perl 5 compiled to bytecode for its own VM. The examples
+# ship in /share/perl/examples.
+PX = "/share/perl/examples"
+PERL = [
+    ("pkg -y install perl > /dev/null; echo perl-installed\n", "\nperl-installed\n", None),
+    ("perl -e 'print \"hello from perl\\n\"'\n", "\nhello from perl\n", "perl runs a program given with -e"),
+    ("perl -le 'my %h = (a => 1, b => 2); print join \",\", map { \"$_=$h{$_}\" } sort keys %h'\n", "\na=1,b=2\n",
+     "perl has hashes, map and sort"),
+    ("perl -le 'my $s = \"2024-12-30\"; my ($y, $m) = $s =~ /^(\\d+)-(\\d+)/; print $y + $m'\n", "\n2036\n",
+     "perl matches regular expressions"),
+    ("echo 'one two three' | perl -lane 'print scalar(@F), \" \", uc $F[1]'\n", "\n3 TWO\n",
+     "perl -lane splits standard input into fields"),
+    (f"perl {PX}/shapes.pl\n", "\ntotal area 46.71\n", "perl runs classes with inheritance and overloading"),
+    (f"perl {PX}/shapes.pl | head -1\n", "\nCircle    area    3.14\n", None),
+    (f"perl {PX}/dumper.pl | grep -c total\n", "\n2\n", "perl runs Data::Dumper and List::Util"),
+    (f"cat {PX}/hello.pl | perl {PX}/wordfreq.pl | head -1\n", "\nperl             5\n",
+     "perl reads files given on standard input"),
+    ("perl -e 'eval { die \"oops\\n\" }; print \"caught $@\"; my $c = 0; sub f { $c++ } f() for 1..1000; print \"$c\\n\"'\n",
+     "\ncaught oops\n1000\n", "perl catches die with eval"),
+    ("perl -e 'print 1 +'\n", "syntax error", "perl reports syntax errors"),
 ]
 
 # sql (a package): a SQL database kept in a file. The NVMe disk is kept
@@ -1675,7 +1697,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(12 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(13 packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1814,7 +1836,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + PERL + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         linux(m, args.out, passed, args.linux)

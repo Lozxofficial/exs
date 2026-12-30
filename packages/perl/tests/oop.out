@@ -17,3 +17,5 @@ auto:hello(1 2)
 stack: 3 2 2
 UNIVERSAL::isa: 11
 error: ok
+N1 N2 N5 N9
+N9 N5 N2 N1
