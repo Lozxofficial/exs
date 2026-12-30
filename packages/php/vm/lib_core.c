@@ -844,7 +844,6 @@ NATIVE(f_sleep) {
 }
 NATIVE(f_debug_print_backtrace) { return v_null(); }
 NATIVE(f_debug_backtrace) { return v_arr(arr_new(0)); }
-NATIVE(f_array_key_exists_stub) { return v_null(); }
 NATIVE(f_get_loaded_extensions) {
     Arr *a = arr_new(4);
     arr_push(a, v_strc("Core"));
@@ -1089,14 +1088,14 @@ static void constants(VM *vm) {
     define_const(vm, "M_E", v_float(M_E));
     define_const(vm, "M_SQRT2", v_float(M_SQRT2));
     define_const(vm, "M_PI_2", v_float(M_PI_2));
-    define_const(vm, "M_PI_4", v_float(M_PI_4));
-    define_const(vm, "M_1_PI", v_float(M_1_PI));
-    define_const(vm, "M_2_PI", v_float(M_2_PI));
+    define_const(vm, "M_PI_4", v_float(0.78539816339744830962));
+    define_const(vm, "M_1_PI", v_float(0.31830988618379067154));
+    define_const(vm, "M_2_PI", v_float(0.63661977236758134308));
     define_const(vm, "M_LN2", v_float(M_LN2));
     define_const(vm, "M_LN10", v_float(M_LN10));
-    define_const(vm, "M_LOG2E", v_float(M_LOG2E));
-    define_const(vm, "M_LOG10E", v_float(M_LOG10E));
-    define_const(vm, "M_SQRT1_2", v_float(M_SQRT1_2));
+    define_const(vm, "M_LOG2E", v_float(1.4426950408889634074));
+    define_const(vm, "M_LOG10E", v_float(0.43429448190325182765));
+    define_const(vm, "M_SQRT1_2", v_float(0.70710678118654752440));
     define_const(vm, "PHP_ROUND_HALF_UP", v_int(1));
     define_const(vm, "PHP_ROUND_HALF_DOWN", v_int(2));
     define_const(vm, "PHP_ROUND_HALF_EVEN", v_int(3));

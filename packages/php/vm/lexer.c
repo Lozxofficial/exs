@@ -153,7 +153,7 @@ static const struct {
     int t;
 } ops[] = {
     {"<=>", TK_SPACESHIP}, {"**=", TK_POW_EQ}, {"...", TK_ELLIPSIS}, {"<<=", TK_SHL_EQ}, {">>=", TK_SHR_EQ},
-    {"===", TK_IDENT_EQ}, {"!==", TK_NIDENT}, {"??=", TK_COALESCE_EQ}, {"?->", TK_NSARROW}, {"++", TK_INC},
+    {"===", TK_IDENT_EQ}, {"!==", TK_NIDENT}, {"?\?=", TK_COALESCE_EQ}, {"?->", TK_NSARROW}, {"++", TK_INC},
     {"--", TK_DEC}, {"->", TK_ARROW}, {"::", TK_DCOLON}, {"=>", TK_DARROW}, {"==", TK_EQ}, {"!=", TK_NE},
     {"<>", TK_NE}, {"<=", TK_LE}, {">=", TK_GE}, {"&&", TK_AND}, {"||", TK_OR}, {"??", TK_COALESCE},
     {"<<", TK_SHL}, {">>", TK_SHR}, {"**", TK_POW}, {"+=", TK_PLUS_EQ}, {"-=", TK_MINUS_EQ}, {"*=", TK_MUL_EQ},

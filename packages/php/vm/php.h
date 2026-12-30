@@ -127,6 +127,7 @@ typedef struct Param {
     Str *name;
     bool byref, variadic, has_default;
     int promote; // constructor promotion: 0 no, else visibility flags
+    bool to_float; // declared float: ints passed in become floats
 } Param;
 
 typedef struct Handler { // a try block
@@ -145,6 +146,7 @@ enum { // function flags
     F_PRIVATE = 64,
     F_PROTECTED = 128,
     F_ARROW = 256,
+    F_RET_FLOAT = 512, // declared to return float
 };
 
 struct Func {
@@ -351,6 +353,8 @@ struct VM {
     bool exiting;
     int exit_code;
     uint32_t next_obj_id;
+    uint32_t *free_ids; // object ids to reuse, last freed first (as PHP does)
+    int nfree_ids, capfree_ids;
     Arr *shutdown;
     Arr *included;
     uint64_t rng[2];

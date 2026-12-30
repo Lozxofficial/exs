@@ -80,7 +80,10 @@
     X(CLONE, 0) X(EXIT, 0) X(INCLUDE, 1) \
     X(MATCH_ERR, 0) \
     X(SILENCE, 1) \
-    X(DEFINE, 1)       /* k: [v] define constant consts[k] */ \
+    X(ISSET_PROP, 1)   /* k: [obj] -> [true, or null when $obj->k is not set] */ \
+    X(TOFLOAT, 0)      /* [v] -> [v as float if it is an int] */ \
+    X(COERCE_F, 1)     /* slot: local slot as float if it holds an int */ \
+    X(DEFINE, 2)       /* k kind: [v] define constant consts[k]; kind 1000 global, else a class member */ \
     X(YIELD, 1)        /* haskey: [v] or [v k] -> [sent] */ \
     X(YIELD_FROM, 0) \
     X(FUNC_ARGS, 0) X(FUNC_NUM_ARGS, 0) \

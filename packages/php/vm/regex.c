@@ -164,7 +164,7 @@ static int parse_escape_char(RP *P, char e, bool *is_class) {
         }
         return v;
     }
-    case 'd': case 'D': case 'w': case 'W': case 's': case 'S': case 'h': case 'H': case 'v' + 256:
+    case 'd': case 'D': case 'w': case 'W': case 's': case 'S': case 'h': case 'H':
         *is_class = true;
         return e;
     default: return (uint8_t)e;

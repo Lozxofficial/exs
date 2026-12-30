@@ -603,6 +603,15 @@ static void c_isset_one(Comp *C, Node *x) {
         op0(C, OP_TRUE);
         return;
     }
+    if (x->kind == N_PROP && x->s) {
+        // isset($o->p) asks __isset and never calls __get
+        c_quiet(C, x->a);
+        int ns = jump(C, OP_NULLSAFE);
+        op1(C, OP_ISSET_PROP, str_const(C, x->s));
+        patch_here(C, ns);
+        op0(C, OP_ISSET);
+        return;
+    }
     c_quiet(C, x);
     op0(C, OP_ISSET);
 }
@@ -1096,6 +1105,7 @@ static void c_try(Comp *C, Node *n) {
 static void c_return(Comp *C, Node *value) {
     if (value) c_expr(C, value);
     else op0(C, OP_NULL);
+    if (C->f->flags & F_RET_FLOAT) op0(C, OP_TOFLOAT);
     if (C->fin) {
         op2(C, OP_FIN_RET, C->fin->st, C->fin->val);
         patch_add(&C->fin->to_fin, jump(C, OP_JMP));
@@ -1305,7 +1315,7 @@ static void c_stmt(Comp *C, Node *n) {
     case N_CONSTDECL:
         for (int i = 0; i < n->k.n; i++) {
             c_expr(C, n->k.v[i]->a);
-            op1(C, OP_DEFINE, str_const(C, n->k.v[i]->s));
+            op2(C, OP_DEFINE, str_const(C, n->k.v[i]->s), 1000);
         }
         break;
     case N_THROW:
@@ -1388,6 +1398,8 @@ static Func *compile_func(Comp *parent, FuncDecl *fd, Class *klass, ClassDecl *c
         op1(&C, OP_STORE, i);
         patch_here(&C, j);
     }
+    for (int i = 0; i < fd->nparams; i++)
+        if (fd->params[i].to_float && !fd->params[i].variadic) op1(&C, OP_COERCE_F, i);
     // constructor promotion
     for (int i = 0; i < fd->nparams; i++) {
         if (!fd->params[i].promote) continue;
@@ -1402,6 +1414,7 @@ static Func *compile_func(Comp *parent, FuncDecl *fd, Class *klass, ClassDecl *c
         op0(&C, OP_RET_NULL);
     } else if (fd->flags & F_ARROW) {
         c_expr(&C, fd->body);
+        if (fd->flags & F_RET_FLOAT) op0(&C, OP_TOFLOAT);
         op0(&C, OP_RET);
     } else {
         c_block(&C, fd->body);
@@ -1461,7 +1474,8 @@ static Class *compile_class(Comp *C, ClassDecl *cd) {
             pd->flags = m->flags;
             pd->has_default = m->expr != NULL;
         }
-        op2(&I, OP_DEFINE, str_const(&I, m->name), -1 - kind);
+        if ((kind == 1 || kind == 4) && (m->flags & 0x40000)) op0(&I, OP_TOFLOAT);
+        op2(&I, OP_DEFINE, str_const(&I, m->name), kind);
     }
     // promoted constructor parameters are properties
     for (int i = 0; i < cd->nm; i++) {
@@ -1477,7 +1491,7 @@ static Class *compile_class(Comp *C, ClassDecl *cd) {
             pd->flags = p->promote & (F_PRIVATE | F_PROTECTED);
             pd->has_default = 0;
             op0(&I, OP_NULL);
-            op2(&I, OP_DEFINE, str_const(&I, p->name), -1 - 1);
+            op2(&I, OP_DEFINE, str_const(&I, p->name), 1);
         }
     }
     op0(&I, OP_RET_NULL);

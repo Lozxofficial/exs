@@ -220,7 +220,7 @@ Value php_sprintf(VM *vm, const char *fname, int argc, Value *argv) {
 NATIVE(f_strlen) {
     Value v = ARG(0);
     if (v.t == T_STR) return v_int((int64_t)v.s->len);
-    if (v.t == T_ARR || v.t == T_OBJ && !v.o->cls->tostring) {
+    if (v.t == T_ARR || (v.t == T_OBJ && !v.o->cls->tostring)) {
         throw_error(vm, "TypeError", "strlen(): Argument #1 ($string) must be of type string, %s given", type_name(v));
         return v_null();
     }

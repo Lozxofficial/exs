@@ -328,11 +328,16 @@ bool class_init(VM *vm, Class *c) {
     return true;
 }
 
+static uint32_t obj_id_new(VM *vm) {
+    if (vm->nfree_ids) return vm->free_ids[--vm->nfree_ids];
+    return ++vm->next_obj_id;
+}
+
 Obj *obj_new(VM *vm, Class *c) {
     class_init(vm, c);
     Obj *o = xcalloc(1, sizeof(Obj));
     o->rc = 1;
-    o->id = ++vm->next_obj_id;
+    o->id = obj_id_new(vm);
     o->cls = c;
     o->props = c->defaults;
     c->defaults->rc++;
@@ -380,6 +385,11 @@ static void obj_free(Obj *o) {
         for (int i = 0; i < o->fn->nuses; i++) decref(o->uses[i]);
         free(o->uses);
     }
+    if (vm->nfree_ids == vm->capfree_ids) {
+        vm->capfree_ids = vm->capfree_ids ? vm->capfree_ids * 2 : 64;
+        vm->free_ids = xrealloc(vm->free_ids, sizeof(uint32_t) * vm->capfree_ids);
+    }
+    vm->free_ids[vm->nfree_ids++] = o->id;
     free(o);
 }
 
@@ -1784,7 +1794,7 @@ static bool do_cast(VM *vm, int type, Value v, Value *out) {
 static Value clone_obj(VM *vm, Obj *o) {
     Obj *n = xcalloc(1, sizeof(Obj));
     n->rc = 1;
-    n->id = ++vm->next_obj_id;
+    n->id = obj_id_new(vm);
     n->cls = o->cls;
     n->props = o->props;
     o->props->rc++;
@@ -3005,11 +3015,41 @@ static int run(VM *vm, Frame *fr) {
             if (code[pc++]) vm->silence++;
             else if (vm->silence) vm->silence--;
             break;
+        case OP_ISSET_PROP: {
+            Str *name = K[code[pc++]].s;
+            a = POP();
+            Value o = deref(a);
+            r = v_null();
+            if (o.t == T_OBJ) {
+                Value *p = arr_get_str(o.o->props, name);
+                if (p && p->t != T_UNDEF) r = deref(*p).t == T_NULL ? v_null() : v_bool(true);
+                else if (o.o->cls->isset_m) {
+                    Value arg = v_str(name), res;
+                    if (vm_call_func(vm, o.o->cls->isset_m, o, o.o->cls, 1, &arg, &res, NULL)) {
+                        if (to_bool(res)) r = v_bool(true);
+                        decref(res);
+                    }
+                }
+            }
+            decref(a);
+            PUSH(r);
+            if (vm->exception.t != T_UNDEF) goto throw_;
+            break;
+        }
+        case OP_TOFLOAT:
+            if (vm->sp[-1].t == T_INT) vm->sp[-1] = v_float((double)vm->sp[-1].i);
+            break;
+        case OP_COERCE_F: {
+            Value *t = L + code[pc++];
+            if (t->t == T_REF) t = &t->r->v;
+            if (t->t == T_INT) *t = v_float((double)t->i);
+            break;
+        }
         case OP_DEFINE: {
             Str *name = K[code[pc++]].s;
             int kind = code[pc++];
             a = POP();
-            if (kind == -1) {
+            if (kind == 1000) {
                 if (arr_get_str(vm->constants, name)) {
                     php_warning(vm, "Constant %s already defined", name->data);
                     decref(a);
@@ -3018,7 +3058,6 @@ static int run(VM *vm, Frame *fr) {
                 break;
             }
             Class *c = f->scope;
-            kind = -1 - kind;
             if (kind == 0) arr_set_str(c->consts, name, a);
             else if (kind == 1) arr_set_str(c->defaults, name, a);
             else if (kind == 4) {
@@ -3029,7 +3068,7 @@ static int run(VM *vm, Frame *fr) {
             } else if (kind == 3) {
                 Obj *o = xcalloc(1, sizeof(Obj));
                 o->rc = 1;
-                o->id = ++vm->next_obj_id;
+                o->id = obj_id_new(vm);
                 o->cls = c;
                 o->props = arr_new(2);
                 o->bound_this = v_undef();

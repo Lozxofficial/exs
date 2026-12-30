@@ -613,7 +613,7 @@ void fmt_double(Buf *b, double d, int prec) {
     mant[nm] = 0;
     int exp = atoi(e + 1);
     if (neg) buf_putc(b, '-');
-    int limit = prec < 0 ? 15 : prec;
+    int limit = prec < 0 ? 17 : prec;
     if (exp < -4 || exp >= limit) {
         // exponent form: 1.0E+25
         buf_putc(b, mant[0]);

@@ -19,7 +19,6 @@ static Node *parse_stmt(Parser *P);
 static Node *parse_block_or_stmt(Parser *P);
 static FuncDecl *parse_func_rest(Parser *P, Str *name, int flags, bool closure);
 static ClassDecl *parse_class_body(Parser *P, Str *name, int flags);
-static Node *parse_args_call(Parser *P, Node *call);
 
 __attribute__((noreturn)) static void perr(Parser *P, const char *fmt, ...) {
     va_list ap;
@@ -139,8 +138,6 @@ static Str *resolve_name(Parser *P, Str *s) {
     return r;
 }
 
-static const char *reserved_nonnames[] = {"function", "fn", "class", "interface", "trait", "enum", "if", "else",
-                                          "while", "for", "foreach", "return", NULL};
 
 static Str *ident(Parser *P) {
     if (ct(P) != TK_IDENT) perr(P, "syntax error, unexpected %s, expecting identifier", tok_desc(cur(P)));
@@ -155,14 +152,14 @@ static Str *member_name(Parser *P) { return ident(P); }
 
 // --- types (parsed and ignored) -----------------------------------------------------------------
 
-static bool at_type_start(Parser *P) {
-    int t = ct(P);
-    return t == '?' || t == TK_IDENT || t == '(';
-}
 
-static void skip_type(Parser *P) {
+// skips a type; true if it is float or ?float (ints are converted to it)
+static bool skip_type(Parser *P) {
     accept(P, '?');
+    bool is_float = ct(P) == TK_IDENT && !strcasecmp(cur(P)->s->data, "float");
+    int parts = 0;
     for (;;) {
+        parts++;
         if (accept(P, '(')) {
             skip_type(P);
             expect(P, ')');
@@ -175,6 +172,7 @@ static void skip_type(Parser *P) {
         }
         break;
     }
+    return is_float && parts == 1;
 }
 
 static void skip_attributes(Parser *P) {
@@ -214,7 +212,6 @@ static Node *parse_sub_expr(Parser *P, const char *src, size_t n, int line) {
     }
     Node *e = parse_expr(&S);
     if (S.t[S.pos].t != TK_EOF) {
-        memcpy(&P->jb, &P->jb, sizeof(jmp_buf));
         snprintf(P->err, sizeof(P->err), "PHP Parse error:  syntax error in string interpolation in %s on line %d",
                  P->file, line);
         longjmp(P->jb, 1);
@@ -376,7 +373,6 @@ static Node *parse_args(Parser *P, Node *call) {
     return call;
 }
 
-static Node *parse_args_call(Parser *P, Node *call) { return parse_args(P, call); }
 
 static Node *parse_array_lit(Parser *P, int close) {
     Node *a = node(P, N_ARRAY);
@@ -1050,8 +1046,10 @@ static FuncDecl *parse_func_rest(Parser *P, Str *name, int flags, bool closure) 
     while (ct(P) != ')') {
         skip_attributes(P);
         int pm = parse_modifiers(P);
-        if (ct(P) != TK_VAR && ct(P) != '&' && ct(P) != TK_ELLIPSIS) skip_type(P);
+        bool tf = false;
+        if (ct(P) != TK_VAR && ct(P) != '&' && ct(P) != TK_ELLIPSIS) tf = skip_type(P);
         Param pr = {0};
+        pr.to_float = tf;
         if (pm & 0x10000) pr.promote = pm | 1;
         if (accept(P, '&')) pr.byref = true;
         if (accept(P, TK_ELLIPSIS)) {
@@ -1097,7 +1095,7 @@ static FuncDecl *parse_func_rest(Parser *P, Str *name, int flags, bool closure) 
         }
         expect(P, ')');
     }
-    if (accept(P, ':')) skip_type(P);
+    if (accept(P, ':') && skip_type(P)) flags |= F_RET_FLOAT;
     fd->flags = flags;
     if (flags & F_ARROW) {
         expect(P, TK_DARROW);
@@ -1228,7 +1226,7 @@ static ClassDecl *parse_class_body(Parser *P, Str *name, int flags) {
             continue;
         }
         // properties: [type] $a [= expr], $b ...
-        if (ct(P) != TK_VAR) skip_type(P);
+        if (ct(P) != TK_VAR && skip_type(P)) mods |= 0x40000;
         for (;;) {
             if (ct(P) != TK_VAR) perr(P, "syntax error, unexpected %s, expecting variable", tok_desc(cur(P)));
             MemberDecl m = {.kind = 1, .flags = mods};
