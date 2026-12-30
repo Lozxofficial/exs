@@ -1,0 +1,4 @@
+name: pwsh
+version: 1.0
+description: PowerShell 7 for exs: scripts, the object pipeline and common cmdlets
+depends:
