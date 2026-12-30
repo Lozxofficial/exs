@@ -87,8 +87,30 @@ static void parse_madt(void) {
         case 5: // 64-bit local APIC address override
             acpi.lapic_addr = *(uint64_t *)(e + 4);
             break;
+        case 0x0B: // GIC CPU interface (ARM): [12..15]=flags, [32..39]=GICv2 base, [68..75]=MPIDR
+            if (*(uint32_t *)(e + 12) & 1) {
+                if (acpi.ncpus < MAX_CPUS) acpi.cpu_apic_ids[acpi.ncpus++] = *(uint8_t *)(e + 68);
+                if (!acpi.gicc_base) acpi.gicc_base = *(uint64_t *)(e + 32);
+            }
+            break;
+        case 0x0C: // GIC distributor: [8..15]=base, [20]=version
+            acpi.gicd_base = *(uint64_t *)(e + 8);
+            acpi.gic_version = e[20];
+            break;
+        case 0x0E: // GICv3 redistributor range: [4..11]=base, [12..15]=length
+            if (!acpi.gicr_base) {
+                acpi.gicr_base = *(uint64_t *)(e + 4);
+                acpi.gicr_length = *(uint32_t *)(e + 12);
+            }
+            break;
         }
     }
+}
+
+static void parse_fadt_arm(void) {
+    const uint8_t *fadt = acpi_find_table("FACP");
+    if (fadt && ((const struct sdt_header *)fadt)->length >= 131)
+        acpi.psci_hvc = *(const uint16_t *)(fadt + 129) & 2; // ARM_BOOT_ARCH: PSCI_USE_HVC
 }
 
 static void parse_mcfg(void) {
@@ -165,8 +187,15 @@ void acpi_init(uint64_t rsdp_phys) {
         return;
     }
     acpi.present = true;
+    memcpy(acpi.oem, r->oem, 6);
     parse_madt();
     parse_mcfg();
+    parse_fadt_arm();
+#if defined(__aarch64__)
+    kprintf("acpi: %d CPU%s, GICv%d, PCIe ECAM %s\n", acpi.ncpus, acpi.ncpus == 1 ? "" : "s", acpi.gic_version,
+            acpi.ecam_base ? "yes" : "no");
+#else
     kprintf("acpi: %d CPU%s, %d IOAPIC%s, PCIe ECAM %s\n", acpi.ncpus, acpi.ncpus == 1 ? "" : "s",
             acpi.nioapics, acpi.nioapics == 1 ? "" : "s", acpi.ecam_base ? "yes" : "no");
+#endif
 }

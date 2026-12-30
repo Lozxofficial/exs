@@ -69,6 +69,7 @@ static void poke(uint64_t pml4, uint64_t va, const void *src, uint64_t len) {
         uint64_t chunk = PAGE_SIZE - (va & 0xFFF);
         if (chunk > len) chunk = len;
         memcpy(P2V(phys), s, chunk);
+        vmm_sync_code(P2V(phys), chunk);
         va += chunk;
         s += chunk;
         len -= chunk;
@@ -110,7 +111,7 @@ struct loaded {
 static int check_header(const uint8_t *img, uint64_t size) {
     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)img;
     if (size < sizeof(*eh) || eh->e_magic != ELF_MAGIC || eh->e_class != ELFCLASS64 ||
-        eh->e_data != ELFDATA2LSB || eh->e_machine != EM_X86_64 || (eh->e_type != ET_EXEC && eh->e_type != ET_DYN))
+        eh->e_data != ELFDATA2LSB || eh->e_machine != EM_NATIVE || (eh->e_type != ET_EXEC && eh->e_type != ET_DYN))
         return -ENOEXEC;
     if (eh->e_phentsize != sizeof(Elf64_Phdr) || eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Elf64_Phdr) > size)
         return -ENOEXEC;
@@ -157,12 +158,17 @@ static int interp_path(const uint8_t *img, uint64_t size, char *out, uint64_t ma
     return 0;
 }
 
+#if defined(__aarch64__)
+// AT_HWCAP on ARM: FP and Advanced SIMD (every ARMv8-A core exs runs on).
+static uint64_t hwcap(void) { return (1 << 0) | (1 << 1); }
+#else
 // The CPU feature bits programs read from AT_HWCAP (CPUID leaf 1, EDX).
 static uint64_t hwcap(void) {
     uint32_t a, b, c, d;
     __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
     return d;
 }
+#endif
 
 static int build_stack(uint64_t pml4, char *const argv[], char *const envp[], const char *execfn,
                        const struct loaded *prog, uint64_t interp_base, uint64_t *sp_out) {
