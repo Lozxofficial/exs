@@ -37,12 +37,12 @@ struct bfc {
     int n, cap;
 };
 
-static int len_px(struct css_len l, float ref) { return (int)lroundf(css_resolve(l, ref, 0)); }
+static int len_px(struct css_len l, float ref) { return (int)wround(css_resolve(l, ref, 0)); }
 static int is_auto(struct css_len l) { return l.kind == CSS_LEN_AUTO; }
 static int border_w(const struct css_style *st, int side) {
     const struct css_border *b = &st->border[side];
     if (b->style == CSS_BORDER_NONE || b->style == CSS_BORDER_HIDDEN) return 0;
-    return (int)lroundf(b->width);
+    return (int)wround(b->width);
 }
 
 static int is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
@@ -610,11 +610,11 @@ static void intrinsic(struct box *b, int *mn, int *mx);
 // padding + border (+ margins when with_margins) on the left and right, the parts that don't depend on the width
 static int h_edges(const struct box *b, int with_margins) {
     const struct css_style *st = b->st;
-    int e = border_w(st, CSS_LEFT) + border_w(st, CSS_RIGHT) + (int)lroundf(st->padding[CSS_LEFT].px) +
-            (int)lroundf(st->padding[CSS_RIGHT].px);
+    int e = border_w(st, CSS_LEFT) + border_w(st, CSS_RIGHT) + (int)wround(st->padding[CSS_LEFT].px) +
+            (int)wround(st->padding[CSS_RIGHT].px);
     if (with_margins) {
-        if (st->margin[CSS_LEFT].kind == CSS_LEN) e += (int)lroundf(st->margin[CSS_LEFT].px);
-        if (st->margin[CSS_RIGHT].kind == CSS_LEN) e += (int)lroundf(st->margin[CSS_RIGHT].px);
+        if (st->margin[CSS_LEFT].kind == CSS_LEN) e += (int)wround(st->margin[CSS_LEFT].px);
+        if (st->margin[CSS_RIGHT].kind == CSS_LEN) e += (int)wround(st->margin[CSS_RIGHT].px);
     }
     return e;
 }
@@ -629,7 +629,7 @@ static void outer_intrinsic(struct box *b, int *mn, int *mx) {
 static int fixed_width(const struct box *b, int *w) {
     const struct css_style *st = b->st;
     if (st->width.kind != CSS_LEN || st->width.pct != 0) return 0;
-    int v = (int)lroundf(st->width.px);
+    int v = (int)wround(st->width.px);
     if (st->box_sizing == CSS_BORDER_BOX) v -= h_edges(b, 0);
     *w = v < 0 ? 0 : v;
     return 1;
@@ -658,7 +658,7 @@ static void inline_intrinsic(struct box *b, int *mn, int *mx) {
                     if (k < len) {
                         float sp = web_char_width(&f, ' ');
                         line += sp;
-                        best_word = fmaxf(best_word, word);
+                        best_word = wmaxf(best_word, word);
                         word = 0;
                     }
                     start = k + 1;
@@ -676,8 +676,8 @@ static void inline_intrinsic(struct box *b, int *mn, int *mx) {
             break;
         }
         case IT_BREAK:
-            best_line = fmaxf(best_line, line);
-            best_word = fmaxf(best_word, word);
+            best_line = wmaxf(best_line, line);
+            best_word = wmaxf(best_word, word);
             line = word = 0;
             break;
         case IT_ATOMIC:
@@ -685,11 +685,11 @@ static void inline_intrinsic(struct box *b, int *mn, int *mx) {
             int amn, amx;
             outer_intrinsic(it->box, &amn, &amx);
             if (it->kind == IT_FLOAT) {
-                best_word = fmaxf(best_word, (float)amn);
+                best_word = wmaxf(best_word, (float)amn);
                 line += (float)amx;
             } else {
-                best_word = fmaxf(best_word, fmaxf(word, 0) + 0);
-                best_word = fmaxf(best_word, (float)amn);
+                best_word = wmaxf(best_word, wmaxf(word, 0) + 0);
+                best_word = wmaxf(best_word, (float)amn);
                 word = 0;
                 line += (float)amx;
             }
@@ -697,8 +697,8 @@ static void inline_intrinsic(struct box *b, int *mn, int *mx) {
         }
         }
     }
-    best_line = fmaxf(best_line, line);
-    best_word = fmaxf(best_word, word);
+    best_line = wmaxf(best_line, line);
+    best_word = wmaxf(best_word, word);
     *mn = (int)ceilf(best_word);
     *mx = (int)ceilf(best_line);
 }
@@ -719,7 +719,7 @@ static void intrinsic(struct box *b, int *mn, int *mx) {
     } else if (b->kind == BOX_TABLE) {
         int *mins, *maxs, n;
         table_columns(b, &mins, &maxs, &n);
-        int sp = b->st->border_collapse ? 0 : (int)lroundf(b->st->border_spacing);
+        int sp = b->st->border_collapse ? 0 : (int)wround(b->st->border_spacing);
         lo = hi = sp * (n + 1);
         for (int i = 0; i < n; i++) {
             lo += mins[i];
@@ -736,7 +736,7 @@ static void intrinsic(struct box *b, int *mn, int *mx) {
             }
     } else if (b->kind == BOX_FLEX) {
         int row = b->st->flex_direction == CSS_FLEX_ROW || b->st->flex_direction == CSS_FLEX_ROW_REVERSE;
-        int gap = (int)lroundf(b->st->column_gap), k = 0;
+        int gap = (int)wround(b->st->column_gap), k = 0;
         for (struct box *c = b->first; c; c = c->next, k++) {
             int a, z;
             outer_intrinsic(c, &a, &z);
@@ -910,7 +910,7 @@ static void emit_inline_box(struct line *ln, struct open_inline *o, float end, i
     f->st = o->it->st;
     f->node = o->it->node;
     f->x = o->start;
-    f->w = (int)lroundf(end - o->start);
+    f->w = (int)wround(end - o->start);
     f->open_left = open_left;
     f->open_right = open_right;
 }
@@ -929,7 +929,7 @@ static void trim_trailing_space(struct line *ln) {
         web_font(f->st, &font);
         float cut = web_text_width(&font, f->text + len, f->len - len);
         f->len = len;
-        f->w = (int)lroundf(web_text_width(&font, f->text, len));
+        f->w = (int)wround(web_text_width(&font, f->text, len));
         if (i == ln->b->nfrags - 1 || 1) ln->x -= cut;
         if (len) return;
     }
@@ -980,31 +980,31 @@ static void end_line(struct line *ln, int last) {
             float a, d;
             half_leading(f->st, &font, &a, &d);
             float shift = text_shift(f);
-            asc = fmaxf(asc, a - shift);
-            desc = fmaxf(desc, d + shift);
+            asc = wmaxf(asc, a - shift);
+            desc = wmaxf(desc, d + shift);
         } else if (f->kind == FRAG_ATOMIC) {
             struct box *ab = f->box;
             float h = (float)(ab->h + ab->margin[CSS_TOP] + ab->margin[CSS_BOTTOM]);
             int va = ab->st->vertical_align;
             if (va == CSS_VA_MIDDLE) {
                 float mid = (float)ln->strut_asc * 0.35f;
-                asc = fmaxf(asc, h / 2 + mid);
-                desc = fmaxf(desc, h / 2 - mid);
+                asc = wmaxf(asc, h / 2 + mid);
+                desc = wmaxf(desc, h / 2 - mid);
             } else if (va == CSS_VA_TOP || va == CSS_VA_TEXT_TOP) {
-                desc = fmaxf(desc, h - asc);
+                desc = wmaxf(desc, h - asc);
             } else if (va == CSS_VA_BOTTOM || va == CSS_VA_TEXT_BOTTOM) {
-                asc = fmaxf(asc, h - desc);
+                asc = wmaxf(asc, h - desc);
             } else if (ab->has_baseline) {
                 float ba = (float)(ab->baseline - ab->y + ab->margin[CSS_TOP]);
-                asc = fmaxf(asc, ba);
-                desc = fmaxf(desc, h - ba);
+                asc = wmaxf(asc, ba);
+                desc = wmaxf(desc, h - ba);
             } else {
-                asc = fmaxf(asc, h);
+                asc = wmaxf(asc, h);
             }
         }
     }
-    int baseline = ln->top + (int)lroundf(asc);
-    int line_h = (int)lroundf(asc + desc);
+    int baseline = ln->top + (int)wround(asc);
+    int line_h = (int)wround(asc + desc);
     // horizontal alignment
     float used = ln->x - (float)ln->l;
     float room = (float)(ln->r - ln->l);
@@ -1029,28 +1029,28 @@ static void end_line(struct line *ln, int last) {
             struct web_font font;
             web_font(f->st, &font);
             float shift = text_shift(f);
-            f->baseline = baseline + (int)lroundf(shift);
-            f->y = f->baseline - (int)lroundf(font.ascent);
-            f->h = (int)lroundf(font.ascent + font.descent);
+            f->baseline = baseline + (int)wround(shift);
+            f->y = f->baseline - (int)wround(font.ascent);
+            f->h = (int)wround(font.ascent + font.descent);
         } else if (f->kind == FRAG_INLINE_BOX) {
             struct web_font font;
             web_font(f->st, &font);
             f->baseline = baseline;
             int pt = len_px(f->st->padding[CSS_TOP], 0), pb = len_px(f->st->padding[CSS_BOTTOM], 0);
-            f->y = baseline - (int)lroundf(font.ascent) - pt - border_w(f->st, CSS_TOP);
-            f->h = (int)lroundf(font.ascent + font.descent) + pt + pb + border_w(f->st, CSS_TOP) +
+            f->y = baseline - (int)wround(font.ascent) - pt - border_w(f->st, CSS_TOP);
+            f->h = (int)wround(font.ascent + font.descent) + pt + pb + border_w(f->st, CSS_TOP) +
                    border_w(f->st, CSS_BOTTOM);
         } else if (f->kind == FRAG_ATOMIC) {
             struct box *ab = f->box;
             int h = ab->h + ab->margin[CSS_TOP] + ab->margin[CSS_BOTTOM];
             int va = ab->st->vertical_align, top;
-            if (va == CSS_VA_MIDDLE) top = baseline - (int)lroundf((float)ln->strut_asc * 0.35f) - h / 2;
+            if (va == CSS_VA_MIDDLE) top = baseline - (int)wround((float)ln->strut_asc * 0.35f) - h / 2;
             else if (va == CSS_VA_TOP || va == CSS_VA_TEXT_TOP) top = ln->top;
             else if (va == CSS_VA_BOTTOM || va == CSS_VA_TEXT_BOTTOM) top = ln->top + line_h - h;
             else if (ab->has_baseline)
                 top = baseline - (ab->baseline - ab->y + ab->margin[CSS_TOP]);
             else top = baseline - h;
-            int want_x = (int)lroundf(f->x) + ab->margin[CSS_LEFT];
+            int want_x = (int)wround(f->x) + ab->margin[CSS_LEFT];
             shift_box(ab, want_x - ab->x, top + ab->margin[CSS_TOP] - ab->y);
             f->y = ab->y;
             f->h = ab->h;
@@ -1098,7 +1098,7 @@ static void add_text_frag(struct line *ln, struct item *it, const char *s, int l
     if (last && last->kind == FRAG_TEXT && last->node == it->node && last->st == it->st &&
         last->text + last->len == s) {
         last->len += len;
-        last->w = (int)lroundf(ln->x + w - last->x);
+        last->w = (int)wround(ln->x + w - last->x);
     } else {
         struct frag *f = add_frag(b);
         f->kind = FRAG_TEXT;
@@ -1107,7 +1107,7 @@ static void add_text_frag(struct line *ln, struct item *it, const char *s, int l
         f->text = s;
         f->len = len;
         f->x = ln->x;
-        f->w = (int)lroundf(w);
+        f->w = (int)wround(w);
     }
     ln->x += w;
     ln->has_content = 1;
@@ -1127,8 +1127,8 @@ static int layout_inline(struct box *b, struct bfc *bfc, int left, int width, in
     web_font(b->st, &sf);
     float sa, sd;
     half_leading(b->st, &sf, &sa, &sd);
-    ln->strut_asc = (int)lroundf(sa);
-    ln->strut_desc = (int)lroundf(sd);
+    ln->strut_asc = (int)wround(sa);
+    ln->strut_desc = (int)wround(sd);
     b->nfrags = 0;
     start_line(ln);
     for (int i = 0; i < b->nitems; i++) {
@@ -1270,7 +1270,7 @@ static void replaced_size(struct box *b, int cb_w, int *w, int *h) {
     html_node *n = b->node;
     struct web_font f;
     web_font(st, &f);
-    int line = (int)lroundf(f.ascent + f.descent);
+    int line = (int)wround(f.ascent + f.descent);
     int nw = 0, nh = 0; // natural size
     const char *tag = n ? n->tag : "";
     if (b->image) {
@@ -1427,7 +1427,7 @@ static void column_widths(struct box *t, struct grid *g, int table_w, int *mins,
                     maxs[k] = MAXI(maxs[k], mx);
                     continue;
                 }
-                int sp = t->st->border_collapse ? 0 : (int)lroundf(t->st->border_spacing);
+                int sp = t->st->border_collapse ? 0 : (int)wround(t->st->border_spacing);
                 int have_mn = sp * (span - 1), have_mx = sp * (span - 1);
                 for (int x = 0; x < span; x++) {
                     have_mn += mins[k + x];
@@ -1459,7 +1459,7 @@ static int layout_table_contents(struct box *t, int x, int y, int width, int wid
     struct grid g;
     build_grid(t, &g);
     int n = g.ncols;
-    int sp = t->st->border_collapse ? 0 : (int)lroundf(t->st->border_spacing);
+    int sp = t->st->border_collapse ? 0 : (int)wround(t->st->border_spacing);
     int *mins = calloc((size_t)n + 1, sizeof(int)), *maxs = calloc((size_t)n + 1, sizeof(int));
     int *cols = calloc((size_t)n + 1, sizeof(int));
     column_widths(t, &g, width, mins, maxs);
@@ -1591,8 +1591,8 @@ static int layout_flex_contents(struct box *b, int x, int y, int width, int fixe
     const struct css_style *st = b->st;
     int row = st->flex_direction == CSS_FLEX_ROW || st->flex_direction == CSS_FLEX_ROW_REVERSE;
     int reverse = st->flex_direction == CSS_FLEX_ROW_REVERSE || st->flex_direction == CSS_FLEX_COLUMN_REVERSE;
-    int gap_main = (int)lroundf(row ? st->column_gap : st->row_gap);
-    int gap_cross = (int)lroundf(row ? st->row_gap : st->column_gap);
+    int gap_main = (int)wround(row ? st->column_gap : st->row_gap);
+    int gap_cross = (int)wround(row ? st->row_gap : st->column_gap);
     int n = 0;
     for (struct box *c = b->first; c; c = c->next) n++;
     if (!n) return 0;
@@ -1824,9 +1824,9 @@ static void layout_box(struct box *b, struct bfc *bfc, int cb_x, int cb_w, int c
             struct web_font f;
             web_font(st, &f);
             int cy = y + b->border[CSS_TOP] + b->padding[CSS_TOP];
-            int line = (int)lroundf(f.ascent + f.descent);
-            b->baseline = strcmp(b->node->tag, "textarea") ? cy + (rh + (int)lroundf(f.ascent - f.descent)) / 2
-                                                          : cy + 4 + (int)lroundf(f.ascent);
+            int line = (int)wround(f.ascent + f.descent);
+            b->baseline = strcmp(b->node->tag, "textarea") ? cy + (rh + (int)wround(f.ascent - f.descent)) / 2
+                                                          : cy + 4 + (int)wround(f.ascent);
             (void)line;
             b->has_baseline = 1;
         }

@@ -177,6 +177,7 @@ JAVA_LIB_SRCS  := $(shell find java/lib -name '*.java')
 # .exe files, exlinux (compat/linux) Linux programs with their own Linux root.
 COMPAT_ROOT      := $(BUILD)/pkgbin/compat/root
 COMPAT_PKG_FILES := $(COMPAT_ROOT)/bin/exwin $(COMPAT_ROOT)/bin/exlinux
+include web/web.mk
 EXWIN_OBJS       := $(patsubst %,$(BUILD)/%.o,$(basename $(wildcard compat/win/*.c compat/win/*.S)))
 # the desktop: the UI toolkit library, the display server and the apps
 UI_SRCS       := $(wildcard ui/src/*.c ui/fonts/*.c)
@@ -333,7 +334,7 @@ $(BUILD)/pkgbin/%: $(BUILD)/pkgobj/%.o $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
-$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
+$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(WEB_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(ESP)/repo $(PACKAGES)
 
 # --- compat: exwin and exlinux, for the compat package ---
@@ -598,7 +599,7 @@ serve: server-repo
 
 # Just the packages, built into $(SERVE_REPO) without starting the server
 # (the Docker image is made from this).
-server-repo: $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES)
+server-repo: $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(WEB_PKG_FILES)
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(SERVE_REPO) --no-index $(PACKAGES)
 
 # The repository server as a Docker image (Dockerfile): the bundled packages

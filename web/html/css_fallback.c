@@ -2,10 +2,12 @@
 // (ui/src/css.c) is not in the tree: the default look of HTML elements that
 // a browser's user-agent style sheet gives, inheritance, and the common
 // presentational attributes (bgcolor, align, color, border, cellpadding,
-// cellspacing, width). Style sheets are read but not applied.
+// cellspacing, width), and the simplest style="" declarations (px lengths,
+// colours, display, float, position, flex). Style sheets are not applied.
 //
 // The Makefile builds this file only when ui/src/css.c does not exist.
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -163,6 +165,100 @@ static const void *table_of(const struct css_dom *dom, const void *el) {
     return 0;
 }
 
+// a length in px, %, em or a bare number; auto
+static int parse_len(const char *v, float em, struct css_len *out) {
+    while (*v == ' ') v++;
+    if (!strncmp(v, "auto", 4)) {
+        *out = autolen();
+        return 0;
+    }
+    char *end;
+    float n = strtof(v, &end);
+    if (end == v) return -1;
+    if (*end == '%') *out = pct(n);
+    else if (!strncmp(end, "em", 2) || !strncmp(end, "rem", 3)) *out = px(n * em);
+    else *out = px(n);
+    return 0;
+}
+
+static void apply_decl(struct css_style *s, const char *prop, const char *v) {
+    struct css_len l;
+    uint32_t c;
+    static const char *const sides[] = {"top", "right", "bottom", "left"};
+    if (!strcmp(prop, "color") && !css_parse_color(v, &c)) s->color = c;
+    else if ((!strcmp(prop, "background") || !strcmp(prop, "background-color")) && !css_parse_color(v, &c))
+        s->background_color = c;
+    else if (!strcmp(prop, "display")) {
+        static const struct { const char *n; int d; } d[] = {
+            {"none", CSS_DISPLAY_NONE}, {"block", CSS_DISPLAY_BLOCK}, {"inline-block", CSS_DISPLAY_INLINE_BLOCK},
+            {"inline-flex", CSS_DISPLAY_INLINE_FLEX}, {"inline", CSS_DISPLAY_INLINE}, {"flex", CSS_DISPLAY_FLEX},
+            {"table", CSS_DISPLAY_TABLE}, {"list-item", CSS_DISPLAY_LIST_ITEM}};
+        for (size_t i = 0; i < sizeof(d) / sizeof(d[0]); i++)
+            if (!strncmp(v, d[i].n, strlen(d[i].n))) {
+                s->display = (uint8_t)d[i].d;
+                break;
+            }
+    } else if (!strcmp(prop, "float")) s->float_ = !strcmp(v, "left") ? CSS_FLOAT_LEFT : !strcmp(v, "right") ? CSS_FLOAT_RIGHT : CSS_FLOAT_NONE;
+    else if (!strcmp(prop, "clear")) s->clear = !strcmp(v, "left") ? CSS_CLEAR_LEFT : !strcmp(v, "right") ? CSS_CLEAR_RIGHT : !strcmp(v, "both") ? CSS_CLEAR_BOTH : CSS_CLEAR_NONE;
+    else if (!strcmp(prop, "position"))
+        s->position = !strcmp(v, "relative") ? CSS_POS_RELATIVE : !strcmp(v, "absolute") ? CSS_POS_ABSOLUTE : !strcmp(v, "fixed") ? CSS_POS_FIXED : CSS_POS_STATIC;
+    else if (!strcmp(prop, "width") && !parse_len(v, s->font_size, &l)) s->width = l;
+    else if (!strcmp(prop, "height") && !parse_len(v, s->font_size, &l)) s->height = l;
+    else if (!strcmp(prop, "max-width") && !parse_len(v, s->font_size, &l)) s->max_width = l;
+    else if (!strcmp(prop, "font-size") && !parse_len(v, s->font_size, &l)) s->font_size = l.px;
+    else if (!strcmp(prop, "font-weight")) s->font_weight = !strcmp(v, "bold") ? 700 : !strcmp(v, "normal") ? 400 : (uint16_t)atoi(v);
+    else if (!strcmp(prop, "font-style")) s->italic = !strcmp(v, "italic");
+    else if (!strcmp(prop, "text-align")) s->text_align = !strcmp(v, "center") ? CSS_ALIGN_CENTER : !strcmp(v, "right") ? CSS_ALIGN_RIGHT : CSS_ALIGN_LEFT;
+    else if (!strcmp(prop, "flex")) s->flex_grow = strtof(v, 0);
+    else if (!strcmp(prop, "gap")) s->column_gap = s->row_gap = strtof(v, 0);
+    else if (!strcmp(prop, "border-radius")) s->border_radius = strtof(v, 0);
+    else if (!strcmp(prop, "justify-content")) s->justify_content = !strcmp(v, "center") ? CSS_FA_CENTER : !strcmp(v, "space-between") ? CSS_FA_SPACE_BETWEEN : CSS_FA_START;
+    else if (!strcmp(prop, "align-items")) s->align_items = !strcmp(v, "center") ? CSS_FA_CENTER : CSS_FA_STRETCH;
+    else if (!strcmp(prop, "border")) {
+        float w = strtof(v, 0);
+        const char *last = strrchr(v, ' ');
+        c = 0xFF000000u;
+        if (last) css_parse_color(last + 1, &c);
+        border(s, w > 0 ? w : 1, strstr(v, "dashed") ? CSS_BORDER_DASHED : strstr(v, "dotted") ? CSS_BORDER_DOTTED : CSS_BORDER_SOLID, c);
+    } else if (!strcmp(prop, "margin") || !strcmp(prop, "padding")) {
+        struct css_len *box = !strcmp(prop, "margin") ? s->margin : s->padding;
+        struct css_len vals[4];
+        int n = 0;
+        const char *p = v;
+        while (n < 4 && *p) {
+            if (parse_len(p, s->font_size, &vals[n])) break;
+            n++;
+            while (*p && *p != ' ') p++;
+            while (*p == ' ') p++;
+        }
+        if (n == 1) vals[1] = vals[2] = vals[3] = vals[0];
+        else if (n == 2) vals[2] = vals[0], vals[3] = vals[1];
+        else if (n == 3) vals[3] = vals[1];
+        if (n)
+            for (int i = 0; i < 4; i++) box[i] = vals[i];
+    } else {
+        for (int i = 0; i < 4; i++)
+            if (!strcmp(prop, sides[i]) && !parse_len(v, s->font_size, &l)) s->inset[i] = l;
+    }
+}
+
+static void apply_style_attr(struct css_style *s, const char *text) {
+    char buf[1024];
+    snprintf(buf, sizeof(buf), "%s", text);
+    for (char *decl = strtok(buf, ";"); decl; decl = strtok(0, ";")) {
+        char *colon = strchr(decl, ':');
+        if (!colon) continue;
+        *colon = 0;
+        char *prop = decl, *v = colon + 1;
+        while (*prop == ' ' || *prop == '\n') prop++;
+        for (char *e = prop + strlen(prop); e > prop && (e[-1] == ' ' || e[-1] == '\n');) *--e = 0;
+        while (*v == ' ') v++;
+        for (char *e = v + strlen(v); e > v && (e[-1] == ' ' || e[-1] == '\n');) *--e = 0;
+        for (char *c = prop; *c; c++) *c = (char)tolower((unsigned char)*c);
+        apply_decl(s, prop, v);
+    }
+}
+
 void css_compute(struct css_engine *css, const void *el, const struct css_style *parent, struct css_style *s) {
     const struct css_dom *dom = css->dom;
     const char *tag = dom->tag(el);
@@ -317,6 +413,7 @@ void css_compute(struct css_engine *css, const void *el, const struct css_style 
             for (int i = 0; i < 4; i++) s->padding[i] = px((float)atoi(v));
         if (dom->attr(el, "nowrap")) s->white_space = CSS_WS_NOWRAP;
     }
+    if ((v = dom->attr(el, "style"))) apply_style_attr(s, v);
     if (s->line_height <= 0 || !parent || s->font_size != parent->font_size) s->line_height = s->font_size * 1.2f;
     s->decorations = (parent ? parent->decorations : 0) | s->decoration;
 }

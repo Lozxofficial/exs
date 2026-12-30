@@ -9,6 +9,10 @@
 
 struct css_style;
 
+// rounding and max without libm's lroundf/fmaxf, which exs's libc lacks
+static inline long wround(float v) { return (long)(v < 0 ? v - 0.5f : v + 0.5f); }
+static inline float wmaxf(float a, float b) { return a > b ? a : b; }
+
 // --- fonts (font.c) -------------------------------------------------------------------
 
 struct web_font {

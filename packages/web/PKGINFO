@@ -1,0 +1,4 @@
+name: web
+version: 1.0
+description: Web Viewer: shows web pages and HTML files (htmlview on the desktop, html2text on the console)
+depends:

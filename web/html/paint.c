@@ -70,7 +70,7 @@ static uint32_t border_color(const struct css_style *st, int side) {
 
 static void paint_background_and_borders(struct painter *p, const struct css_style *st, int x, int y, int w, int h,
                                          const int *bw, int open_left, int open_right) {
-    int radius = (int)lroundf(st->border_radius);
+    int radius = (int)wround(st->border_radius);
     if (radius * 2 > w) radius = w / 2;
     if (radius * 2 > h) radius = h / 2;
     uint32_t bg = st->background_color;
@@ -139,8 +139,8 @@ static void draw_image(struct painter *p, const struct web_image *img, int x, in
                 }
                 c = out;
             } else {
-                int sx = MAXI(0, MINI((int)lroundf(fx), img->w - 1));
-                int sy = MAXI(0, MINI((int)lroundf(fy), img->h - 1));
+                int sx = MAXI(0, MINI((int)wround(fx), img->w - 1));
+                int sy = MAXI(0, MINI((int)wround(fy), img->h - 1));
                 c = img->px[sy * img->w + sx];
             }
             unsigned a = (c >> 24) * p->opacity / 255;
@@ -161,7 +161,7 @@ static void draw_label(struct painter *p, const struct css_style *st, const char
     if (nl) len = (int)(nl - text);
     float tw = web_text_width(&f, text, len);
     float tx = center ? (float)x + ((float)w - tw) / 2 : (float)x + 4;
-    int base = y + (h + (int)lroundf(f.ascent - f.descent)) / 2;
+    int base = y + (h + (int)wround(f.ascent - f.descent)) / 2;
     struct gfx_rect old = gfx_push_clip(p->g, x, y, w, h);
     web_draw_text(p->g, &f, tx, base, text, len, fade(p, color));
     gfx_set_clip(p->g, old);
@@ -225,8 +225,8 @@ static void paint_control(struct painter *p, struct box *b, int x, int y, int w,
             struct web_font f;
             web_font(st, &f);
             struct gfx_rect old = gfx_push_clip(p->g, x + 1, y + 1, w - 2, h - 2);
-            int lh = (int)lroundf(f.ascent + f.descent);
-            int base = y + 4 + (int)lroundf(f.ascent);
+            int lh = (int)wround(f.ascent + f.descent);
+            int base = y + 4 + (int)wround(f.ascent);
             for (const char *s = b->label; *s && base - lh < y + h;) {
                 const char *e = strchr(s, '\n');
                 int len = e ? (int)(e - s) : (int)strlen(s);
@@ -283,8 +283,8 @@ static void paint_marker(struct painter *p, struct box *b) {
     int cx = b->x + b->border[CSS_LEFT] + b->padding[CSS_LEFT];
     int base = b->baseline;
     if (st->list_style == CSS_LIST_DISC || st->list_style == CSS_LIST_CIRCLE || st->list_style == CSS_LIST_SQUARE) {
-        int r = MAXI(2, (int)lroundf(f.size * 0.17f));
-        int mx = cx - (int)lroundf(f.size * 0.75f), my = base - (int)lroundf(f.ascent * 0.38f);
+        int r = MAXI(2, (int)wround(f.size * 0.17f));
+        int mx = cx - (int)wround(f.size * 0.75f), my = base - (int)wround(f.ascent * 0.38f);
         if (st->list_style == CSS_LIST_SQUARE) gfx_fill(p->g, mx - r, my - r, 2 * r, 2 * r, color);
         else {
             gfx_circle_fill(p->g, mx, my, r, color);
@@ -331,11 +331,11 @@ static void paint_text(struct painter *p, struct frag *fr, const html_node *node
     if (node && node->type == HTML_TEXT && node->parent && node->parent->style)
         deco |= node->parent->style->decorations | node->parent->style->decoration;
     if (deco) {
-        int thick = MAXI(1, (int)lroundf(f.size / 15.0f));
-        int w = (int)lroundf(web_text_width(&f, fr->text, fr->len));
-        int ix = (int)lroundf(x);
-        if (deco & CSS_UNDERLINE) gfx_fill(p->g, ix, fr->baseline + MAXI(1, (int)lroundf(f.descent * 0.35f)), w, thick, color);
-        if (deco & CSS_LINE_THROUGH) gfx_fill(p->g, ix, fr->baseline - (int)lroundf(f.ascent * 0.32f), w, thick, color);
+        int thick = MAXI(1, (int)wround(f.size / 15.0f));
+        int w = (int)wround(web_text_width(&f, fr->text, fr->len));
+        int ix = (int)wround(x);
+        if (deco & CSS_UNDERLINE) gfx_fill(p->g, ix, fr->baseline + MAXI(1, (int)wround(f.descent * 0.35f)), w, thick, color);
+        if (deco & CSS_LINE_THROUGH) gfx_fill(p->g, ix, fr->baseline - (int)wround(f.ascent * 0.32f), w, thick, color);
         if (deco & CSS_OVERLINE) gfx_fill(p->g, ix, fr->y, w, thick, color);
     }
 }
@@ -348,10 +348,10 @@ static void paint_inline_content(struct painter *p, struct box *b) {
         int bw[4];
         for (int s = 0; s < 4; s++) {
             int st = fr->st->border[s].style;
-            bw[s] = st == CSS_BORDER_NONE || st == CSS_BORDER_HIDDEN ? 0 : (int)lroundf(fr->st->border[s].width);
+            bw[s] = st == CSS_BORDER_NONE || st == CSS_BORDER_HIDDEN ? 0 : (int)wround(fr->st->border[s].width);
         }
         if (!(fr->st->background_color >> 24) && !bw[0] && !bw[1] && !bw[2] && !bw[3]) continue;
-        paint_background_and_borders(p, fr->st, (int)lroundf(fr->x), fr->y, fr->w, fr->h, bw, fr->open_left,
+        paint_background_and_borders(p, fr->st, (int)wround(fr->x), fr->y, fr->w, fr->h, bw, fr->open_left,
                                      fr->open_right);
     }
     for (int i = 0; i < b->nfrags; i++) {

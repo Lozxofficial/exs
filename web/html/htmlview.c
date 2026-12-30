@@ -8,6 +8,7 @@
 // page source (Ctrl+U), scrolling with the wheel, the scroll bar and the keys
 // (arrows, Page Up/Down, Space, Home, End). No JavaScript.
 #include <exs/input.h>
+#include <exs_wire.h>
 #include <exsui.h>
 #include <stdio.h>
 #include <stdlib.h>

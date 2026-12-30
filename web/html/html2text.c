@@ -169,7 +169,8 @@ static char *flat_text(html_node *n) {
 static void table(html_node *t) {
     // rows of cells, each cell flattened to one line
     char ***rows = 0;
-    int *ncells = 0, nrows = 0, ncols = 0;
+    int *ncells = 0, nrows = 0, ncols = 0, header = 1;
+    int **spans = 0;
     for (html_node *n = t; n; n = html_next(n, t)) {
         if (n->type != HTML_ELEMENT || strcmp(n->tag, "tr")) continue;
         // only rows of this table, not of tables inside it
@@ -178,11 +179,17 @@ static void table(html_node *t) {
         if (owner != t) continue;
         rows = realloc(rows, sizeof(char **) * (size_t)(nrows + 1));
         ncells = realloc(ncells, sizeof(int) * (size_t)(nrows + 1));
+        spans = realloc(spans, sizeof(int *) * (size_t)(nrows + 1));
         rows[nrows] = 0;
+        spans[nrows] = 0;
         ncells[nrows] = 0;
         for (html_node *c = n->first_child; c; c = c->next) {
             if (c->type != HTML_ELEMENT || (strcmp(c->tag, "td") && strcmp(c->tag, "th"))) continue;
+            if (nrows == 0 && strcmp(c->tag, "th")) header = 0;
             rows[nrows] = realloc(rows[nrows], sizeof(char *) * (size_t)(ncells[nrows] + 1));
+            spans[nrows] = realloc(spans[nrows], sizeof(int) * (size_t)(ncells[nrows] + 1));
+            const char *cs = html_attr_get(c, "colspan");
+            spans[nrows][ncells[nrows]] = cs && atoi(cs) > 1 ? atoi(cs) : 1;
             rows[nrows][ncells[nrows]++] = flat_text(c);
         }
         if (ncells[nrows] > ncols) ncols = ncells[nrows];
@@ -191,6 +198,7 @@ static void table(html_node *t) {
     int *w = calloc((size_t)ncols + 1, sizeof(int));
     for (int r = 0; r < nrows; r++)
         for (int c = 0; c < ncells[r]; c++) {
+            if (spans[r][c] > 1) continue; // cells across columns don't set their width
             int k = cols(rows[r][c], (int)strlen(rows[r][c]));
             if (k > w[c]) w[c] = k;
         }
@@ -221,23 +229,20 @@ static void table(html_node *t) {
             newline();
         }
         // a line under a header row
-        if (r == 0 && nrows > 1 && total <= width + 3) {
-            html_node *first = 0;
-            for (html_node *n = t; n && !first; n = html_next(n, t))
-                if (n->type == HTML_ELEMENT && (!strcmp(n->tag, "th") || !strcmp(n->tag, "td"))) first = n;
-            if (first && !strcmp(first->tag, "th")) {
-                start_line();
-                for (int i = indent; i < total - 3 && line_len < (int)sizeof(line) - 2; i++) line[line_len++] = '-';
-                blank_lines = 0;
-                flush_line();
-            }
+        if (r == 0 && nrows > 1 && header && total <= width + 3) {
+            start_line();
+            for (int i = indent; i < total - 3 && line_len < (int)sizeof(line) - 2; i++) line[line_len++] = '-';
+            blank_lines = 0;
+            flush_line();
         }
     }
     for (int r = 0; r < nrows; r++) {
         for (int c = 0; c < ncells[r]; c++) free(rows[r][c]);
         free(rows[r]);
+        free(spans[r]);
     }
     free(rows);
+    free(spans);
     free(ncells);
     free(w);
 }
@@ -255,7 +260,7 @@ static void list_item(html_node *li, int list_depth) {
         if (v) k = atoi(v);
         snprintf(mark, sizeof(mark), "%d. ", k);
     } else {
-        snprintf(mark, sizeof(mark), "%s ", list_depth % 2 ? "-" : "*");
+        snprintf(mark, sizeof(mark), "%s ", list_depth % 2 ? "*" : "-");
     }
     newline();
     free(prefix);
@@ -314,6 +319,25 @@ static void element(html_node *n, int pre, int list_depth) {
         else
             snprintf(b, sizeof(b), "[%s]", v ? v : "________");
         text(b, 0);
+        return;
+    }
+    if (!strcmp(tag, "select")) {
+        html_node *chosen = 0;
+        for (html_node *o = n; o; o = html_next(o, n))
+            if (o->type == HTML_ELEMENT && !strcmp(o->tag, "option") && (!chosen || html_attr_get(o, "selected")))
+                chosen = o;
+        char *t = chosen ? flat_text(chosen) : strcpy(malloc(1), "");
+        char *b = malloc(strlen(t) + 8);
+        sprintf(b, "[%s v]", t);
+        text(b, 0);
+        free(b);
+        free(t);
+        return;
+    }
+    if (!strcmp(tag, "textarea")) {
+        newline();
+        walk(n, 1, list_depth);
+        newline();
         return;
     }
     if (!strcmp(tag, "table")) {
