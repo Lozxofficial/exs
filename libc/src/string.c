@@ -6,11 +6,30 @@
 #include <string.h>
 #include <strings.h>
 
+#if defined(__aarch64__)
+// (8 bytes at a time when both pointers line up; ARM has no string instructions)
+void *memcpy(void *restrict d, const void *restrict s, size_t n) {
+    unsigned char *dp = d;
+    const unsigned char *sp = s;
+    if (!(((uintptr_t)dp ^ (uintptr_t)sp) & 7)) {
+        while (n && ((uintptr_t)dp & 7)) *dp++ = *sp++, n--;
+        for (; n >= 32; n -= 32, dp += 32, sp += 32) {
+            uint64_t a = ((const uint64_t *)sp)[0], b = ((const uint64_t *)sp)[1];
+            uint64_t c = ((const uint64_t *)sp)[2], e = ((const uint64_t *)sp)[3];
+            ((uint64_t *)dp)[0] = a, ((uint64_t *)dp)[1] = b, ((uint64_t *)dp)[2] = c, ((uint64_t *)dp)[3] = e;
+        }
+        for (; n >= 8; n -= 8, dp += 8, sp += 8) *(uint64_t *)dp = *(const uint64_t *)sp;
+    }
+    while (n--) *dp++ = *sp++;
+    return d;
+}
+#else
 void *memcpy(void *restrict d, const void *restrict s, size_t n) {
     void *ret = d;
     __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory");
     return ret;
 }
+#endif
 
 void *memmove(void *d, const void *s, size_t n) {
     unsigned char *dp = d;
@@ -21,11 +40,22 @@ void *memmove(void *d, const void *s, size_t n) {
     return d;
 }
 
+#if defined(__aarch64__)
+void *memset(void *d, int c, size_t n) {
+    unsigned char *p = d;
+    while (n && ((uintptr_t)p & 7)) *p++ = (unsigned char)c, n--;
+    uint64_t v = (unsigned char)c * 0x0101010101010101ULL;
+    for (; n >= 8; n -= 8, p += 8) *(uint64_t *)p = v;
+    while (n--) *p++ = (unsigned char)c;
+    return d;
+}
+#else
 void *memset(void *d, int c, size_t n) {
     void *ret = d;
     __asm__ volatile("rep stosb" : "+D"(d), "+c"(n) : "a"(c) : "memory");
     return ret;
 }
+#endif
 
 int memcmp(const void *a, const void *b, size_t n) {
     const unsigned char *x = a, *y = b;
