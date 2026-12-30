@@ -5,6 +5,7 @@
 #include "lib/errno.h"
 #include "lib/spinlock.h"
 #include "mm/mm.h"
+#include "arch.h"
 
 // HBA registers
 #define HBA_CAP 0x00
@@ -21,9 +22,12 @@
 #define PX_TFD 0x20
 #define PX_SIG 0x24
 #define PX_SSTS 0x28
+#define PX_SCTL 0x2C
 #define PX_SERR 0x30
 #define PX_CI 0x38
 #define CMD_ST (1u << 0)
+#define CMD_SUD (1u << 1)
+#define CMD_POD (1u << 2)
 #define CMD_FRE (1u << 4)
 #define CMD_FR (1u << 14)
 #define CMD_CR (1u << 15)
@@ -165,11 +169,24 @@ static int ahci_flush(struct blockdev *bd, int stop) {
     return err;
 }
 
+// Brings a port's link up when the firmware left it down (AAVMF on ARM has no
+// AHCI driver, so nothing has touched the ports): power and spin the device up,
+// then a COMRESET, and wait up to 100 ms for the link.
+static void link_up(struct ahci_port *p) {
+    wr(p, PX_CMD, rd(p, PX_CMD) | CMD_SUD | CMD_POD);
+    wr(p, PX_SCTL, (rd(p, PX_SCTL) & ~0xFu) | 1);
+    pit_wait_us(1000);
+    wr(p, PX_SCTL, rd(p, PX_SCTL) & ~0xFu);
+    for (int i = 0; i < 100 && (rd(p, PX_SSTS) & 0xF) != 3; i++) pit_wait_us(1000);
+    wr(p, PX_SERR, 0xFFFFFFFF);
+}
+
 static void init_port(volatile uint8_t *abar, int n) {
     struct ahci_port *p = kzalloc(sizeof(*p));
     if (!p) return;
     p->regs = abar + 0x100 + n * 0x80;
-    if ((rd(p, PX_SSTS) & 0xF) != 3 || rd(p, PX_SIG) != SIG_ATA) { // no device, or not a disk (ATAPI...)
+    if ((rd(p, PX_SSTS) & 0xF) != 3) link_up(p);
+    if ((rd(p, PX_SSTS) & 0xF) != 3) { // no device
         kfree(p);
         return;
     }
@@ -179,6 +196,8 @@ static void init_port(volatile uint8_t *abar, int n) {
     uint64_t page = pmm_alloc();
     p->bounce_phys = pmm_alloc_contig(MAX_SECTORS * 512 / PAGE_SIZE);
     if (!page || !p->bounce_phys) {
+        if (page) pmm_free(page);
+        if (p->bounce_phys) pmm_free_contig(p->bounce_phys, MAX_SECTORS * 512 / PAGE_SIZE);
         kfree(p);
         return;
     }
@@ -190,6 +209,17 @@ static void init_port(volatile uint8_t *abar, int n) {
     wr(p, PX_FB, page + 1024), wr(p, PX_FB + 4, (page + 1024) >> 32);
     wr(p, PX_SERR, 0xFFFFFFFF);
     wr(p, PX_IE, 0); // polled
+    // the device's signature arrives in its first register FIS, which a port
+    // that nobody started yet only takes once FIS receive is on
+    wr(p, PX_CMD, rd(p, PX_CMD) | CMD_FRE);
+    for (int i = 0; i < 100 && ((rd(p, PX_TFD) & TFD_BSY) || rd(p, PX_SIG) == 0xFFFFFFFF); i++) pit_wait_us(1000);
+    if (rd(p, PX_SIG) != SIG_ATA) { // not a disk (ATAPI...)
+        port_stop(p);
+        pmm_free(page);
+        pmm_free_contig(p->bounce_phys, MAX_SECTORS * 512 / PAGE_SIZE);
+        kfree(p);
+        return;
+    }
     port_start(p);
 
     if (issue(p, ATA_IDENTIFY, 0, 0, 512, false)) {

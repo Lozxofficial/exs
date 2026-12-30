@@ -1,4 +1,4 @@
-// Signals, as Linux x86_64 has them: handlers installed with rt_sigaction run
+// Signals, as Linux has them (x86_64 and, with its own frame, aarch64): handlers installed with rt_sigaction run
 // on the user stack (or the sigaltstack) in a frame laid out like Linux's
 // rt_sigframe, so unmodified Linux programs and their libc's sa_restorer
 // (which calls rt_sigreturn) work. Default actions: terminate, ignore, or for
@@ -135,6 +135,113 @@ bool signal_interrupts(void) {
 
 // --- the signal frame -------------------------------------------------------------
 
+struct siginfo_k {
+    int32_t signo, errno_, code, _pad;
+    union {
+        struct {
+            int32_t pid, uid;
+        } kill;
+        struct {
+            uint64_t addr;
+        } fault;
+        uint8_t pad[112];
+    };
+};
+
+_Static_assert(sizeof(struct siginfo_k) == 128, "siginfo layout");
+
+static bool on_altstack(struct thread *t, uint64_t sp) {
+    return t->altstack_size && sp > t->altstack_sp && sp <= t->altstack_sp + t->altstack_size;
+}
+
+#if defined(__aarch64__)
+// The frame as Linux on 64-bit ARM lays it out: siginfo, then a ucontext
+// whose mcontext holds x0-x30, sp, pc and pstate, followed by records in
+// __reserved (here the FP/SIMD one and the terminating zero record). The
+// handler is entered with x30 = sa_restorer, which calls rt_sigreturn with
+// sp back at the frame.
+struct stack_k {
+    uint64_t sp;
+    int32_t flags, _pad;
+    uint64_t size;
+};
+
+struct sigcontext_k {
+    uint64_t fault_address;
+    uint64_t regs[31];
+    uint64_t sp, pc, pstate;
+    uint8_t reserved[4096] __attribute__((aligned(16)));
+};
+
+#define FPSIMD_MAGIC 0x46508001
+struct fpsimd_context_k {
+    uint32_t magic, size;
+    uint32_t fpsr, fpcr;
+    __uint128_t vregs[32];
+};
+
+struct ucontext_k {
+    uint64_t flags;
+    uint64_t link;
+    struct stack_k stack;
+    uint64_t sigmask;
+    uint8_t _unused[1024 / 8 - 8]; // Linux leaves room for a 1024-bit mask
+    struct sigcontext_k mcontext __attribute__((aligned(16)));
+};
+
+struct rt_sigframe {
+    struct siginfo_k info;
+    struct ucontext_k uc;
+};
+
+_Static_assert(__builtin_offsetof(struct ucontext_k, mcontext) == 176, "ucontext layout");
+_Static_assert(sizeof(struct fpsimd_context_k) == 528, "fpsimd_context layout");
+
+static bool setup_frame(struct int_frame *f, int sig, const struct sigaction_k *sa, const struct siginfo_k *info,
+                        uint64_t old_mask) {
+    struct thread *t = thread_current();
+    uint64_t sp = f->sp;
+    if ((sa->flags & SA_ONSTACK) && t->altstack_size && !on_altstack(t, sp)) sp = t->altstack_sp + t->altstack_size;
+    uint64_t frame = (sp - sizeof(struct rt_sigframe)) & ~15ULL;
+
+    static struct rt_sigframe fr; // 4.6 KiB: too big for the kernel stack (interrupts are off here)
+    memset(&fr, 0, sizeof(fr));
+    fr.info = *info;
+    fr.uc.stack.sp = t->altstack_sp;
+    fr.uc.stack.size = t->altstack_size;
+    fr.uc.stack.flags = !t->altstack_size ? SS_DISABLE : on_altstack(t, f->sp) ? SS_ONSTACK : 0;
+    fr.uc.sigmask = old_mask;
+    struct sigcontext_k *c = &fr.uc.mcontext;
+    memcpy(c->regs, f->x, sizeof(c->regs));
+    c->sp = f->sp, c->pc = f->pc, c->pstate = f->pstate;
+    c->fault_address = info->signo == SIGSEGV || info->signo == SIGBUS ? info->fault.addr : 0;
+    struct fpsimd_context_k *fp = (struct fpsimd_context_k *)c->reserved;
+    uint8_t live[FPU_STATE_SIZE] __attribute__((aligned(16)));
+    fpu_save(live);
+    fp->magic = FPSIMD_MAGIC;
+    fp->size = sizeof(*fp);
+    memcpy(fp->vregs, live, sizeof(fp->vregs));
+    memcpy(&fp->fpsr, live + 512, 4);
+    memcpy(&fp->fpcr, live + 520, 4);
+    // (the zero record after it ends the list: fr is zeroed)
+
+    if (copy_to_user((void *)frame, &fr, sizeof(fr))) return false;
+
+    f->sp = frame;
+    f->pc = sa->handler;
+    f->x[0] = sig;
+    f->x[1] = frame + __builtin_offsetof(struct rt_sigframe, info);
+    f->x[2] = frame + __builtin_offsetof(struct rt_sigframe, uc);
+    f->x[29] = frame; // a frame record for unwinders
+    f->x[30] = sa->restorer;
+    f->pstate = PSTATE_EL0;
+    // The handler starts with a clean FPU (default FPCR).
+    fpu_init_state(t->fpu);
+    fpu_restore(t->fpu);
+    return true;
+}
+
+#else
 struct sigcontext_k {
     uint64_t r8, r9, r10, r11, r12, r13, r14, r15;
     uint64_t rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp, rip, eflags;
@@ -158,19 +265,6 @@ struct ucontext_k {
     uint64_t sigmask;
 };
 
-struct siginfo_k {
-    int32_t signo, errno_, code, _pad;
-    union {
-        struct {
-            int32_t pid, uid;
-        } kill;
-        struct {
-            uint64_t addr;
-        } fault;
-        uint8_t pad[112];
-    };
-};
-
 struct rt_sigframe {
     uint64_t pretcode; // the handler "returns" into sa_restorer
     struct ucontext_k uc;
@@ -179,11 +273,6 @@ struct rt_sigframe {
 
 _Static_assert(sizeof(struct sigcontext_k) == 256, "sigcontext layout");
 _Static_assert(sizeof(struct ucontext_k) == 304, "ucontext layout");
-_Static_assert(sizeof(struct siginfo_k) == 128, "siginfo layout");
-
-static bool on_altstack(struct thread *t, uint64_t sp) {
-    return t->altstack_size && sp > t->altstack_sp && sp <= t->altstack_sp + t->altstack_size;
-}
 
 // Builds the frame for `sig` and points f at the handler. False if the user
 // stack can't take it (the process is then killed with SIGSEGV).
@@ -199,7 +288,7 @@ static bool setup_frame(struct int_frame *f, int sig, const struct sigaction_k *
     uint64_t frame = ((fp - sizeof(struct rt_sigframe)) & ~15ULL) - 8; // as after a call: rsp+8 is 16-aligned
 
     uint8_t fpu[512] __attribute__((aligned(16)));
-    __asm__ volatile("fxsave %0" : "=m"(fpu));
+    fpu_save(fpu);
 
     struct rt_sigframe fr = {0};
     fr.pretcode = sa->restorer;
@@ -234,9 +323,11 @@ static bool setup_frame(struct int_frame *f, int sig, const struct sigaction_k *
     f->ss = SEL_UDATA;
     // The handler starts with a clean FPU (default MXCSR and control word).
     fpu_init_state(t->fpu);
-    __asm__ volatile("fxrstor %0" ::"m"(t->fpu));
+    fpu_restore(t->fpu);
     return true;
 }
+
+#endif
 
 static bool restartable(int64_t nr) {
     switch (nr) {
@@ -258,7 +349,7 @@ static bool restartable(int64_t nr) {
 void signal_deliver(struct int_frame *f, int64_t nr) {
     struct thread *t = thread_current();
     struct process *p = t->proc;
-    if (!p || !(f->cs & 3)) return;
+    if (!p || !FRAME_IS_USER(f)) return;
     uint64_t fl = irq_save();
     for (;;) {
         uint64_t d = deliverable(t);
@@ -293,10 +384,8 @@ void signal_deliver(struct int_frame *f, int64_t nr) {
         }
 
         // A system call cut short by this signal: restart it or let it fail with EINTR.
-        if (nr >= 0 && (int64_t)f->rax == -EINTR && (sa->flags & SA_RESTART) && restartable(nr)) {
-            f->rax = nr;
-            f->rip -= 2; // back onto the SYSCALL instruction
-        }
+        if (nr >= 0 && (int64_t)FRAME_RET(f) == -EINTR && (sa->flags & SA_RESTART) && restartable(nr))
+            frame_restart_syscall(f, nr); // back onto the system call instruction
         uint64_t old_mask = t->sig_restore_mask ? t->sig_saved_mask : t->sig_mask;
         t->sig_restore_mask = false;
         struct sigaction_k act = *sa;
@@ -389,6 +478,38 @@ int64_t sys_rt_sigprocmask(int how, const uint64_t *uset, uint64_t *uold, uint64
     return 0;
 }
 
+#if defined(__aarch64__)
+int64_t sys_rt_sigreturn(struct int_frame *f) {
+    struct thread *t = thread_current();
+    static struct rt_sigframe fr; // (see setup_frame)
+    uint64_t fl = irq_save();
+    if (copy_from_user(&fr, (void *)f->sp, sizeof(fr))) {
+        irq_restore(fl);
+        proc_fault(f, "bad signal frame");
+    }
+    struct sigcontext_k *c = &fr.uc.mcontext;
+    if (c->pc >= USER_TOP || (c->pstate & PSTATE_MODE_MASK)) {
+        irq_restore(fl);
+        proc_fault(f, "bad signal frame");
+    }
+    memcpy(f->x, c->regs, sizeof(c->regs));
+    f->sp = c->sp, f->pc = c->pc;
+    // only the condition flags are the program's to change
+    f->pstate = (c->pstate & 0xF0000000ULL) | PSTATE_EL0;
+    struct fpsimd_context_k *fp = (struct fpsimd_context_k *)c->reserved;
+    if (fp->magic == FPSIMD_MAGIC && fp->size == sizeof(*fp)) {
+        memcpy(t->fpu, fp->vregs, sizeof(fp->vregs));
+        uint64_t fpsr = fp->fpsr, fpcr = fp->fpcr;
+        memcpy(t->fpu + 512, &fpsr, 8);
+        memcpy(t->fpu + 520, &fpcr, 8);
+        fpu_restore(t->fpu);
+    }
+    t->sig_mask = fr.uc.sigmask & ~UNBLOCKABLE;
+    irq_restore(fl);
+    return c->regs[0]; // syscall_dispatch puts it back in x0
+}
+
+#else
 int64_t sys_rt_sigreturn(struct int_frame *f) {
     struct thread *t = thread_current();
     uint64_t frame = f->rsp - 8; // the handler's `ret` popped pretcode
@@ -411,11 +532,13 @@ int64_t sys_rt_sigreturn(struct int_frame *f) {
         uint32_t *mxcsr = (uint32_t *)(fpu + 24);
         *mxcsr &= 0xFFFF; // reserved MXCSR bits would make FXRSTOR fault in the kernel
         memcpy(t->fpu, fpu, sizeof(fpu));
-        __asm__ volatile("fxrstor %0" ::"m"(t->fpu));
+        fpu_restore(t->fpu);
     }
     t->sig_mask = fr.uc.sigmask & ~UNBLOCKABLE;
     return c->rax; // syscall_dispatch puts it back in rax
 }
+
+#endif
 
 int64_t sys_rt_sigsuspend(const uint64_t *umask, uint64_t size) {
     if (size != 8) return -EINVAL;

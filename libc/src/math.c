@@ -1,5 +1,6 @@
 // <math.h> on top of the x87 unit, which has instructions for the hard
-// parts (sin, cos, log2, 2^x, atan, remainders) in 80-bit precision.
+// parts (sin, cos, log2, 2^x, atan, remainders) in 80-bit precision. On ARM
+// those parts are in aarch64/math.c instead.
 #include <math.h>
 #include <stdint.h>
 
@@ -19,11 +20,13 @@ static inline double from_bits(uint64_t u) {
 }
 
 double fabs(double x) { return from_bits(bits(x) & ~(1ULL << 63)); }
+#if !defined(__aarch64__) // (ARM: aarch64/math.c)
 double sqrt(double x) {
     double r;
     __asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));
     return r;
 }
+#endif
 
 double trunc(double x) {
     int e = (int)((bits(x) >> 52) & 0x7FF) - 1023;
@@ -47,6 +50,7 @@ double modf(double x, double *ip) {
     return isinf(x) ? from_bits(bits(x) & (1ULL << 63)) : x - t;
 }
 
+#if !defined(__aarch64__) // (ARM: aarch64/math.c)
 double fmod(double x, double y) {
     long double a = x, b = y;
     __asm__("1: fprem\n\t"
@@ -65,6 +69,7 @@ double ldexp(double x, int e) {
     __asm__("fscale" : "+t"(r) : "u"(n));
     return (double)r;
 }
+#endif
 
 double frexp(double x, int *e) {
     if (x == 0 || isnan(x) || isinf(x)) {
@@ -81,6 +86,7 @@ double frexp(double x, int *e) {
     return from_bits((bits(x) & ~(0x7FFULL << 52)) | (1022ULL << 52));
 }
 
+#if !defined(__aarch64__) // (ARM: aarch64/math.c)
 // log2(x) * y in one instruction
 static long double fyl2x(long double x, long double y) {
     long double r;
@@ -157,14 +163,17 @@ double cos(double x) {
     __asm__("fcos" : "+t"(r));
     return (double)r;
 }
+#endif
 double tan(double x) { return sin(x) / cos(x); }
 
+#if !defined(__aarch64__) // (ARM: aarch64/math.c)
 double atan2(double y, double x) {
     long double r;
     __asm__("fpatan" : "=t"(r) : "0"((long double)x), "u"((long double)y) : "st(1)");
     return (double)r;
 }
 double atan(double x) { return atan2(x, 1.0); }
+#endif
 double asin(double x) {
     if (x < -1 || x > 1) return NAN;
     return atan2(x, sqrt((1 - x) * (1 + x)));
@@ -173,17 +182,21 @@ double acos(double x) {
     if (x < -1 || x > 1) return NAN;
     return atan2(sqrt((1 - x) * (1 + x)), x);
 }
+#if !defined(__aarch64__) // (ARM: aarch64/math.c)
 double hypot(double x, double y) {
     long double a = x, b = y;
     return (double)sqrt((double)(a * a + b * b));
 }
+#endif
 
 float fabsf(float x) { return (float)fabs(x); }
+#if !defined(__aarch64__) // (ARM: aarch64/math.c)
 float sqrtf(float x) {
     float r;
     __asm__("sqrtss %1, %0" : "=x"(r) : "x"(x));
     return r;
 }
+#endif
 float floorf(float x) { return (float)floor(x); }
 float ceilf(float x) { return (float)ceil(x); }
 float sinf(float x) { return (float)sin(x); }

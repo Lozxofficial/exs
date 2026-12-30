@@ -60,9 +60,15 @@ static double now(void) {
 }
 
 static uint64_t rdtsc(void) {
+#if defined(__aarch64__)
+    uint64_t v;
+    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(v));
+    return v;
+#else
     uint32_t lo, hi;
     __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
     return ((uint64_t)hi << 32) | lo;
+#endif
 }
 
 static uint64_t xorshift(uint64_t *s) {
@@ -260,9 +266,13 @@ static double core_mhz_best(void) {
 // Inside a virtual machine (CPUID's hypervisor bit) the TSC and the speed of
 // the add chain have little to do with the real clock, so it is not shown.
 static int in_vm(void) {
+#if defined(__aarch64__)
+    return 1; // the generic timer runs at a fixed rate, not the CPU clock
+#else
     uint32_t a, b, c, d;
     __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
     return (c >> 31) & 1;
+#endif
 }
 
 static void measure_tsc(void) {
