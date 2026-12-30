@@ -35,6 +35,11 @@ static Proto *compile_source(const char *src, size_t len, const char *file, cons
     const char *saved = cur_file;
     cur_file = file;
     Node *prog = parse_program(&P);
+    // syntax trees stay: compiled code points into their strings
+    static Node **trees;
+    static size_t ntrees;
+    trees = xrealloc(trees, (ntrees + 1) * sizeof(Node *));
+    trees[ntrees++] = prog;
     cur_file = file;
     Proto *p = outer ? compile_sub(outer, prog, "(eval)", P.pkg, true, 1) : compile_program(prog, intern(pkg), want_value);
     cur_file = saved;
@@ -168,10 +173,16 @@ int main(int argc, char **argv) {
                        "Perl may be copied only under the terms of either the Artistic License or the\n"
                        "GNU General Public License.\n\n",
                        PERL_VERSION);
+                free(code.p);
+                free(incdirs);
+                free(pre.p);
                 return 0;
             case 'h': usage(); break;
             default:
                 fprintf(stderr, "Unrecognized switch: -%c  (-h will show valid options).\n", c);
+                free(code.p);
+                free(incdirs);
+                free(pre.p);
                 return 29;
             }
         }
@@ -196,6 +207,8 @@ int main(int argc, char **argv) {
             src = read_file(script, &len);
             if (!src) {
                 fprintf(stderr, "Can't open perl script \"%s\": %s\n", script, strerror(errno));
+                free(incdirs);
+                free(pre.p);
                 return 2;
             }
         }
@@ -208,6 +221,7 @@ int main(int argc, char **argv) {
         av_unshift(inc_av, items, nincdirs);
         free(items);
     }
+    free(incdirs);
     // -n / -p wrap the program in a loop over the input lines
     if (loop_n || loop_p || opt_l || pre.len) {
         Buf w = {0};
