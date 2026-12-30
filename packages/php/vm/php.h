@@ -16,6 +16,7 @@
 #include <string.h>
 #include <strings.h>
 #include <setjmp.h>
+#include <ctype.h>
 
 #define PHP_VERSION_STR "8.3.0"
 

@@ -3280,7 +3280,11 @@ static void run_shutdown(VM *vm) {
 int vm_run_main(VM *vm, Func *main) {
     vm->main = main;
     Value *locals = vm->sp;
-    for (int i = 0; i < main->nlocals; i++) PUSH(v_undef());
+    for (int i = 0; i < main->nlocals; i++) {
+        // predefined globals ($argv, $argc, $_SERVER) move into the script's own slots
+        Value *g = arr_get_str(vm->globals_extra, main->local_names[i]);
+        PUSH(g ? copy_val(*g) : v_undef());
+    }
     Frame fr = {0};
     fr.fn = main;
     fr.locals = locals;

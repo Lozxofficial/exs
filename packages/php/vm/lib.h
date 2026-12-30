@@ -2,6 +2,7 @@
 #ifndef EXS_PHP_LIB_H
 #define EXS_PHP_LIB_H
 #include "php.h"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 
 #define NATIVE(name) static Value name(VM *vm, int argc, Value *argv)
 #define ARG(i) ((i) < argc ? deref(argv[i]) : v_null())
