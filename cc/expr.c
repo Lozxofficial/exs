@@ -844,6 +844,7 @@ static Node *builtin(Token **rest, Token *tok) {
         add_type(ap);
         Node *node = new_unary(ND_VA_ARG, ap, start);
         node->ty = pointer_to(ty);
+        if (ty->kind == TY_STRUCT || ty->kind == TY_UNION) node->var = new_anon_lvar(ty);
         return new_unary(ND_DEREF, node, start);
     }
     if (equal(tok, "__builtin_offsetof")) {

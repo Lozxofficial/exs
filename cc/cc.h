@@ -296,6 +296,7 @@ typedef struct {
     char *constraint; // without the leading '=' or '+'
     bool is_rw;       // '+': read and written
     Node *expr;       // an lvalue for outputs
+    Obj *tmp;         // 16 bytes of frame: the operand's address and value
 } AsmOperand;
 
 typedef struct AsmStmt {
@@ -310,6 +311,9 @@ typedef struct AsmStmt {
 Node *new_cast(Node *expr, Type *ty);
 int64_t const_expr(Token **rest, Token *tok);
 Obj *parse(Token *tok);
+int64_t eval(Node *node);
+bool is_const_expr(Node *node);
+extern StringArray toplevel_asm;
 
 // builtins handled by the code generator
 enum {

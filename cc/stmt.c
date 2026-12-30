@@ -193,6 +193,7 @@ static AsmOperand *asm_operands(Token **rest, Token *tok, int *n, bool output) {
         while (*c == '&' || *c == '%') c++;
         op->constraint = c;
         op->expr = e;
+        op->tmp = new_anon_lvar(array_of(ty_long, 2));
     }
     *rest = tok;
     return ops;
@@ -462,6 +463,9 @@ void parse_function_body(Obj *fn, Token *tok, Token **rest) {
     locals = NULL;
     enter_scope();
     create_param_lvars(ty->params);
+    // a big struct comes back through a hidden pointer, passed like a first argument
+    Type *rt = ty->return_ty;
+    if ((rt->kind == TY_STRUCT || rt->kind == TY_UNION) && rt->size > 16) new_anon_lvar(pointer_to(rt));
     fn->params = locals;
     if (ty->is_variadic) fn->va_area = new_lvar("__va_area__", array_of(ty_char, 176));
     fn->alloca_bottom = new_lvar("__alloca_size__", pointer_to(ty_char));
