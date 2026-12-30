@@ -614,6 +614,16 @@ test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) 
 test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
 	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
 
+# The boot test on 64-bit ARM (QEMU virt, AAVMF): one boot running the check
+# groups that don't depend on the x86 desktop layout (the ARM firmware's screen
+# is 800x600, the desktop checks click at 1280x800 positions) or on x86
+# programs (compat, linux). Fresh test disks each time: some checks count files.
+ARM_TEST_GROUPS := basics,history,libc_and_shell,commands,lsblk,disk_clone,config,ipc,threads,packages,disk_recover,robustness,interrupt,nano,stress,network_tools,ide
+.PHONY: test-arm
+test-arm:
+	rm -f build/aarch64/disks/nvme.img build/aarch64/disks/sata.img
+	$(MAKE) ARCH=aarch64 test-only GROUPS=$(ARM_TEST_GROUPS)
+
 # One boot running only the named check groups: make test-only GROUPS=ipc
 # (TEST_KEYS: the keys it holds while exs starts, Ctrl for the text console)
 TEST_KEYS ?= ctrl

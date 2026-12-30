@@ -74,7 +74,11 @@ int fwcfg_read_file(const char *name, char *buf, uint32_t max) {
 
 // --- what ARM boards don't have, or exs doesn't drive there yet --------------------
 
-int sensors_report(char *buf, int size) { return snprintf(buf, size, "no sensors on this CPU yet\n"); }
+// No temperature source on ARM yet (that is SoC-specific: SCMI or a vendor's
+// thermal block), so only the processor count, in the x86 format.
+int sensors_report(char *buf, int size) {
+    return snprintf(buf, size, "source: none\ncpus: %d\n", acpi.ncpus > 0 ? acpi.ncpus : 1);
+}
 
 void keyboard_init(void) {}    // no PS/2 controller: keyboards are on USB
 void ps2_mouse_init(void) {}

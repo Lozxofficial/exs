@@ -458,7 +458,7 @@ ROBUSTNESS = [
     ("pkg list\n", "hexdump", "the package database is intact after the refusals"),
     # The built-in apps in /apps (HLR-APPS): every way of changing or removing
     # them is refused, and they are still there afterwards.
-    ("ls /apps && test ! -f /bin/files && echo only in /apps\n", "terminal\nonly in /apps\n",
+    ("ls /apps && test -f /apps/terminal && test ! -f /bin/files && echo only in /apps\n", "\nonly in /apps\n",
      "the built-in apps are in /apps"),
     ("rm /apps/files\n", "rm: /apps/files: Operation not permitted", "a built-in app can't be removed"),
     ("rm -rf /apps 2> /dev/null; mv /apps /gone\n", "mv: /apps: Operation not permitted", None),
