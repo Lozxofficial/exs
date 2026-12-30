@@ -386,6 +386,7 @@ static void cast(Type *from, Type *to) {
 // Is the eightbyte [lo, hi) of ty made only of floating-point fields?
 static bool has_flonum(Type *ty, int lo, int hi, int offset) {
     if (ty->kind == TY_STRUCT || ty->kind == TY_UNION) {
+        if (!ty->members && ty->size > 0) return false; // an empty C++ class: one byte, an integer
         for (Member *mem = ty->members; mem; mem = mem->next)
             if (!has_flonum(mem->ty, lo, hi, offset + mem->offset)) return false;
         return true;

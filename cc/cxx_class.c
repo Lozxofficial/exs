@@ -15,6 +15,7 @@ Token *synth_ident(const char *s, Token *pos) {
     return t;
 }
 
+bool is_ctor_name(Class *cls, Token *tok);
 static bool tok_is(Token *tok, const char *s) { return tok->len == (int)strlen(s) && !memcmp(tok->loc, s, tok->len); }
 
 // --- lookup ---
@@ -149,6 +150,8 @@ Type *cxx_type_name(Token **rest, Token *tok) {
     VarScope *vs = sc ? lookup_in(sc, tok) : cxx_find_var(tok);
     if (!vs) return NULL;
     if (vs->tmpl && vs->tmpl->is_class && equal(tok->next, "<")) return instantiate_class(vs->tmpl, rest, tok->next);
+    if (vs->type_def && equal(tok->next, "<") && vs->type_def->cls && vs->type_def->cls->tmpl)
+        return instantiate_class(vs->type_def->cls->tmpl, rest, tok->next);
     if (vs->type_def) {
         *rest = tok->next;
         return vs->type_def;
@@ -169,7 +172,7 @@ bool cxx_is_type_start(Token *tok) {
     if (t->kind != TK_IDENT) return false;
     VarScope *vs = sc ? lookup_in(sc, t) : cxx_find_var(t);
     if (!vs) return false;
-    if (vs->type_def) return true;
+    if (vs->type_def) return !(vs->var && vs->var->is_function && !vs->var->is_ctor) && !(vs->var && !vs->var->is_function);
     if (vs->tmpl && vs->tmpl->is_class) return equal(t->next, "<");
     return false;
 }
@@ -637,7 +640,7 @@ static void add_member(Class *cls, Member **cur, Member *m) {
     *cur = m;
 }
 
-static bool is_ctor_name(Class *cls, Token *tok) {
+bool is_ctor_name(Class *cls, Token *tok) {
     if (tok->kind != TK_IDENT) return false;
     char *base = cls->tmpl ? cls->tmpl->name : cls->name;
     return tok_is(tok, base) || tok_is(tok, cls->name);
@@ -1105,6 +1108,14 @@ Type *cxx_class_specifier(Token **rest, Token *tok, int kind, VarAttr *attr) {
 
     if (cls->polymorphic) build_vtable(cls);
     cls->complete = true;
+    for (int k = 0; k < cls->ncopies; k++) {
+        Type *c = cls->copies[k];
+        c->size = ty->size;
+        c->align = ty->align;
+        c->members = ty->members;
+        c->is_flexible = ty->is_flexible;
+        c->kind = ty->kind;
+    }
     cls->trivial = !cls->polymorphic && !cls->has_user_copy && !cls->has_user_dtor;
     if (cls->polymorphic) emit_vtable(cls);
 
@@ -1190,9 +1201,11 @@ static Obj *synth_method(Class *cls, char *name, Type *param, bool is_ctor, bool
     fn->alloca_bottom = new_lvar("__alloca_size__", pointer_to(ty_char));
 
     Node *body = new_node(ND_BLOCK, NULL);
-    if (is_ctor) {
+    if (is_ctor && param) {
+        extern Node *copy_ctor_body(Obj * fn, Obj * other);
+        body->body = copy_ctor_body(fn, pv[1]);
+    } else if (is_ctor) {
         Node *pro = ctor_prologue(fn, NULL);
-        (void)0;
         body->body = pro;
     } else if (is_dtor) {
         body->body = dtor_epilogue(fn);
@@ -1215,6 +1228,7 @@ static Obj *synth_method(Class *cls, char *name, Type *param, bool is_ctor, bool
         body->body = head.next;
     }
     fn->body = body;
+    add_type_all(body);
     fn->locals = locals;
     fn->is_definition = true;
     current_fn = saved_fn;
@@ -2001,7 +2015,8 @@ static Type *template_signature(Template *t, Type **explicit_args, int nexplicit
     deducing = true;
     Token *tok = t->decl;
     VarAttr attr = {0};
-    Type *basety = declspec(&tok, tok, &attr);
+    while (equal(tok, "explicit") || equal(tok, "inline") || equal(tok, "constexpr") || equal(tok, "static")) tok = tok->next;
+    Type *basety = t->outer && is_ctor_name(t->outer, tok) && equal(tok->next, "(") ? ty_void : declspec(&tok, tok, &attr);
     Type *ty = declarator(&tok, tok, basety);
     deducing = false;
     scope = saved;

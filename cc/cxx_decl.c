@@ -61,6 +61,7 @@ static Token *cxx_function2(Token *tok, Type *ty, VarAttr *attr, bool defer) {
     if (!ty->name) error_tok(ty->name_pos, "function name omitted");
     Scope *sc = ty->qual ? ty->qual : scope;
     Class *cls = sc->kind == SC_CLASS ? sc->cls : NULL;
+    if (!cls && !ty->qual && current_class && !current_fn && mangle_fn_targs) cls = current_class; // a member template
     char *name = get_ident(ty->name);
     if (ty->name->ty && !strncmp(name, "operator ", 9)) ty->return_ty = ty->name->ty;
     Obj *fn;
@@ -200,6 +201,8 @@ Token *cxx_function_definition(Token *tok, bool defer) {
         t = t->next;
     }
     if (is_special_name(t)) return cxx_function(t, ty_void, &attr, defer);
+    extern bool is_ctor_name(Class * cls, Token * tok);
+    if (current_class && is_ctor_name(current_class, t) && equal(t->next, "(")) return cxx_function(t, ty_void, &attr, defer);
     Type *basety = declspec(&t, t, &attr);
     if (is_function(t)) return cxx_function(t, basety, &attr, defer);
     return global_variable_cxx(t, basety, &attr);
@@ -458,6 +461,11 @@ static Token *namespace_def(Token *tok, bool is_inline) {
             ns->name = name;
             ns->qname = format("%s%s::", scope->qname ? scope->qname : "", name);
             vs->ns = ns;
+            if (!strcmp(name, "std") && scope == file_scope) {
+                // the C library's names are std's too (<cstdio> etc.)
+                ns->usings = realloc(ns->usings, sizeof(Scope *) * (ns->nusings + 1));
+                ns->usings[ns->nusings++] = file_scope;
+            }
             if (is_inline) {
                 scope->usings = realloc(scope->usings, sizeof(Scope *) * (scope->nusings + 1));
                 scope->usings[scope->nusings++] = ns;
@@ -626,6 +634,7 @@ void cxx_finish(void) {
             Node *b = new_node(ND_BLOCK, NULL);
             b->body = head.next;
             gdtor_fn->body = b;
+            add_type_all(b);
             gdtor_fn->alloca_bottom = new_anon_lvar(pointer_to(ty_char));
             gdtor_fn->locals = locals;
             current_fn = sf;
@@ -649,6 +658,7 @@ void cxx_finish(void) {
         Node *b = new_node(ND_BLOCK, NULL);
         b->body = ginit_head.next;
         ginit_fn->body = b;
+        add_type_all(b);
         ginit_fn = NULL;
         gdtor_fn = NULL;
         ngdtors = 0;

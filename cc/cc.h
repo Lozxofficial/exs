@@ -299,6 +299,7 @@ struct Node {
     bool nonvirtual;     // a qualified call `B::f()`
     Type **ovl_targs;    // explicit template arguments
     int ovl_ntargs;
+    bool is_xvalue;      // std::move(x): may be moved from
 };
 
 typedef struct {
@@ -429,6 +430,7 @@ Type *const_of(Type *ty);
 Type *unqual(Type *ty);
 Type *strip_ref(Type *ty);
 void add_type(Node *node);
+void add_type_all(Node *node);
 char *type_str(Type *ty);
 bool same_type(Type *a, Type *b);
 Type *common_type(Type *ty1, Type *ty2);
@@ -469,6 +471,8 @@ struct Class {
     Type **targs;
     int ntargs;
     bool emitted_vtable;
+    Type **copies;    // const copies made before the class was complete
+    int ncopies;
 };
 
 // --- code generation (gen_x86.c) ---

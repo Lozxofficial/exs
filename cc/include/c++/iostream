@@ -1,0 +1,159 @@
+// <iostream> for exs c++: cout, cerr and cin over the C library's stdio.
+#pragma once
+#include <stdio.h>
+#include <string>
+
+namespace std {
+class ostream {
+public:
+    int fd; // 1 or 2
+    FILE *f() const { return fd == 2 ? stderr : stdout; }
+    ostream &put(char c) {
+        fputc(c, f());
+        return *this;
+    }
+    ostream &write(const char *s, long n) {
+        fwrite(s, 1, n, f());
+        return *this;
+    }
+    ostream &flush() {
+        fflush(f());
+        return *this;
+    }
+    ostream &operator<<(const char *s) {
+        fputs(s ? s : "(null)", f());
+        return *this;
+    }
+    ostream &operator<<(char c) { return put(c); }
+    ostream &operator<<(bool b) {
+        fputc(b ? '1' : '0', f());
+        return *this;
+    }
+    ostream &operator<<(int v) {
+        fprintf(f(), "%d", v);
+        return *this;
+    }
+    ostream &operator<<(unsigned v) {
+        fprintf(f(), "%u", v);
+        return *this;
+    }
+    ostream &operator<<(long v) {
+        fprintf(f(), "%ld", v);
+        return *this;
+    }
+    ostream &operator<<(unsigned long v) {
+        fprintf(f(), "%lu", v);
+        return *this;
+    }
+    ostream &operator<<(long long v) {
+        fprintf(f(), "%lld", v);
+        return *this;
+    }
+    ostream &operator<<(unsigned long long v) {
+        fprintf(f(), "%llu", v);
+        return *this;
+    }
+    ostream &operator<<(short v) { return *this << (int)v; }
+    ostream &operator<<(unsigned short v) { return *this << (unsigned)v; }
+    ostream &operator<<(double v) {
+        fprintf(f(), "%g", v);
+        return *this;
+    }
+    ostream &operator<<(float v) { return *this << (double)v; }
+    ostream &operator<<(const void *p) {
+        fprintf(f(), "%p", p);
+        return *this;
+    }
+    ostream &operator<<(const string &s) { return write(s.data(), (long)s.size()); }
+    ostream &operator<<(ostream &(*m)(ostream &)) { return m(*this); }
+};
+
+inline ostream &endl(ostream &os) {
+    os.put('\n');
+    return os.flush();
+}
+inline ostream &flush(ostream &os) { return os.flush(); }
+
+inline ostream cout = {1};
+inline ostream cerr = {2};
+inline ostream clog = {2};
+
+class istream {
+public:
+    int fd;
+    bool failed;
+    bool eof_;
+    explicit operator bool() const { return !failed; }
+    bool operator!() const { return failed; }
+    bool eof() const { return eof_; }
+    bool fail() const { return failed; }
+    int skipws() {
+        int c;
+        while ((c = getchar()) != EOF && (c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
+        }
+        return c;
+    }
+    istream &read_word(string &s) {
+        s.clear();
+        int c = skipws();
+        if (c == EOF) {
+            failed = eof_ = true;
+            return *this;
+        }
+        while (c != EOF && c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+            s.push_back((char)c);
+            c = getchar();
+        }
+        if (c != EOF) ungetc(c, stdin);
+        else eof_ = true;
+        return *this;
+    }
+    istream &operator>>(string &s) { return read_word(s); }
+    istream &operator>>(int &v) {
+        string w;
+        read_word(w);
+        if (!failed) v = (int)strtol(w.c_str(), 0, 10);
+        return *this;
+    }
+    istream &operator>>(long &v) {
+        string w;
+        read_word(w);
+        if (!failed) v = strtol(w.c_str(), 0, 10);
+        return *this;
+    }
+    istream &operator>>(unsigned &v) {
+        string w;
+        read_word(w);
+        if (!failed) v = (unsigned)strtoul(w.c_str(), 0, 10);
+        return *this;
+    }
+    istream &operator>>(double &v) {
+        string w;
+        read_word(w);
+        if (!failed) v = strtod(w.c_str(), 0);
+        return *this;
+    }
+    istream &operator>>(char &c) {
+        int x = skipws();
+        if (x == EOF) failed = eof_ = true;
+        else c = (char)x;
+        return *this;
+    }
+};
+
+inline istream cin = {0, false, false};
+
+inline istream &getline(istream &in, string &s) {
+    s.clear();
+    int c = getchar();
+    if (c == EOF) {
+        in.failed = in.eof_ = true;
+        return in;
+    }
+    while (c != EOF && c != '\n') {
+        s.push_back((char)c);
+        c = getchar();
+    }
+    return in;
+}
+}

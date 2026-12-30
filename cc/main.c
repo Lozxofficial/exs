@@ -310,7 +310,7 @@ static void setup_includes(void) {
     if (opt_nostdinc) return;
     char *p = prefix();
     // cc's own headers (stddef.h, stdarg.h, ...) come before libc's
-    if (cplusplus) add_system_dir(format("%s/lib/cc/include/c++", p));
+    add_system_dir(format("%s/lib/cc/include/c++", p)); // only C++ names (no .h) live there
     add_system_dir(format("%s/lib/cc/include", p));
     add_system_dir(format("%s/include", p));
     add_system_dir(format("%s/lib/cc/include-fixed", p)); // reached by libc's #include_next

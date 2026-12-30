@@ -64,7 +64,7 @@ Node *declaration(Token **rest, Token *tok, Type *basety, VarAttr *attr) {
         Type *ty = declarator(&tok, tok, basety);
         tok = attributes(tok, &a);
         decl_attr = saved;
-        if (ty->kind == TY_VOID) error_tok(tok, "variable declared void");
+        if (ty->kind == TY_VOID && !(cplusplus && has_auto(ty))) error_tok(tok, "variable declared void");
         if (!ty->name) error_tok(ty->name_pos, "variable name omitted");
 
         if (a.is_static && cplusplus) {
@@ -725,6 +725,7 @@ void parse_function_body(Obj *fn, Token *tok, Token **rest) {
         blk->body = head.next;
         cleanup_pop(blk);
         fn->body = blk;
+        add_type_all(blk);
         fn_cleanup_base = saved_base;
         if (fn->ty->return_ty == ty_auto) fn->ty->return_ty = ty_void;
     } else {

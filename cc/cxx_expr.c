@@ -39,8 +39,10 @@ static bool is_lvalue(Node *n) {
 static Node *deref_ref(Node *n) {
     add_type(n);
     if (n->ty->kind != TY_REF) return n;
+    bool rv = n->ty->is_rvref;
     Node *d = new_unary(ND_DEREF, n, n->tok);
     add_type(d);
+    d->is_xvalue = rv;
     return d;
 }
 
@@ -464,7 +466,7 @@ static int arg_rank(Node *a, Type *p) {
     bool lv = is_lvalue(a);
     Class *bc = class_of(b), *ac = class_of(a->ty);
     bool rvalue_ok = b->is_const || p->is_rvref;
-    if (p->is_rvref && lv) return -1;
+    if (p->is_rvref && lv && !a->is_xvalue) return -1;
     if (bc) {
         if (ac && derives_from(ac, bc)) {
             if (!lv && !rvalue_ok) return -1;
@@ -486,12 +488,26 @@ static int arg_rank(Node *a, Type *p) {
     return r;
 }
 
+static void fl_add_ctor_templates(void *l, Class *cls, Node *args, Token *tok);
+typedef struct {
+    Obj **v;
+    int n, cap;
+} FnList0;
+
 static bool has_converting_ctor(Class *cls, Node *a) {
     if (!cls->complete) return false;
-    Obj *set = find_method(cls, cls->name);
+    FnList0 l = {0};
+    for (Obj *f = find_method(cls, cls->name); f; f = f->overload) {
+        if (l.n == l.cap) l.v = realloc(l.v, sizeof(Obj *) * (l.cap = l.cap ? l.cap * 2 : 8));
+        l.v[l.n++] = f;
+    }
     conv_depth++;
+    Node a1 = *a;
+    a1.next = NULL;
+    fl_add_ctor_templates(&l, cls, &a1, a->tok);
     bool ok = false;
-    for (Obj *f = set; f && !ok; f = f->overload) {
+    for (int i = 0; i < l.n && !ok; i++) {
+        Obj *f = l.v[i];
         if (!f->is_ctor || f->is_explicit || f->is_deleted) continue;
         Type *p = own_params(f);
         if (!p) continue;
@@ -589,6 +605,14 @@ static void fl_add_templates(FnList *l, Template *t, Node *args, Type **targs, i
         Obj *f = deduce_and_instantiate(t, args, targs, ntargs, tok);
         if (f) fl_add(l, f);
     }
+}
+
+// Constructor templates: `template <class U> X(const X<U> &)`.
+static void fl_add_ctor_templates(void *lp, Class *cls, Node *args, Token *tok) {
+    FnList *l = lp;
+    char *n = cls->tmpl ? cls->tmpl->name : cls->name;
+    VarScope *vs = hashmap_get(&cls->scope->vars, n);
+    if (vs && vs->tmpl && !vs->tmpl->is_class) fl_add_templates(l, vs->tmpl, args, NULL, 0, tok);
 }
 
 Obj *resolve_overload(Obj *set, Node *args, bool has_this, Token *tok, bool quiet) {
@@ -783,6 +807,8 @@ static Node *aggregate_init(Node *addr, Type *ty, Node *args, Token *tok) {
     return code;
 }
 
+static bool prefer_move;
+
 Node *construct(Node *addr, Type *ty, Node *args, Token *tok) {
     ty = unqual(ty);
     if (ty->kind == TY_ARRAY) {
@@ -818,7 +844,17 @@ Node *construct(Node *addr, Type *ty, Node *args, Token *tok) {
             if (ac != cls) src = new_unary(ND_DEREF, ptr_to_base(addr_of(args, tok), ac, cls, tok), tok);
             if (ac == cls && take_temp(args))
                 return new_binary(ND_ASSIGN, new_unary(ND_DEREF, new_cast(addr, pointer_to(cls->ty)), tok), args, tok);
-            // a user constructor taking T by value or T&& still copies here
+            // moving: a constructor taking T&&
+            if (ac == cls && (args->is_xvalue || prefer_move)) {
+                for (Obj *f = find_method(cls, cls->name); f; f = f->overload) {
+                    Type *p = own_params(f);
+                    if (f->is_ctor && f->cls == cls && p && !p->next && p->kind == TY_REF && p->is_rvref && class_of(p) == cls &&
+                        !f->is_deleted) {
+                        src->next = NULL;
+                        return call_function(f, addr, src, tok);
+                    }
+                }
+            }
             Obj *cc = class_copy_ctor(cls);
             if (!cc) return new_binary(ND_ASSIGN, new_unary(ND_DEREF, new_cast(addr, pointer_to(cls->ty)), tok), src, tok);
             src->next = NULL;
@@ -829,6 +865,7 @@ Node *construct(Node *addr, Type *ty, Node *args, Token *tok) {
     Obj *set = find_method(cls, cls->name);
     for (Obj *f = set; f; f = f->overload)
         if (f->is_ctor && f->cls == cls) fl_add(&l, f);
+    fl_add_ctor_templates(&l, cls, args, tok);
     Obj *ctor = pick(l.v, l.n, args, NULL, tok, true);
     if (ctor) return call_function(ctor, addr, args, tok);
     if (!cls->has_user_ctor) return aggregate_init(addr, ty, args, tok);
@@ -1310,6 +1347,7 @@ Node *cxx_primary(Token **rest, Token *tok) {
         }
         return n;
     }
+    if (vs->type_def && !vs->var && (equal(t, "(") || equal(t, "{"))) return functional_cast(rest, t, vs->type_def);
     if (!vs->var && vs->tmpl && !vs->tmpl->is_class) {
         Node *n = overload_node(vs, NULL, name);
         if (equal(t, "<")) n->ovl_ntargs = read_targs(&t, t, &n->ovl_targs);
@@ -1351,10 +1389,9 @@ static Node *member_access(Node *obj, Token **rest, Token *tok) {
         Token *t = tok->next;
         Type *ty = NULL;
         if (t->kind == TK_IDENT) {
-            Token *t2;
+            Token *t2 = NULL;
             ty = cxx_type_name(&t2, t);
-            t = t2 ? t2 : t->next;
-            if (!ty) t = tok->next->next;
+            t = ty ? t2 : t->next;
         }
         t = skip(skip(t, "("), ")");
         *rest = t;
@@ -1412,12 +1449,12 @@ Node *cxx_postfix(Token **rest, Token *tok, Node *node, bool *handled) {
         if (c) {
             Node *args = parse_args(rest, tok);
             Obj *set = find_method(c, "operator()");
-            if (!set) error_tok(tok, "'%s' is not callable", c->name);
+            VarScope *vs = lookup_in(c->scope, synth_ident("operator()", NULL));
+            if (!set && !(vs && vs->tmpl)) error_tok(tok, "'%s' is not callable", c->name);
             Node ov = {0};
             ov.kind = ND_OVERLOAD;
             ov.ovl = set;
             ov.this_addr = addr_of(node, tok);
-            VarScope *vs = lookup_in(c->scope, synth_ident("operator()", NULL));
             ov.ovl_tmpl = vs ? vs->tmpl : NULL;
             return call_set(&ov, args, tok);
         }
@@ -1657,7 +1694,10 @@ static Node *cast_expr(Token **rest, Token *tok) {
             return new_unary(ND_DEREF, new_cast(addr_of(e, start), pointer_to(ty->base)), start);
         }
         if (!is_lvalue(e) && !class_of(e->ty)) return convert_to(e, ty->base, start);
-        return new_unary(ND_DEREF, new_cast(addr_of(e, start), pointer_to(ty->base)), start);
+        Node *d = new_unary(ND_DEREF, new_cast(addr_of(e, start), pointer_to(ty->base)), start);
+        add_type(d);
+        d->is_xvalue = ty->is_rvref;
+        return d;
     }
     if (ty->kind == TY_PTR && e->ty->kind == TY_PTR) {
         Class *tc = class_of(ty->base), *ec = class_of(e->ty->base);
@@ -1984,7 +2024,9 @@ Node *cxx_return(Node *node, Node *e, Token *tok) {
             } else {
                 Obj *v = new_anon_lvar(unqual(rt));
                 e->next = NULL;
+                prefer_move = e->kind == ND_VAR && e->var->is_local;
                 Node *c = construct(new_unary(ND_ADDR, new_var_node(v, tok), tok), unqual(rt), e, tok);
+                prefer_move = false;
                 e = comma(c, new_var_node(v, tok), tok);
             }
         } else if (rt->kind != TY_VOID && rt->kind != TY_STRUCT && rt->kind != TY_UNION) {
@@ -2236,8 +2278,6 @@ Node *ctor_prologue2(Obj *fn, Token *init, Token **rest) {
             t = t->next;
         }
         *rest = t;
-    } else {
-        *rest = init;
     }
     Node head = {0}, *cur = &head;
     Node *thisn = new_this_node(tok);
@@ -2587,4 +2627,56 @@ Node *cxx_object_init(Obj *var, Token **rest, Token *tok) {
     }
     *rest = tok;
     return init;
+}
+
+// The implicit copy constructor: bases and members copied from `other` in order.
+Node *copy_ctor_body(Obj *fn, Obj *other) {
+    Class *cls = fn->cls;
+    Token *tok = fn->tok;
+    Node head = {0}, *cur = &head;
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass == 1) {
+            if (cls->polymorphic && cls->vtable_var) {
+                Node *vp = new_unary(ND_DEREF, new_cast(new_this_node(tok), pointer_to(pointer_to(ty_void))), tok);
+                Node *tbl = new_cast(new_unary(ND_ADDR, new_var_node(cls->vtable_var, tok), tok), pointer_to(ty_void));
+                cur = cur->next = expr_stmt_of(new_binary(ND_ASSIGN, vp, tbl, tok));
+            }
+            continue;
+        }
+        for (Member *m = cls->ty->members; m; m = m->next) {
+            if ((pass == 0) != m->is_base) continue;
+            if (m->name && tok_is(m->name, "__vptr")) continue;
+            Node *src = new_unary(ND_MEMBER, new_unary(ND_DEREF, new_var_node(other, tok), tok), tok);
+            src->member = m;
+            add_type(src);
+            Node *c;
+            Type *bt = m->ty;
+            while (bt->kind == TY_ARRAY) bt = bt->base;
+            if (m->ty->kind == TY_REF || !class_of(bt) || class_trivially_copyable(class_of(bt))) {
+                Node *dst = new_unary(ND_MEMBER, new_unary(ND_DEREF, new_this_node(tok), tok), tok);
+                dst->member = m;
+                c = new_binary(ND_ASSIGN, dst, src, tok);
+                if (m->ty->kind == TY_ARRAY) {
+                    // arrays of trivially copyable elements: copy the bytes
+                    Obj *mc = c_function("memcpy", pointer_to(ty_void), pointer_to(ty_void), pointer_to(ty_void));
+                    Node *args = new_cast(new_unary(ND_ADDR, dst, tok), pointer_to(ty_void));
+                    args->next = new_cast(new_unary(ND_ADDR, src, tok), pointer_to(ty_void));
+                    args->next->next = new_cast(new_long(m->ty->size, tok), ty_ulong);
+                    mark_referenced(mc);
+                    Type *fty = func_type(pointer_to(ty_void));
+                    fty->params = pointer_to(ty_void);
+                    fty->params->next = pointer_to(ty_void);
+                    fty->params->next->next = copy_type(ty_ulong);
+                    c = make_call(new_cast(new_var_node(mc, tok), pointer_to(fty)), args, tok);
+                }
+            } else if (m->ty->kind == TY_ARRAY) {
+                error_tok(tok, "copying an array of '%s' is not supported", class_of(bt)->name);
+            } else {
+                src->next = NULL;
+                c = construct(member_addr(new_this_node(tok), m, tok), m->ty, src, tok);
+            }
+            if (c) cur = cur->next = expr_stmt_of(nonnull_tok(c, tok));
+        }
+    }
+    return block_of(head.next, tok);
 }

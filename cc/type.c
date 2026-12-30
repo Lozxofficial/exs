@@ -73,6 +73,11 @@ Type *copy_type(Type *ty) {
     Type *ret = xcalloc(1, sizeof(Type));
     *ret = *ty;
     ret->origin = ty;
+    if (ty->cls && !ty->cls->complete && (ty->kind == TY_STRUCT || ty->kind == TY_UNION)) {
+        Class *c = ty->cls;
+        c->copies = realloc(c->copies, sizeof(Type *) * (c->ncopies + 1));
+        c->copies[c->ncopies++] = ret;
+    }
     return ret;
 }
 
@@ -401,4 +406,20 @@ void add_type(Node *node) {
     default:
         return;
     }
+}
+
+// Type every node of a tree (C++ builds some subtrees without typing them).
+void add_type_all(Node *node) {
+    if (!node) return;
+    add_type_all(node->lhs);
+    add_type_all(node->rhs);
+    add_type_all(node->cond);
+    add_type_all(node->then);
+    add_type_all(node->els);
+    add_type_all(node->init);
+    add_type_all(node->inc);
+    add_type_all(node->cleanup);
+    for (Node *n = node->body; n; n = n->next) add_type_all(n);
+    for (Node *n = node->args; n; n = n->next) add_type_all(n);
+    add_type(node);
 }
