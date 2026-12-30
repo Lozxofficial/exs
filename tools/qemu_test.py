@@ -304,6 +304,19 @@ DISK_CLONE = [
 
 # lsblk lists the disks with their partitions under them. It runs before
 # DISK_CLONE, while sata3 is still blank.
+# as, the assembler: the examples in /share/examples/asm, assembled and run
+ASM_DIR = "/share/examples/asm"
+ASSEMBLER = [
+    (f"as -x {ASM_DIR}/hello.s -o /mnt/nvme0/hello && /mnt/nvme0/hello\n", "\nHello from x86-64 assembly on exs!\n",
+     "as assembles a program that runs"),
+    (f"as -x {ASM_DIR}/fib.s -o /mnt/nvme0/fib && /mnt/nvme0/fib\n", "\n2584\n4181\n", "as reads Intel syntax"),
+    (f"as {ASM_DIR}/hello.s -o /mnt/nvme0/hello.o && wc -c < /mnt/nvme0/hello.o\n", "1008",
+     "as makes ELF object files"),
+    ("echo 'movq %rax' | as -o /mnt/nvme0/bad.o\n", "<stdin>:1: error: movq takes 2 operands",
+     "as reports errors with their line"),
+    ("rm -f /mnt/nvme0/hello /mnt/nvme0/fib /mnt/nvme0/hello.o\n", None, None),
+]
+
 LSBLK = [
     ("lsblk\n", "\nNAME              SIZE TYPE MOUNTPOINT\n", "lsblk shows a header with the columns"),
     ("lsblk\n", "\nsata1              64M disk\n`-sata1p1        62.9M part /mnt/sata1p1\n",
@@ -1085,6 +1098,20 @@ def ide(m, out, passed):
            (f"cat {d}/src/main.c\n", "\n// int main(void) {\n    return 1;\n", None),
            (f"rm -r {d}\n", None, None)], passed)
 
+    # an assembly file on its own: Run assembles it with as -x and runs the program
+    a = "/asmtest"
+    m.run([(f"rm -r {a}; mkdir -p {a}; cp {ASM_DIR}/hello.s {a}/\n", None, None)], passed)
+    step(None, f"ide: opened {a}/hello.s", f"exsd 'ide {a}/hello.s'\n", timeout=60)
+    step(None, f"ide: ready {a}")
+    time.sleep(1)
+    step(None, "ide: run started: as -x 'hello.s' -o 'hello' && './hello'", ("f5",))
+    step("Run (F5) in the IDE assembles an assembly file and runs it", "ide: run finished 0")
+    time.sleep(1)
+    m.screenshot(out, "ide-asm")
+    m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
+    m.pos = wait_for(m.log, "$ ", m.pos)
+    m.run([(f"{a}/hello\n", "\nHello from x86-64 assembly on exs!\n", None), (f"rm -r {a}\n", None, None)], passed)
+
 
 def linux(m, out, passed, linux_dir):
     """The unmodified Linux programs tools/linuxbins.py could provide."""
@@ -1841,6 +1868,7 @@ def main():
         m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
+        m.run(ASSEMBLER, passed)
         linux(m, args.out, passed, args.linux)
         compat(m, args.out, passed, args.windows, args.linux)
         network(m, args.out, passed, args.bins)
