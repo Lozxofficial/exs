@@ -769,3 +769,10 @@ static double str_to_num(Str *s) {
     double v = parse_number_exact(p, q - p);
     return neg ? -v : v;
 }
+
+static int hexv(uint16_t c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    c |= 32;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}

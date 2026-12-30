@@ -440,12 +440,12 @@ static Str *regex_group_name(Regex *re, int i) { return i <= re->ncaps ? re->nam
 
 enum { K_NODE, K_GROUP_END, K_REPEAT, K_LOOK_END };
 
-typedef struct K {
+typedef struct RK {
     int kind;
     RNode *node;
     int count, start;
-    struct K *next;
-} K;
+    struct RK *next;
+} RK;
 
 typedef struct M {
     const uint16_t *s;
@@ -519,9 +519,9 @@ static int single(M *m, RNode *n, int i) {
 
 static bool is_single(RNode *n) { return n->type == RN_CHAR || n->type == RN_ANY || n->type == RN_CLASS; }
 
-static bool mt(M *m, RNode *n, int i, K *k);
+static bool mt(M *m, RNode *n, int i, RK *k);
 
-static bool cont(M *m, int i, K *k) {
+static bool cont(M *m, int i, RK *k) {
     if (!k) {
         m->caps[1] = i;
         return true;
@@ -546,7 +546,7 @@ static bool cont(M *m, int i, K *k) {
         RNode *r = k->node;
         int count = k->count + 1;
         if (i == k->start && count > r->min) return false; // an empty iteration: stop looping
-        K again = {K_REPEAT, r, count, i, k->next};
+        RK again = {K_REPEAT, r, count, i, k->next};
         bool can_more = r->max < 0 || count < r->max;
         if (count < r->min) return mt(m, r->child, i, &again);
         if (r->greedy) {
@@ -570,7 +570,7 @@ static void clear_caps(M *m, RNode *n) {
     }
 }
 
-static bool mt(M *m, RNode *n, int i, K *k) {
+static bool mt(M *m, RNode *n, int i, RK *k) {
     if (m->aborted) return false;
     if (++m->steps > 50000000 || m->depth > 20000) {
         m->aborted = true;
@@ -627,18 +627,18 @@ static bool mt(M *m, RNode *n, int i, K *k) {
             continue;
         }
         case RN_GROUP: {
-            K next = {K_NODE, n->next, 0, 0, k};
-            K *after = n->next ? &next : k;
+            RK next = {K_NODE, n->next, 0, 0, k};
+            RK *after = n->next ? &next : k;
             if (n->cap) {
-                K end = {K_GROUP_END, n, 0, i, after};
+                RK end = {K_GROUP_END, n, 0, i, after};
                 r = mt(m, n->child, i, &end);
             } else
                 r = mt(m, n->child, i, after);
             goto done;
         }
         case RN_ALT: {
-            K next = {K_NODE, n->next, 0, 0, k};
-            K *after = n->next ? &next : k;
+            RK next = {K_NODE, n->next, 0, 0, k};
+            RK *after = n->next ? &next : k;
             for (int a = 0; a < n->nalts; a++) {
                 if (mt(m, n->alts[a], i, after)) {
                     r = true;
@@ -657,12 +657,12 @@ static bool mt(M *m, RNode *n, int i, K *k) {
                 memcpy(saved, m->caps, nc * sizeof(int));
             }
             if (!n->behind) {
-                K end = {K_LOOK_END, n, -1, 0, NULL};
+                RK end = {K_LOOK_END, n, -1, 0, NULL};
                 found = mt(m, n->child, i, &end);
             } else {
                 found = false;
                 for (int st = i; st >= 0 && !found; st--) {
-                    K end = {K_LOOK_END, n, i, -1, NULL};
+                    RK end = {K_LOOK_END, n, i, -1, NULL};
                     if (mt(m, n->child, st, &end)) found = true;
                 }
             }
@@ -734,9 +734,9 @@ static bool mt(M *m, RNode *n, int i, K *k) {
                 }
                 goto done;
             }
-            K next = {K_NODE, n->next, 0, 0, k};
-            K *after = n->next ? &next : k;
-            K rep = {K_REPEAT, n, 0, i, after};
+            RK next = {K_NODE, n->next, 0, 0, k};
+            RK *after = n->next ? &next : k;
+            RK rep = {K_REPEAT, n, 0, i, after};
             clear_caps(m, c);
             if (n->min > 0) {
                 r = mt(m, c, i, &rep);

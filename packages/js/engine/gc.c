@@ -275,6 +275,9 @@ static void gc_collect(void) {
     for (uint32_t i = 0; i < R.nhandlers; i++)
         if (R.handlers[i].env) mark_h(&R.handlers[i].env->h);
     if (R.has_exc) mark_v(R.exc);
+    mark_v(R.retval);
+    mark_v(R.newtarget);
+    mark_v(R.suspended_value);
     Obj **protos = &R.global;
     for (Obj **p = protos; p <= &R.forin_dummy; p++)
         if (*p) mark_h(&(*p)->h);

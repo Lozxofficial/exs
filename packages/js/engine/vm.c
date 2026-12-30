@@ -150,6 +150,7 @@ static Value call(Value fn, Value thisv, int argc, Value *argv) {
             }
             Frame *fr = push_frame(o, f, thisv, sp + 2, argc, V_UNDEF);
             fr->entry = 1;
+            R.sp = fr->base + f->nslots;
             R.native_depth++;
             r = run(0);
             R.native_depth--;
@@ -214,6 +215,7 @@ static Value construct(Value fn, int argc, Value *argv, Value newtarget) {
     Frame *fr = push_frame(o, f, thisv, sp + 2, argc, newtarget);
     fr->entry = 1;
     fr->ctor = 1;
+    R.sp = fr->base + f->nslots;
     R.native_depth++;
     Value r = run(0);
     R.native_depth--;

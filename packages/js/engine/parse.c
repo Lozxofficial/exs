@@ -893,7 +893,7 @@ static Node *parse_binary(Parser *P, int minprec) {
         next(P);
         // ** is right-associative
         Node *right = parse_binary(P, op == TK_POW ? prec : prec + 1);
-        // ?? can't mix with && || without parentheses
+        // "??" can't mix with && || without parentheses
         if (op == TK_NULLISH && right->type == N_LOGICAL && right->op != TK_NULLISH && !(right->flags & NF_PAREN))
             perr("Unexpected token '??'");
         if ((op == TK_AND || op == TK_OR) && left->type == N_LOGICAL && left->op == TK_NULLISH && !(left->flags & NF_PAREN))

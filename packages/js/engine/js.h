@@ -20,6 +20,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+extern char **environ;
 
 #define JS_VERSION "1.0"
 

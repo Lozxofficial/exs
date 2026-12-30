@@ -732,7 +732,7 @@ static void emit_load(FS *fs, Ref *r) {
 
 // Stores the top of the stack; keep leaves it there.
 static void emit_store(FS *fs, Ref *r, bool keep, bool init) {
-    if (!init && r->var && (r->var->kind == V_CONST || r->var->kind == V_CLASS && false)) {
+    if (!init && r->var && (r->var->kind == V_CONST)) {
         if (r->var->kind == V_CONST) {
             emit(fs, OP_THROW_ERR);
             emit_byte(fs, E_TYPE);
@@ -2122,6 +2122,14 @@ static Func *compile_func_into(FS *fs, FuncInfo *fi, Node *klass) {
     } else if (fi->expr_body) {
         set_line(fs, fi->expr_body);
         compile_expr(fs, fi->expr_body);
+        emit(fs, OP_RETURN);
+    } else if (fs->Rs->repl && fi->scope && fi->scope->is_program && fi->body.n &&
+               fi->body.items[fi->body.n - 1]->type == N_EXPR) {
+        // the REPL and -p: the program's value is its last expression's
+        Node *last = fi->body.items[fi->body.n - 1];
+        for (uint32_t i = 0; i + 1 < fi->body.n; i++) compile_stmt(fs, fi->body.items[i]);
+        set_line(fs, last);
+        compile_expr(fs, last->a);
         emit(fs, OP_RETURN);
     } else {
         compile_stmts(fs, &fi->body);

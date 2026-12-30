@@ -1129,12 +1129,6 @@ static Value g_isNaN(Value thisv, int argc, Value *argv, Obj *self) {
     return V_BOOL(self->u.nat.magic ? isfinite(d) : d != d);
 }
 
-static int hexv(uint16_t c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    c |= 32;
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    return -1;
-}
 
 static Value g_encodeURI(Value thisv, int argc, Value *argv, Obj *self) {
     ARG_STR(s, 0);
