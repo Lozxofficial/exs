@@ -9,7 +9,7 @@
 // program headers. Weak definitions give way to strong ones, so inline
 // functions and C++ template instances may be defined in several objects.
 #include "obj.h"
-#include <elf.h>
+#include "elf64.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>

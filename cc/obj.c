@@ -1,7 +1,7 @@
 // Objects in memory, and reading and writing them as ELF64 relocatable files
 // and GNU/BSD-style `ar` archives (the kind llvm-ar and GNU ar write).
 #include "obj.h"
-#include <elf.h>
+#include "elf64.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>

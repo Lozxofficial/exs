@@ -1180,6 +1180,9 @@ Obj *parse(Token *tok) {
     file_scope = scope = new_scope(NULL, SC_NAMESPACE);
     file_scope->name = file_scope->qname = "";
     globals = last_global = NULL;
+    functions = (HashMap){0};
+    global_refs.len = 0;
+    toplevel_asm.len = 0;
 
     while (tok->kind != TK_EOF) tok = top_level_decl(tok);
 

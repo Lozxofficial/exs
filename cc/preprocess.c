@@ -796,6 +796,10 @@ static char *format_time(struct tm *tm) {
 }
 
 void init_macros(void) {
+    // a fresh start for each file compiled
+    macros = (HashMap){0};
+    pragma_once = (HashMap){0};
+    cond_incl = NULL;
     char *defs[] = {
         "_LP64", "1", "__C99_MACRO_WITH_VA_ARGS", "1", "__ELF__", "1", "__LP64__", "1",
         "__SIZEOF_DOUBLE__", "8", "__SIZEOF_FLOAT__", "4", "__SIZEOF_INT__", "4",
