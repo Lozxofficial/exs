@@ -8,6 +8,12 @@
 #define ET_EXEC 2
 #define ET_DYN 3
 #define EM_X86_64 62
+#define EM_AARCH64 183
+#if defined(__aarch64__)
+#define EM_NATIVE EM_AARCH64
+#else
+#define EM_NATIVE EM_X86_64
+#endif
 #define PT_LOAD 1
 #define PT_INTERP 3
 #define PT_PHDR 6
