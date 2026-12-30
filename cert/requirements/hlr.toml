@@ -604,6 +604,17 @@ tests = ["nano opens a new file", "nano writes the file with ^O", "a file writte
          "nano goes to a line with ^_", "nano cuts and pastes lines with ^K and ^U",
          "nano undoes typing with M-U", "nano asks before leaving unsaved changes"]
 
+[[req]]
+id = "HLR-CMD-011"
+title = "Assembler"
+text = """exs shall provide as, an x86-64 assembler reading GNU syntax (AT&T, and Intel after
+.intel_syntax). It shall make ELF64 relocatable objects, make a program that runs from one source
+file (as -x), and report errors with the file and line. The IDE shall build and run an assembly
+file opened on its own."""
+kind = "functional"
+tests = ["as assembles a program that runs", "as reads Intel syntax", "as makes ELF object files",
+         "as reports errors with their line", "Run (F5) in the IDE assembles an assembly file and runs it"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

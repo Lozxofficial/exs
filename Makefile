@@ -148,14 +148,17 @@ TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-k
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline
+.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline as-test
 .SECONDARY:
 
 LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
 LIBC_OBJS     := $(patsubst %,$(BUILD)/%.o,$(basename $(LIBC_SRCS)))
 LIBC          := $(BUILD)/sysroot/lib/libc.a
 CRT0          := $(BUILD)/sysroot/lib/crt0.o
-USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/bin/*.c)) $(BUILD)/rootfs/bin/pkg
+USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/bin/*.c)) $(BUILD)/rootfs/bin/pkg \
+                 $(BUILD)/rootfs/bin/as
+# as, the assembler (user/as): a library the compilers share, and a command
+AS_OBJS       := $(patsubst user/as/%.c,$(BUILD)/user/as/%.o,$(wildcard user/as/*.c))
 PKG_OBJS      := $(patsubst user/pkg/%.c,$(BUILD)/user/pkg/%.o,$(wildcard user/pkg/*.c))
 # everything but pkg's main: what Package Maker shares with it
 PKG_LIB_OBJS  := $(filter-out %/main.o,$(PKG_OBJS))
@@ -283,6 +286,25 @@ $(BUILD)/user/pkg/%.o: user/pkg/%.c user/pkg/pkg.h
 $(BUILD)/rootfs/bin/pkg: $(PKG_OBJS) $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(PKG_OBJS) $(LIBC)
+
+$(BUILD)/user/as/%.o: user/as/%.c user/as/as.h user/as/as_int.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/rootfs/bin/as: $(AS_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(AS_OBJS) $(LIBC)
+
+# The assembler built for the host, and as-test: it must make the same
+# objects as GNU as, from tests/as/*.s and from clang's assembly for every C
+# file in exs (needs GNU as, binutils)
+HOST_AS := $(BUILD)/host/as
+$(HOST_AS): $(wildcard user/as/*.c user/as/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g $(WARN) -o $@ $(wildcard user/as/*.c)
+
+as-test: $(HOST_AS)
+	python3 tools/test_as.py --as $(HOST_AS) --clang
 
 # --- the desktop ---
 

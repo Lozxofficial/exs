@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_ASM, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -151,6 +151,16 @@ static const struct lang langs[] = {
                 HEX(0xE8C25F)},
     [L_CONF] = {"Config", ".toml .ini .conf .cfg .properties .yaml .yml PKGINFO .ide .gitignore", 0, 0,
                 "true false yes no on off", "#", false, false, false, false, false, '#', HEX(0x9AA3B2)},
+    [L_ASM] = {"Assembly", ".s .S .asm",
+               "mov movb movw movl movq movabs movzx movsx movzbl movzwl movsbl movswl movslq lea leaq add addl "
+               "addq sub subl subq inc dec neg not and andl andq or orl orq xor xorl xorq cmp cmpl cmpq cmpb test "
+               "testl testq testb shl shr sar rol ror imul mul idiv div push pushq pop popq call callq ret retq jmp "
+               "je jne jz jnz jl jle jg jge jb jbe ja jae js jns cmove cmovne sete setne cqto cltq syscall nop leave "
+               "int hlt xchg rep movsb stosb movss movsd addsd subsd mulsd divsd cvtsi2sd ucomisd xorps",
+               "rax rbx rcx rdx rsi rdi rbp rsp r8 r9 r10 r11 r12 r13 r14 r15 eax ebx ecx edx esi edi ebp esp r8d "
+               "r9d r10d r11d r12d r13d r14d r15d ax bx cx dx al bl cl dl ah sil dil rip xmm0 xmm1 xmm2 xmm3 xmm4 "
+               "xmm5 xmm6 xmm7 fs gs qword dword word byte ptr offset",
+               0, "#", true, false, false, false, false, 'A', HEX(0xD98C5F)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -2244,11 +2254,24 @@ static const char *rel_path(const char *path) {
     return path;
 }
 
+// The program an assembly file is assembled into with as -x: its name
+// without the extension.
+static void asm_program(const char *rel, char *out, size_t n) {
+    const char *dot = strrchr(base_name(rel), '.');
+    snprintf(out, n, "%.*s", (int)(dot ? dot - rel : (long)strlen(rel)), rel);
+}
+
 static void build(void) {
     char cmd[1024];
+    struct doc *d = current();
     if (config_get("build", cmd, sizeof(cmd))) start_job("build", cmd);
     else if (project_has("build.sh")) start_job("build", "sh build.sh");
-    else {
+    else if (d && d->lang == L_ASM) { // a program on its own: as -x
+        char prog[PATH_MAX];
+        asm_program(rel_path(d->path), prog, sizeof(prog));
+        snprintf(cmd, sizeof(cmd), "as -x '%s' -o '%s'", rel_path(d->path), prog);
+        start_job("build", cmd);
+    } else {
         show_output(true);
         output_printf("Nothing to build: add a build.sh to the project, or set a build command with the gear "
                       "button.\n\n");
@@ -2275,6 +2298,11 @@ static void run(void) {
     const char *rel = rel_path(d->path), *dot = strrchr(base_name(d->path), '.');
     struct stat st;
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
+    else if (d->lang == L_ASM) { // assemble it, then run it
+        char prog[PATH_MAX];
+        asm_program(rel, prog, sizeof(prog));
+        snprintf(cmd, sizeof(cmd), "as -x '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
+    }
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];
