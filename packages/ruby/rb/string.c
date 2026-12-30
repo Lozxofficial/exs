@@ -40,10 +40,15 @@ VALUE str_buf(long cap) {
 }
 
 VALUE str_new(const char *p, long n) {
-    VALUE s = str_buf(n);
-    if (n) memcpy(RSTR(s)->ptr, p, n);
+    // copy first: p may point into another object that only this call keeps
+    // alive, and allocating the String can collect it
+    char *buf = xmalloc(n + 1);
+    if (n) memcpy(buf, p, n);
+    buf[n] = 0;
+    VALUE s = obj_alloc(T_STRING, cString);
+    RSTR(s)->ptr = buf;
+    RSTR(s)->cap = n + 1;
     RSTR(s)->len = n;
-    RSTR(s)->ptr[n] = 0;
     return s;
 }
 
@@ -691,18 +696,82 @@ static VALUE s_slice_bang(NARGS) {
     return r;
 }
 
+// Unicode case mapping for Latin-1, Latin Extended-A, Greek and Cyrillic
+static uint32_t cp_upper(uint32_t c) {
+    if (c < 128) return toupper((int)c);
+    if ((c >= 0xE0 && c <= 0xFE && c != 0xF7)) return c - 0x20;
+    if (c == 0xFF) return 0x178;
+    if (c >= 0x100 && c <= 0x17F && c != 0x131 && c != 0x138 && c != 0x149) {
+        bool odd_lower = (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E);
+        if (odd_lower) return (c & 1) ? c : c - 1;
+        return (c & 1) ? c - 1 : c;
+    }
+    if (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) return c - 0x20;
+    if (c >= 0x430 && c <= 0x44F) return c - 0x20;
+    if (c >= 0x450 && c <= 0x45F) return c - 0x50;
+    return c;
+}
+
+static uint32_t cp_lower(uint32_t c) {
+    if (c < 128) return tolower((int)c);
+    if ((c >= 0xC0 && c <= 0xDE && c != 0xD7)) return c + 0x20;
+    if (c == 0x178) return 0xFF;
+    if (c >= 0x100 && c <= 0x17F && c != 0x130 && c != 0x138 && c != 0x149) {
+        bool odd_lower = (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E);
+        if (odd_lower) return (c & 1) ? c + 1 : c;
+        return (c & 1) ? c : c + 1;
+    }
+    if (c >= 0x391 && c <= 0x3A9) return c + 0x20;
+    if (c >= 0x410 && c <= 0x42F) return c + 0x20;
+    if (c >= 0x400 && c <= 0x40F) return c + 0x50;
+    return c;
+}
+
+static void put_cp(VALUE s, uint32_t cp) {
+    char b[4];
+    int n;
+    if (cp < 0x80) b[0] = cp, n = 1;
+    else if (cp < 0x800) b[0] = 0xC0 | (cp >> 6), b[1] = 0x80 | (cp & 0x3F), n = 2;
+    else if (cp < 0x10000) b[0] = 0xE0 | (cp >> 12), b[1] = 0x80 | ((cp >> 6) & 0x3F), b[2] = 0x80 | (cp & 0x3F), n = 3;
+    else b[0] = 0xF0 | (cp >> 18), b[1] = 0x80 | ((cp >> 12) & 0x3F), b[2] = 0x80 | ((cp >> 6) & 0x3F), b[3] = 0x80 | (cp & 0x3F), n = 4;
+    str_cat(s, b, n);
+}
+
 static VALUE case_map(VALUE self, int mode) {
     // 0 up, 1 down, 2 capitalize, 3 swap
-    VALUE r = str_dup(self);
-    char *p = RSTR(r)->ptr;
-    for (long i = 0; i < RSTR(r)->len; i++) {
+    const char *p = RSTR(self)->ptr;
+    long n = RSTR(self)->len;
+    VALUE r = str_buf(n);
+    long i = 0;
+    bool first = true;
+    while (i < n) {
         unsigned char c = p[i];
-        switch (mode) {
-        case 0: p[i] = toupper(c); break;
-        case 1: p[i] = tolower(c); break;
-        case 2: p[i] = i == 0 ? toupper(c) : tolower(c); break;
-        case 3: p[i] = isupper(c) ? tolower(c) : toupper(c); break;
+        uint32_t cp = c;
+        long k = 1;
+        if (c >= 0xC0) {
+            int need = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
+            if (i + need <= n) {
+                cp = c & (0x7F >> need);
+                for (int j = 1; j < need; j++) cp = (cp << 6) | (p[i + j] & 0x3F);
+                k = need;
+            }
         }
+        if (c >= 0x80 && k == 1) {
+            str_cat(r, p + i, 1);
+            i++;
+            first = false;
+            continue;
+        }
+        uint32_t o;
+        switch (mode) {
+        case 0: o = cp_upper(cp); break;
+        case 1: o = cp_lower(cp); break;
+        case 2: o = first ? cp_upper(cp) : cp_lower(cp); break;
+        default: o = cp_upper(cp) != cp ? cp_upper(cp) : cp_lower(cp); break;
+        }
+        put_cp(r, o);
+        i += k;
+        first = false;
     }
     return r;
 }

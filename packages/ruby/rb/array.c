@@ -22,9 +22,13 @@ VALUE ary_new_cap(long cap) {
 VALUE ary_new(void) { return ary_new_cap(0); }
 
 VALUE ary_from(long n, const VALUE *p) {
-    VALUE a = ary_new_cap(n);
-    if (n) memcpy(RARY(a)->ptr, p, n * sizeof(VALUE));
-    RARY(a)->len = n;
+    // copy first (see str_new), and keep p's owner reachable until then
+    VALUE *buf = xmalloc((n ? n : 1) * sizeof(VALUE));
+    if (n) memcpy(buf, p, n * sizeof(VALUE));
+    VALUE a = obj_alloc(T_ARRAY, cArray);
+    GC_GUARD_PTR(p);
+    RARY(a)->ptr = buf;
+    RARY(a)->len = RARY(a)->cap = n;
     return a;
 }
 
@@ -797,6 +801,8 @@ VALUE ary_sort_bang(VALUE a, VALUE blk) {
     bool err = sort_err;
     sort_blk = saved_blk;
     sort_err = saved_err;
+    GC_GUARD(work);
+    GC_GUARD(tmpa);
     if (err) return Qundef;
     memcpy(RARY(a)->ptr, RARY(work)->ptr, n * sizeof(VALUE));
     return a;

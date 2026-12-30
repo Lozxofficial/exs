@@ -206,6 +206,9 @@ enum { U_NONE, U_RAISE, U_BREAK, U_NEXT, U_RETURN, U_THROW };
 typedef struct { int kind; VALUE val; uint64_t tag; VALUE ttag; } Unwind;
 extern Unwind unw;
 #define UNWINDING (unw.kind != U_NONE)
+// keeps v visibly alive (on the stack) up to this point, for the conservative GC
+#define GC_GUARD(v) __asm__ volatile("" : : "m"(v) : "memory")
+#define GC_GUARD_PTR(p) __asm__ volatile("" : : "r"(p) : "memory")
 #define CK(x) do { if ((x) == Qundef) return Qundef; } while (0)
 
 extern Frame *cf, *frames;

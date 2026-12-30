@@ -147,10 +147,17 @@ static void usage(void) {
            "an interactive session when standard input is a terminal.\n");
 }
 
+static int ruby_main(int argc, char **argv);
+
 int main(int argc, char **argv) {
+    // the stack top is taken here, so all of ruby_main's locals are scanned
     char here;
     c_stack_top = &here;
     gc_init(&here);
+    return ruby_main(argc, argv);
+}
+
+static int __attribute__((noinline)) ruby_main(int argc, char **argv) {
     gc_disabled++;
     ids_init();
     vm_init();

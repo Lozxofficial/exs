@@ -64,7 +64,12 @@ void *xcalloc(size_t n, size_t m) {
     return p;
 }
 
-void gc_init(void *top) { stack_top = top; }
+static long stress; // EXS_RUBY_GC_STRESS=n: collect every n allocations (for testing)
+void gc_init(void *top) {
+    stack_top = top;
+    const char *e = getenv("EXS_RUBY_GC_STRESS");
+    if (e && atol(e) > 0) threshold = stress = atol(e);
+}
 
 void gc_register(VALUE *slot) {
     if (nroots == croots) {
@@ -238,7 +243,12 @@ static void free_obj(RBasic *o) {
     }
 }
 
-static void __attribute__((noinline)) scan_range(void *lo, void *hi) {
+#if defined(__SANITIZE_ADDRESS__)
+#define NO_ASAN __attribute__((no_sanitize_address))
+#else
+#define NO_ASAN
+#endif
+static void __attribute__((noinline)) NO_ASAN scan_range(void *lo, void *hi) {
     uintptr_t *p = (uintptr_t *)(((uintptr_t)lo + 7) & ~(uintptr_t)7);
     for (; (void *)p < hi; p++)
         if (is_heap_ptr(*p)) gc_mark_value(*p);
@@ -285,7 +295,7 @@ void gc_collect(void) {
     }
     allocated_since = 0;
     malloc_increase = 0;
-    threshold = live_slots < 100000 ? 100000 : live_slots;
+    threshold = stress ? stress : live_slots < 100000 ? 100000 : live_slots;
 }
 
 // --- tables: open addressing, keys are IDs or pointers (never 0) ---

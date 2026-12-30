@@ -31,6 +31,7 @@ typedef struct Lex {
     long hd_resume; // where to continue after the current line (heredoc bodies were taken)
     int hd_lines;
     bool prev_value, prev_ends, prev_dot, prev_def, prev_ident_cmd;
+    int alias_n; // names still to come after alias/undef
     int paren;
 } Lex;
 
@@ -42,6 +43,7 @@ typedef struct P {
     const char *file;
     Scope *sc;
     int no_do;
+    int in_pattern; // a value in a pattern: '|' separates alternatives
     int in_def;
     jmp_buf jb;
     char *err;
@@ -664,7 +666,8 @@ again:
         return;
     }
     bool prev_value = L->prev_value;
-    bool dot = L->prev_dot, def = L->prev_def;
+    bool dot = L->prev_dot, def = L->prev_def || L->alias_n > 0;
+    if (L->alias_n) L->alias_n--;
     // an argument start after a command name: `puts -1`, `foo [1]`, `p *a`
     bool argst = !prev_value || (L->prev_ident_cmd && spc && !isspace(ch(p, 1)));
     t->argst = argst;
@@ -768,8 +771,10 @@ again:
             if (!strcmp(k, "return") || !strcmp(k, "break") || !strcmp(k, "next") || !strcmp(k, "redo") ||
                 !strcmp(k, "retry") || !strcmp(k, "yield") || !strcmp(k, "super"))
                 ends = true;
-            if (!strcmp(k, "yield") || !strcmp(k, "super")) L->prev_ident_cmd = true;
+            if (!strcmp(k, "yield") || !strcmp(k, "super")) L->prev_ident_cmd = true, value = true;
             if (!strcmp(k, "def")) L->prev_def = true;
+            if (!strcmp(k, "alias")) L->alias_n = 2;
+            if (!strcmp(k, "undef")) L->alias_n = 1;
             goto done;
         }
         // setter names after def: def name=(v)
@@ -984,6 +989,13 @@ again:
     }
     // operators
     t->t = TK_OP;
+    if (def && strchr("+-!~", c) && L->pos + 1 < L->n && L->s[L->pos + 1] == '@') {
+        t->op[0] = c;
+        t->op[1] = '@';
+        t->op[2] = 0;
+        L->pos += 2;
+        goto opdone;
+    }
     for (int i = 0; ops3[i]; i++)
         if (L->n - L->pos >= 3 && !memcmp(L->s + L->pos, ops3[i], 3)) {
             memcpy(t->op, ops3[i], 3);
@@ -1009,6 +1021,7 @@ opdone:
     if (!strcmp(t->op, "(") || !strcmp(t->op, "[") || !strcmp(t->op, "{")) L->paren += 0;
     if (!strcmp(t->op, ".") || !strcmp(t->op, "&.") || !strcmp(t->op, "::")) L->prev_dot = true;
     if (def && !strcmp(t->op, ".")) L->prev_def = true, L->prev_dot = true;
+    else if (def) value = ends = true; // an operator method name
 done:
     L->prev_value = value;
     L->prev_ends = ends;
@@ -1084,6 +1097,7 @@ static void skip_terms(P *p) {
 // --- expressions ---
 static Node *parse_stmt(P *p);
 static Node *parse_expr(P *p);
+static Node *parse_top_pattern(P *p);
 static Node *parse_arg(P *p);
 static Node *parse_ternary(P *p);
 static Node *parse_unary(P *p);
@@ -1302,6 +1316,7 @@ static Node *parse_binop(P *p, int level) {
         for (int i = 0; i < 6 && levels[level][i]; i++)
             if (!strcmp(t->op, levels[level][i])) op = levels[level][i];
         if (!op) return a;
+        if (p->in_pattern && !strcmp(op, "|")) return a;
         next(p);
         skip_nl(p);
         Node *b = parse_binop(p, level + 1);
@@ -1868,7 +1883,7 @@ static Node *parse_def(P *p) {
     Tok *t = &p->tok;
     // def self.name / def obj.name
     if ((is_kw(t, "self") || t->t == TK_CONST || t->t == TK_IDENT) && is_op(peek(p), ".") ) {
-        if (is_kw(t, "self")) n->a = node(p, N_SELF);
+        if (is_kw(t, "self") || !strcmp(id_name(t->id), "self")) n->a = node(p, N_SELF);
         else if (t->t == TK_CONST) {
             n->a = node(p, N_CONST);
             n->a->id = t->id;
@@ -1895,9 +1910,11 @@ static Node *parse_def(P *p) {
                 next(p);
                 strcpy(nm, "[]=");
             }
-        } else if ((!strcmp(nm, "+") || !strcmp(nm, "-") || !strcmp(nm, "!") || !strcmp(nm, "~")) && is_op(peek(p), "@") ) {
+        } else if ((!strcmp(nm, "+") || !strcmp(nm, "-") || !strcmp(nm, "!") || !strcmp(nm, "~")) && is_op(peek(p), "@") && !peek(p)->spc) {
+            next(p);
+            strcat(nm, "@");
         }
-        if ((!strcmp(nm, "+") || !strcmp(nm, "-")) && p->lx.pos < p->lx.n && p->lx.s[p->lx.pos] == '@') {
+        else if ((!strcmp(nm, "+") || !strcmp(nm, "-")) && p->lx.pos < p->lx.n && p->lx.s[p->lx.pos] == '@') {
             p->lx.pos++;
             strcat(nm, "@");
         }
@@ -2054,7 +2071,9 @@ static Node *parse_pattern_primary(P *p) {
     }
     // a value: literal, constant, range
     Node *v = node(p, N_PAT_VAL);
+    p->in_pattern++;
     v->a = parse_range(p);
+    p->in_pattern--;
     if (v->a->type == N_CONST && is_op(&p->tok, "(") && !p->tok.spc) {
         // Const(pattern...)
         next(p);
@@ -2299,7 +2318,7 @@ static Node *ident_ref(P *p, Tok *t) {
             int k = 0;
             if (!strcmp(s, "it")) k = 1;
             else if (s[0] == '_' && s[1] >= '1' && s[1] <= '9' && !s[2]) k = s[1] - '0' + 1;
-            if (k && !(is_op(peek(p), "(") && !peek(p)->spc) && !can_start_arg(p)) {
+            if (k && !(is_op(peek(p), "(") && !peek(p)->spc)) {
                 if (k > bs->implicit) bs->implicit = k;
                 if (k > 2) {
                     for (int j = 1; j < k; j++) {
@@ -2829,6 +2848,23 @@ static Node *parse_expr(P *p) {
         a = 0;
     } else {
         a = parse_arg(p);
+        if ((is_op(&p->tok, "=>") || is_kw(&p->tok, "in")) && p->no_do == 0) {
+            // one-line pattern matching: expr => pattern, expr in pattern
+            bool test = is_kw(&p->tok, "in");
+            int line = p->tok.line;
+            next(p);
+            Node *c = node(p, N_CASE_IN);
+            c->line = line;
+            c->a = a;
+            Node *w = node(p, N_IN);
+            w->a = parse_top_pattern(p);
+            if (test) {
+                w->b = node(p, N_TRUE);
+                c->c = node(p, N_FALSE);
+            } else w->b = node(p, N_NIL);
+            push(c, w);
+            a = c;
+        }
         if (is_op(&p->tok, ",") && is_assignable(a) && p->no_do == 0) a = parse_masgn(p, a);
         else if (is_op(&p->tok, ",") && is_assignable(a) && p->no_do > 0 && false) a = parse_masgn(p, a);
     }
