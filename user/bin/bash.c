@@ -43,12 +43,23 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+
+#ifndef S_ISSOCK
+#define S_ISSOCK(m) (((m) & 0170000) == 0140000)
+#endif
+#ifndef S_ISUID
+#define S_ISUID 04000
+#endif
+#ifndef S_ISGID
+#define S_ISGID 02000
+#endif
 
 #define BASH_VERSION_STR "5.2.0(1)-exs"
 
@@ -607,15 +618,6 @@ static void arr_assign_list(const char *name, char **vals, int n) {
     for (int i = 0; i < n; i++) arr_set(v, i, vals[i]);
 }
 
-// Number of set elements.
-static long arr_count(Var *v) {
-    if (v->flags & V_ASSOC) return v->an;
-    if (!(v->flags & V_ARRAY)) return v->val ? 1 : 0;
-    long c = 0;
-    for (long i = 0; i < v->alen; i++)
-        if (v->arr[i]) c++;
-    return c;
-}
 
 // --- positional parameters
 
@@ -998,10 +1000,14 @@ static long long ar_mul(Ar *a) {
         char c = a->s[a->i];
         if ((c == '*' || c == '/' || c == '%') && a->s[a->i + 1] != '=' && !(c == '*' && a->s[a->i + 1] == '*')) {
             a->i++;
+            int at = a->i;
             long long r = ar_pow(a);
             if (c == '*') v *= r;
             else if (r == 0) {
-                if (!a->noeval) ar_error(a, "division by 0");
+                if (!a->noeval) {
+                    a->i = at;
+                    ar_error(a, "division by 0");
+                }
                 v = 0;
             } else if (r == -1) v = c == '/' ? -v : 0;
             else v = c == '/' ? v / r : v % r;
@@ -1477,6 +1483,14 @@ static int skip_dollar(Parser *p, int i, bool in_dq) {
     }
     if (n == '{') return skip_param(p, i, in_dq);
     if (n == '\'' && !in_dq) return skip_ansi(p, i);
+    if (n == '[') {
+        int depth = 0, j = i + 1;
+        for (; p->s[j]; j++) {
+            if (p->s[j] == '[') depth++;
+            else if (p->s[j] == ']' && --depth == 0) return j + 1;
+        }
+        p_eof(p);
+    }
     return i + 1;
 }
 
@@ -3377,16 +3391,6 @@ static void emit_values(XB *x, PVal *pv, int ctx) {
     }
 }
 
-// Joins values into one string (for operators on a whole value).
-static char *pval_join(PVal *pv) {
-    Str b = {0};
-    char j = pv->star || !pv->is_list ? join_char() : ' ';
-    for (int k = 0; k < pv->vals.n; k++) {
-        if (k && j) sb_putc(&b, j);
-        sb_puts(&b, pv->vals.v[k]);
-    }
-    return sb_take(&b);
-}
 
 static char *quote_for_reuse(const char *s);
 
@@ -4016,13 +4020,35 @@ static int expand_dollar(XB *x, const char *w, int i, int len, int ctx) {
             long long v = arith_eval(inner, &err);
             free(inner);
             if (err) {
-                exp_error = true;
+                exp_error = exp_fatal = true;
                 return -1;
             }
             char tmp[32];
             snprintf(tmp, sizeof(tmp), "%lld", v);
             xb_adds(x, tmp, fl);
             return e;
+        }
+    }
+    if (n == '[') { // $[expr]: old arithmetic
+        int depth = 0, e = i + 1;
+        for (; e < len; e++) {
+            if (w[e] == '[') depth++;
+            else if (w[e] == ']' && --depth == 0) break;
+        }
+        if (e < len) {
+            char *inner = expand_str_ctx(w + i + 2, e - (i + 2), CX_DQ | CX_ARITH);
+            if (!inner) return -1;
+            bool err = false;
+            long long v = arith_eval(inner, &err);
+            free(inner);
+            if (err) {
+                exp_error = exp_fatal = true;
+                return -1;
+            }
+            char tmp[32];
+            snprintf(tmp, sizeof(tmp), "%lld", v);
+            xb_adds(x, tmp, fl);
+            return e + 1;
         }
     }
     if (n == '(') {
@@ -5877,7 +5903,6 @@ static char *expand_regex(const char *w) {
     return sb_take(&b);
 }
 
-static void xtrace_cond(Cond *c);
 
 static int cond_eval(Cond *c) {
     switch (c->type) {
@@ -8308,6 +8333,7 @@ static void ed_set(const char *s) {
 
 static void ed_insert(const char *s, int n) {
     sb_grow(&ed.buf, n);
+    ed.buf.s[ed.buf.n] = 0;
     memmove(ed.buf.s + ed.pos + n, ed.buf.s + ed.pos, ed.buf.n - ed.pos + 1);
     memcpy(ed.buf.s + ed.pos, s, n);
     ed.buf.n += n;
@@ -8940,7 +8966,7 @@ int main(int argc, char **argv) {
     signal(SIGQUIT, SIG_IGN);
     signal(SIGTERM, SIG_IGN);
     sh_expand_aliases = true;
-    var_set("PS1", "\\[\\e[92m\\]\\u@\\h\\[\\e[0m\\]:\\[\\e[94m\\]\\w\\[\\e[0m\\]\\$ ");
+    if (!var_get("PS1")) var_set("PS1", "\\[\\e[92m\\]\\u@\\h\\[\\e[0m\\]:\\[\\e[94m\\]\\w\\[\\e[0m\\]$ ");
     hist_load_file();
     if (login_shell && !noprofile) {
         source_file("/etc/profile", 0, 0, true);
