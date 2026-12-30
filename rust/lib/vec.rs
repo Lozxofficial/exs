@@ -16,6 +16,17 @@ pub fn from_elem<T: Clone>(x: T, n: usize) -> Vec<T> {
     v
 }
 
+// vec![a, b, c]: the array literal lets an expected element type coerce each element
+pub fn __from_array<T, const N: usize>(a: [T; N], n: usize) -> Vec<T> {
+    let mut v: Vec<T> = Vec::with_capacity(n);
+    unsafe {
+        crate::ptr::copy_nonoverlapping(&a as *const [T; N] as *const T, v.as_mut_ptr(), n);
+        v.set_len(n);
+    }
+    crate::mem::forget(a);
+    v
+}
+
 impl<T> Vec<T> {
     pub const fn new() -> Vec<T> { Vec { ptr: 0 as *mut T, cap: 0, len: 0 } }
     pub fn with_capacity(cap: usize) -> Vec<T> {

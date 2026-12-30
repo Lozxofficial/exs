@@ -212,6 +212,7 @@ static Type *dyn_type(Env *env, List *bounds, Loc loc) {
     return r;
 }
 
+static void bound_obligs(Ctx *cx, Env *env, Type *ty, List *bounds, Loc loc);
 Type *conv(Env *env, Node *t) {
     switch (t->kind) {
     case T_REF: return ty_ref(conv(env, t->a), t->flags & NF_MUT);
@@ -224,8 +225,10 @@ Type *conv(Env *env, Node *t) {
             const char *nm = ((PathSeg *)t->b->path->segs.items[0])->name;
             for (int i = 0; i < env->n; i++)
                 if (env->names[i] == nm) {
-                    Type *a = ty_array(el, -1);
-                    return a;
+                    Type *n = ty_resolve(env->types[i]);
+                    if (n->kind == TY_CONST) return ty_array(el, n->len);
+                    if (n->kind == TY_VAR) return ty_array_var(el, n);
+                    return ty_array(el, -1);
                 }
         }
         return ty_array(el, const_eval_int(env, t->b));
@@ -249,6 +252,8 @@ Type *conv(Env *env, Node *t) {
     case T_IMPL: {
         // return position: a fresh variable, fixed by the body
         Type *v = ty_var(0);
+        // its bounds guide the body: closure parameter types, Iterator<Item = T>
+        if (env->ctx) bound_obligs(env->ctx, env, v, &t->list, t->loc);
         return v;
     }
     case T_PATH: return conv_path(env, t);
@@ -503,6 +508,31 @@ static bool supertrait_of(TraitDef *sub, TraitDef *sup, int depth) {
 }
 
 // Do the bounds of an impl's generic parameters hold for these arguments?
+// The parts of a bound that type_implements does not check: the return
+// type of Fn(A) -> B, and associated type bindings (Iterator<Item = T>).
+static bool bound_bindings_hold(Env *env, Path *bp, TraitDef *tr, Type *a, Type **targs, int nt) {
+    PathSeg *last = bp->segs.items[bp->segs.len - 1];
+    if (last->fn_sugar) {
+        Type *ret;
+        Type *ps = closure_fn_sig(a, &ret);
+        if (ps) {
+            if (!ty_unify(ps, targs[0])) return false;
+            if (!ty_unify(ret, last->fn_ret ? conv(env, last->fn_ret) : T_UNIT)) return false;
+        }
+        return true;
+    }
+    for (int k = 0; k < last->assoc.len; k++) {
+        AssocBind *ab = last->assoc.items[k];
+        int mark = trail_mark();
+        in_probe++;
+        Type *r = project(NULL, tr, a, targs, nt, ab->name, bp->segs.len ? (Loc){0} : (Loc){0});
+        in_probe--;
+        (void)mark;
+        if (!ty_unify(r, conv(env, ab->ty))) return false;
+    }
+    return true;
+}
+
 static bool impl_bounds_hold(ImplDef *im, Type **args, int depth) {
     Generics *g = im->generics;
     Env env = {0};
@@ -510,7 +540,7 @@ static bool impl_bounds_hold(ImplDef *im, Type **args, int depth) {
     for (int i = 0; i < g->params.len; i++) {
         GenericParam *gp = g->params.items[i];
         Type *a = ty_resolve(args[i]);
-        if (a->kind == TY_VAR) continue;
+        if (a->kind == TY_VAR && a->var_kind == VAR_GENERAL) continue;
         for (int b = 0; b < gp->bounds.len; b++) {
             Path *bp = gp->bounds.items[b];
             TraitDef *tr = path_trait(im->mod, bp, im->loc);
@@ -518,6 +548,7 @@ static bool impl_bounds_hold(ImplDef *im, Type **args, int depth) {
             int nt;
             Type **targs = trait_args_from_path(&env, tr, bp, &nt);
             if (!type_implements(tr, a, targs, nt, depth + 1)) return false;
+            if (!bound_bindings_hold(&env, bp, tr, a, targs, nt)) return false;
         }
     }
     for (int i = 0; i < g->where.len; i++) {
@@ -531,6 +562,7 @@ static bool impl_bounds_hold(ImplDef *im, Type **args, int depth) {
             int nt;
             Type **targs = trait_args_from_path(&env, tr, bp, &nt);
             if (!type_implements(tr, a, targs, nt, depth + 1)) return false;
+            if (!bound_bindings_hold(&env, bp, tr, a, targs, nt)) return false;
         }
     }
     return true;
@@ -617,6 +649,10 @@ static ImplDef *find_impl_depth(TraitDef *tr, Type *self_ty, Type **trait_args, 
     return found;
 }
 
+void find_impl_count(TraitDef *tr, Type *self_ty, Type **trait_args, int ntargs, int *count) {
+    find_impl_depth(tr, self_ty, trait_args, ntargs, NULL, 0, count);
+}
+
 ImplDef *find_impl(TraitDef *tr, Type *self_ty, Type **trait_args, int ntargs, Type ***impl_args_out) {
     return find_impl_depth(tr, self_ty, trait_args, ntargs, impl_args_out, 0, NULL);
 }
@@ -624,7 +660,7 @@ ImplDef *find_impl(TraitDef *tr, Type *self_ty, Type **trait_args, int ntargs, T
 bool type_implements(TraitDef *tr, Type *self_ty, Type **targs, int ntargs, int depth) {
     self_ty = ty_resolve(self_ty);
     if (is_lang_trait(tr, "Sized") || is_lang_trait(tr, "Send") || is_lang_trait(tr, "Sync")) return true;
-    if (self_ty->kind == TY_VAR) return true;
+    if (self_ty->kind == TY_VAR && self_ty->var_kind == VAR_GENERAL) return true;
     if (fn_trait_of(tr)) {
         Type *t = self_ty;
         while (t->kind == TY_REF) t = ty_resolve(t->args[0]);
@@ -642,9 +678,16 @@ bool type_implements(TraitDef *tr, Type *self_ty, Type **targs, int ntargs, int 
 }
 
 // The type of <self as tr>::name.
+static int proj_final;
 Type *project(Env *env, TraitDef *tr, Type *self, Type **targs, int ntargs, const char *name, Loc loc) {
+    if (ntargs) {
+        // callers pass arrays on their stack; obligations keep them
+        Type **c = xmalloc(sizeof(Type *) * ntargs);
+        memcpy(c, targs, sizeof(Type *) * ntargs);
+        targs = c;
+    }
     self = ty_resolve(self);
-    if (self->kind == TY_VAR) {
+    if (self->kind == TY_VAR && self->var_kind == VAR_GENERAL) {
         if (!env || !env->ctx) {
             if (in_probe) return ty_var(0);
             fatal_at(loc, "type annotations needed: cannot find `%s` of an unknown type", name);
@@ -668,6 +711,25 @@ Type *project(Env *env, TraitDef *tr, Type *self, Type **targs, int ntargs, cons
     }
     if (self->kind == TY_DYN && self->dyn->fn_ret && (!strcmp(name, "Item") || !strcmp(name, "Output")))
         return self->dyn->fn_ret;
+    // operators on primitives behind references (&u32 % 3), seen once the types are known
+    if (tr->lang && !strcmp(name, "Output") && ntargs <= 1) {
+        static const char *ops[] = {"Add", "Sub", "Mul", "Div", "Rem", "BitAnd", "BitOr", "BitXor", "Shl", "Shr", NULL};
+        bool op = false;
+        for (int k = 0; ops[k]; k++)
+            if (!strcmp(tr->lang, ops[k])) op = true;
+        Type *lb = self;
+        int nl = 0;
+        while (lb->kind == TY_REF) lb = ty_resolve(lb->args[0]), nl++;
+        Type *rb = ntargs ? ty_resolve(targs[0]) : NULL;
+        int nr = 0;
+        while (rb && rb->kind == TY_REF) rb = ty_resolve(rb->args[0]), nr++;
+        if (op && (nl || nr) && rb && (lb->kind == TY_INT || lb->kind == TY_FLOAT || lb->kind == TY_BOOL) &&
+            (rb->kind == TY_INT || rb->kind == TY_FLOAT || rb->kind == TY_BOOL ||
+             (rb->kind == TY_VAR && rb->var_kind != VAR_GENERAL))) {
+            if (strcmp(tr->lang, "Shl") && strcmp(tr->lang, "Shr")) ty_unify(lb, rb);
+            return lb;
+        }
+    }
     // trait arguments not given: Self::Output inside `trait Index<Idx>` etc.
     int ng = tr->generics ? tr->generics->params.len : 0;
     if (ntargs < ng) {
@@ -682,7 +744,7 @@ Type *project(Env *env, TraitDef *tr, Type *self, Type **targs, int ntargs, cons
         bool vars = ty_has_vars(self);
         for (int k = 0; k < ntargs; k++)
             if (targs[k] && ty_has_vars(targs[k])) vars = true;
-        if (env && env->ctx && vars) {
+        if (env && env->ctx && vars && !proj_final) {
             Oblig *o = xmalloc(sizeof *o);
             o->kind = OB_PROJ;
             o->trait = tr;
@@ -742,15 +804,29 @@ Type *closure_fn_sig(Type *t, Type **ret) {
 
 void add_oblig(Ctx *cx, Oblig *o) { list_push(&cx->obligs, o); }
 
-bool solve_obligs(Ctx *cx, bool final) {
+bool solve_obligs(Ctx *cx, bool final_) {
     bool any = false, progress = true;
-    while (progress) {
+    // final: first solve what is known, then force the rest
+    bool final = false;
+    while (progress || (final_ && !final)) {
+        if (!progress) {
+            final = true;
+            if (getenv("EXS_RUSTC_OBLIGS"))
+                for (int i = 0; i < cx->obligs.len; i++) {
+                    Oblig *o = cx->obligs.items[i];
+                    if (o->done) continue;
+                    fprintf(stderr, "pending %d line %d: %s %s", o->kind, o->loc.line, o->trait ? o->trait->name : "-", ty_str(o->self));
+                    for (int k = 0; k < o->ntargs; k++) fprintf(stderr, " [%s]", ty_str(o->targs[k]));
+                    if (o->kind == OB_FNBOUND) fprintf(stderr, " params %s ret %s", ty_str(o->params), ty_str(o->ret));
+                    fprintf(stderr, " %s -> %s\n", o->name ? o->name : "", o->result ? ty_str(o->result) : "");
+                }
+        }
         progress = false;
         for (int i = 0; i < cx->obligs.len; i++) {
             Oblig *o = cx->obligs.items[i];
             if (o->done) continue;
             Type *s = ty_resolve(o->self);
-            if (s->kind == TY_VAR) continue;
+            if (s->kind == TY_VAR && !(o->kind == OB_PROJ && s->var_kind != VAR_GENERAL && !final)) continue;
             if (o->kind == OB_PROJ) {
                 bool tv = ty_has_vars(s);
                 for (int k = 0; k < o->ntargs; k++)
@@ -765,10 +841,31 @@ bool solve_obligs(Ctx *cx, bool final) {
                     trail_undo(mark);
                     if (count != 1 && !(fn_trait_of(o->trait))) continue;
                 }
+                proj_final += final;
                 Type *r = project(&cx->env, o->trait, s, o->targs, o->ntargs, o->name, o->loc);
+                proj_final -= final;
                 if (!ty_unify(o->result, r))
                     fatal_at(o->loc, "type mismatch resolving `<%s as %s>::%s`: expected `%s`, found `%s`", ty_str(s),
                              o->trait->name, o->name, ty_str(o->result), ty_str(r));
+                o->done = true;
+                progress = any = true;
+            } else if (o->kind == OB_TRAIT) {
+                if (final) {
+                    o->done = true;
+                    continue;
+                }
+                int count = 0;
+                int mark = trail_mark();
+                in_probe++;
+                find_impl_depth(o->trait, s, o->targs, o->ntargs, NULL, 0, &count);
+                in_probe--;
+                trail_undo(mark);
+                if (count == 0) o->done = true;
+                if (count != 1) continue;
+                Type **iargs;
+                in_probe++;
+                find_impl(o->trait, s, o->targs, o->ntargs, &iargs);
+                in_probe--;
                 o->done = true;
                 progress = any = true;
             } else if (o->kind == OB_FNBOUND) {
@@ -826,6 +923,20 @@ static void bound_obligs(Ctx *cx, Env *env, Type *ty, List *bounds, Loc loc) {
                 o->loc = loc;
                 add_oblig(cx, o);
             }
+        } else {
+            // B: FromIterator<T>: once B is known, its impl decides T
+            TraitDef *tr = path_trait(env->mod, bp, loc);
+            if (!tr->generics || !tr->generics->params.len) continue;
+            int nt;
+            Type **targs = trait_args_from_path(env, tr, bp, &nt);
+            Oblig *o = xmalloc(sizeof *o);
+            o->kind = OB_TRAIT;
+            o->trait = tr;
+            o->self = ty;
+            o->targs = targs;
+            o->ntargs = nt;
+            o->loc = loc;
+            add_oblig(cx, o);
         }
     }
 }

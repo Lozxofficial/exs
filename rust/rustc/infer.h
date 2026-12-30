@@ -78,6 +78,7 @@ bool solve_obligs(Ctx *cx, bool final);
 void sig_obligations(Ctx *cx, FnDecl *fd, Type **targs, int ntargs, Type *self_ty, Loc loc);
 Type *closure_fn_sig(Type *t, Type **ret);  // a callable's params tuple and return
 TraitDef *fn_trait_of(TraitDef *tr);
+void find_impl_count(TraitDef *tr, Type *self_ty, Type **trait_args, int ntargs, int *count);
 Callee *callee_for_trait_impl(TraitDef *tr, const char *method, Type *self_ty, Type **trait_args, int ntrait_args,
                               Type **method_args, int nmethod_args, Loc loc);
 int resolve_path_partial(Module *m, Path *p, int ns, Def *out, Loc loc);

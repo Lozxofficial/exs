@@ -385,6 +385,7 @@ enum {
 enum {
     TY_INT = 1, TY_FLOAT, TY_BOOL, TY_CHAR, TY_STR, TY_NEVER, TY_TUPLE, TY_ARRAY, TY_SLICE,
     TY_REF, TY_PTR, TY_ADT, TY_FNPTR, TY_CLOSURE, TY_VAR, TY_DYN, TY_FNDEF,
+    TY_CONST,  // the value of a const generic argument (len)
 };
 
 enum { VAR_GENERAL, VAR_INT, VAR_FLOAT };
@@ -402,7 +403,7 @@ struct Type {
     bool mut;     // TY_REF, TY_PTR
     Type **args;  // ADT args; tuple elems; ref/ptr/slice/array: args[0]; fnptr params
     int nargs;
-    int64_t len;  // TY_ARRAY
+    int64_t len;  // TY_ARRAY (-1 with args[1] a var: a const generic length), TY_CONST
     AdtDef *adt;
     Type *ret;    // TY_FNPTR
     // closures
@@ -425,6 +426,9 @@ Type *ty_ref(Type *t, bool mut);
 Type *ty_ptr(Type *t, bool mut);
 Type *ty_slice(Type *t);
 Type *ty_array(Type *t, int64_t n);
+Type *ty_array_var(Type *t, Type *n);
+Type *ty_const(int64_t v);
+int64_t ty_array_len(Type *t);
 Type *ty_tuple(Type **elems, int n);
 Type *ty_adt(AdtDef *adt, Type **args, int n);
 Type *ty_fnptr(Type **params, int n, Type *ret);
@@ -568,6 +572,7 @@ typedef struct Instance {
     Coerce **coerce;
     Def *res;         // path resolution
     Local **local;    // path -> local; pattern binding -> local
+    Type **cgen;      // path -> the value of a const generic parameter (TY_CONST once known)
     int *bm;          // pattern binding mode / match ergonomics derefs on patterns
     int *pderef;      // patterns: auto-deref count (match ergonomics)
     int *field_idx;   // field expressions: field index; struct literals...

@@ -940,11 +940,11 @@ static Node *parse_macro(Parser *P, const char *name, Loc loc) {
                     if (at(P, close)) break;
                     list_push(&elems, parse_expr(P));
                 }
-                // { let mut v = Vec::with_capacity(n); v.push(a); ...; v }
+                // ::std::vec::__from_array([a, b, ...], n)
                 Buf b = {0};
-                buf_printf(&b, "{ let mut __v = ::std::vec::Vec::with_capacity(%d); ", elems.len);
-                for (int i = 0; i < elems.len; i++) buf_printf(&b, "__v.push($%d); ", i);
-                buf_adds(&b, "__v }");
+                buf_adds(&b, "::std::vec::__from_array([");
+                for (int i = 0; i < elems.len; i++) buf_printf(&b, "%s$%d", i ? ", " : "", i);
+                buf_printf(&b, "], %d)", elems.len);
                 n = parse_template(P, b.s, (Node **)elems.items, elems.len, loc);
             }
         }

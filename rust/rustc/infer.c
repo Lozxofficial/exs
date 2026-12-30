@@ -118,6 +118,17 @@ static _Noreturn void mismatch(Loc loc, Type *expected, Type *found) {
     fatal_at(loc, "mismatched types: expected `%s`, found `%s`", ty_str(expected), ty_str(found));
 }
 
+
+// An expected type that a value usually reaches by unsized coercion
+// (Box<dyn Trait>, &dyn Trait, Rc<[T]>): only a hint for calls, not a constraint.
+static bool unsize_target(Type *t) {
+    t = ty_resolve(t);
+    if ((t->kind == TY_REF || t->kind == TY_ADT) && t->nargs > 0) {
+        Type *a = ty_resolve(t->args[0]);
+        return a->kind == TY_DYN;
+    }
+    return false;
+}
 static void unify_or_die(Loc loc, Type *expected, Type *found) {
     if (!ty_unify(expected, found)) mismatch(loc, ty_deep(expected), ty_deep(found));
 }
@@ -597,7 +608,7 @@ static Type *variant_type(Ctx *cx, AdtDef *a, PathSeg *seg, Loc loc) {
 }
 
 // What a value path names.
-enum { VP_LOCAL, VP_FN, VP_CTOR, VP_UNIT, VP_CONST, VP_STATIC };
+enum { VP_LOCAL, VP_FN, VP_CTOR, VP_UNIT, VP_CONST, VP_STATIC, VP_CGEN };
 typedef struct VPath {
     int kind;
     Local *local;
@@ -741,6 +752,20 @@ static bool resolve_vpath(Ctx *cx, Node *e, Path *p, VPath *vp, bool want_value)
             vp->kind = VP_LOCAL;
             vp->local = l;
             return true;
+        }
+        // a const generic parameter
+        for (int i = cx->env.n - 1; i >= 0; i--) {
+            if (cx->env.names[i] != s0->name || !cx->env.gens[i]) continue;
+            Generics *g = cx->env.gens[i];
+            for (int k = 0; k < g->params.len; k++) {
+                GenericParam *gp = g->params.items[k];
+                if (gp->name == s0->name && gp->is_const) {
+                    vp->kind = VP_CGEN;
+                    vp->adt_ty = cx->env.types[i];
+                    vp->item = (Item *)gp;
+                    return true;
+                }
+            }
         }
     }
     // <T as Trait>::name / <T>::name
@@ -913,6 +938,11 @@ static Type *check_path(Ctx *cx, Node *e) {
     case VP_UNIT:
         in->variant[e->id] = vp.variant;
         return vp.adt_ty;
+    case VP_CGEN: {
+        in->cgen[e->id] = vp.adt_ty;
+        GenericParam *gp = (GenericParam *)vp.item;
+        return gp->const_ty ? conv(&cx->env, gp->const_ty) : T_USIZE;
+    }
     case VP_CTOR: {
         in->variant[e->id] = vp.variant;
         Callee *c = xmalloc(sizeof(Callee));
@@ -950,7 +980,7 @@ static Type *check_call(Ctx *cx, Node *e, Type *expected) {
             in->callee[f->id] = vp.callee;
             Sig s = callee_sig(cx, vp.callee, e->loc);
             rec(cx, f, ty_fnptr(s.params, s.n, s.ret));
-            if (expected && !has_impl_trait(vp.callee->fn->ret)) {
+            if (expected && !has_impl_trait(vp.callee->fn->ret) && !unsize_target(expected)) {
                 // let the expected type guide generic arguments (e.g. Vec::new())
                 int mark = trail_mark();
                 if (!ty_unify(s.ret, expected)) trail_undo(mark);
@@ -1021,7 +1051,7 @@ found:;
         if (!(p0->kind == TY_REF && r0->kind == TY_REF && ty_unify(p0->args[0], r0->args[0])))
             fatal_at(e->loc, "mismatched receiver: expected `%s`, found `%s`", ty_str(s.params[0]), ty_str(recv));
     }
-    if (expected) {
+    if (expected && !unsize_target(expected)) {
         int mark = trail_mark();
         if (!ty_unify(s.ret, expected)) trail_undo(mark);
     }
@@ -1228,6 +1258,24 @@ static Type *check_binary(Ctx *cx, Node *e, Type *expected) {
     const char *trn = op_trait(op, &method);
     TraitDef *tr = T_(trn);
     Type *targs[1] = {rt};
+    if (!ty_has_vars(lt) && !ty_has_vars(rt) && !type_implements(tr, lt, targs, 1, 0)) {
+        // one impl for the left side: the right side coerces to its argument (String + &String)
+        Type *v = ty_var(0);
+        Type *ta[1] = {v};
+        int count = 0;
+        int mark = trail_mark();
+        in_probe++;
+        find_impl_count(tr, lt, ta, 1, &count);
+        in_probe--;
+        trail_undo(mark);
+        if (count == 1) {
+            Type **iargs;
+            find_impl(tr, lt, ta, 1, &iargs);
+            coerce(cx, e->b, rt, v);
+            rt = ty_resolve(v);
+            targs[0] = rt;
+        }
+    }
     return project(&cx->env, tr, lt, targs, 1, intern0("Output"), e->loc);
 }
 
@@ -2231,6 +2279,7 @@ static void alloc_tables(Instance *in, int nids) {
     in->coerce = xmalloc((nids + 1) * sizeof(Coerce *));
     in->res = xmalloc((nids + 1) * sizeof(Def));
     in->local = xmalloc((nids + 1) * sizeof(Local *));
+    in->cgen = xmalloc((nids + 1) * sizeof(Type *));
     in->bm = xmalloc((nids + 1) * sizeof(int));
     in->pderef = xmalloc((nids + 1) * sizeof(int));
     in->field_idx = xmalloc((nids + 1) * sizeof(int));

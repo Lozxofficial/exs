@@ -60,7 +60,7 @@ pub mod hash_map {
             loop {
                 let s = self.index[i];
                 if s == 0 { return None; }
-                if s >= 2 && self.hashes[s - 2] == h && self.entries[s - 2].0.borrow() == k { return Some((i, s - 2)); }
+                if s >= 2 && self.hashes[s - 2] == h && <K as Borrow<Q>>::borrow(&self.entries[s - 2].0) == k { return Some((i, s - 2)); }
                 i = (i + 1) & (n - 1);
             }
         }
@@ -440,7 +440,7 @@ pub mod btree_map {
     }
     impl<K: Ord, V> BTreeMap<K, V> {
         fn search<Q: Ord + ?Sized>(&self, k: &Q) -> Result<usize, usize> where K: Borrow<Q> {
-            self.entries.binary_search_by(|e| e.0.borrow().cmp(k))
+            self.entries.binary_search_by(|e| <K as Borrow<Q>>::borrow(&e.0).cmp(k))
         }
         pub fn insert(&mut self, k: K, v: V) -> Option<V> {
             match self.search(&k) {

@@ -385,7 +385,7 @@ static LPlace apply_coerce(LCtx *lc, Node *e, LPlace v) {
             Ins *i = emit(lc, IR_LEA);
             i->dst = r.o;
             i->a = p.o;
-            movi(lc, O_off(r.o, 8), arr->len, 8);
+            movi(lc, O_off(r.o, 8), ty_array_len(arr), 8);
             return r;
         }
         return addr_of(lc, p);
@@ -552,7 +552,7 @@ static Arg recv_arg(LCtx *lc, Node *e, Node *recv) {
             Ins *i = emit(lc, IR_LEA);
             i->dst = r.o;
             i->a = p.o;
-            movi(lc, O_off(r.o, 8), t->len, 8);
+            movi(lc, O_off(r.o, 8), ty_array_len(t), 8);
             return (Arg){r.o, 16};
         }
         LPlace a = addr_of(lc, p);
@@ -800,6 +800,13 @@ static LPlace lower_path(LCtx *lc, Node *e) {
     Instance *in = lc->in;
     if (in->local[e->id]) return local_place(lc, in->local[e->id], e->loc);
     Type *t = node_ty(lc, e);
+    if (in->cgen[e->id]) {
+        Type *v = ty_resolve(in->cgen[e->id]);
+        if (v->kind != TY_CONST) fatal_at(e->loc, "the value of const parameter is not known here");
+        LPlace r = tmp(lc, t);
+        movi(lc, r.o, v->len, L(t).size);
+        return r;
+    }
     if (in->variant[e->id] && !(in->callee[e->id] && in->callee[e->id]->ctor)) {
         Variant *v = in->variant[e->id];
         LPlace r = tmp(lc, t);
@@ -885,7 +892,7 @@ static LPlace lower_place(LCtx *lc, Node *e, bool mut) {
         Opnd len;
         Opnd ptr;
         if (bt->kind == TY_ARRAY) {
-            len = O_imm(bt->len);
+            len = O_imm(ty_array_len(bt));
             ptr = lea(lc, base.o);
         } else {
             len = base.meta;
@@ -901,7 +908,7 @@ static LPlace lower_place(LCtx *lc, Node *e, bool mut) {
             Arg a[2] = {{iv.o, 8}, {len, 8}};
             if (len.kind == OP_IMM) {
                 Opnd l2 = O_slot(new_slot(lc, 8, 8), 0);
-                movi(lc, l2, bt->len, 8);
+                movi(lc, l2, ty_array_len(bt), 8);
                 a[1].o = l2;
             }
             call_lang(lc, "panicking::panic_bounds", NULL, 0, a, 2, T_NEVERT, e->loc);
@@ -987,14 +994,28 @@ static LPlace lower_binary(LCtx *lc, Node *e) {
         default: trn = "Shr"; method = "shr"; break;
         }
         TraitDef *tr = lang_trait(trn);
+        if (in->coerce[e->b->id] && in->coerce[e->b->id]->kind && in->coerce[e->b->id]->target)
+            rtt = R(in->coerce[e->b->id]->target);  // String + &String: the right side was coerced
         Type *ta[1] = {ty_deep(rtt)};
         Callee *c = callee_for_trait_impl(tr, intern0(method), ty_deep(lt), ta, 1, NULL, 0, e->loc);
-        if (!c) fatal_at(e->loc, "cannot apply `%s` to `%s` and `%s`", trn, ty_str(lt), ty_str(rtt));
+        if (!c) {
+            // primitives behind references, known only after inference (&u32 % 3)
+            int nl = 0, nr = 0;
+            Type *lb = R(lt), *rb = R(rtt);
+            while (lb->kind == TY_REF) lb = R(lb->args[0]), nl++;
+            while (rb->kind == TY_REF) rb = R(rb->args[0]), nr++;
+            bool prim = (lb->kind == TY_INT || lb->kind == TY_FLOAT || lb->kind == TY_BOOL) &&
+                        (rb->kind == TY_INT || rb->kind == TY_FLOAT || rb->kind == TY_BOOL);
+            if (!prim) fatal_at(e->loc, "cannot apply `%s` to `%s` and `%s`", trn, ty_str(lt), ty_str(rtt));
+            in->pderef[e->id] = nl | (nr << 8);
+            goto builtin;
+        }
         Instance *ci = instance_get(concrete(c), e->loc);
-        LPlace a = lower(lc, e->a), b = lower(lc, e->b);
+        LPlace a = lower(lc, e->a), b = lower_coerced(lc, e->b);
         Arg args[2] = {A(a, lt), A(b, rtt)};
         return call_inst(lc, ci->idx, args, 2, rt);
     }
+builtin:;
     int nl = in->pderef[e->id] & 0xff, nr = in->pderef[e->id] >> 8;
     LPlace a = lower(lc, e->a), b = lower(lc, e->b);
     Type *lt = node_ty(lc, e->a), *btt = node_ty(lc, e->b);
@@ -1396,14 +1417,14 @@ static LPlace lower_expr(LCtx *lc, Node *e) {
         LPlace r = tmp(lc, t);
         int64_t es = L(t->args[0]).size;
         LPlace v = lower(lc, e->a);
-        if (t->len <= 16) {
-            for (int64_t i = 0; i < t->len; i++) mov(lc, O_off(r.o, i * es), v.o, es);
+        if (ty_array_len(t) <= 16) {
+            for (int64_t i = 0; i < ty_array_len(t); i++) mov(lc, O_off(r.o, i * es), v.o, es);
             return r;
         }
         // a loop: p = &r; for n times: *p = v; p += es
         Opnd p = lea(lc, r.o);
         Opnd n = O_slot(new_slot(lc, 8, 8), 0);
-        movi(lc, n, t->len, 8);
+        movi(lc, n, ty_array_len(t), 8);
         int top = new_label(lc), end = new_label(lc);
         label(lc, top);
         Opnd z = bin(lc, BIN_EQ, n, O_imm(0), T_USIZE);
@@ -1787,7 +1808,7 @@ static void lower_pat(LCtx *lc, Node *p, LPlace v, Type *t, int fail) {
         Opnd len, base;
         if (t->kind == TY_ARRAY) {
             int s = new_slot(lc, 8, 8);
-            movi(lc, O_slot(s, 0), t->len, 8);
+            movi(lc, O_slot(s, 0), ty_array_len(t), 8);
             len = O_slot(s, 0);
             base = lea(lc, v.o);
         } else {

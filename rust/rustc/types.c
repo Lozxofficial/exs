@@ -74,6 +74,32 @@ Type *ty_array(Type *t, int64_t n) {
     return r;
 }
 
+// [T; N] with N a const generic parameter: the length is args[1]
+Type *ty_array_var(Type *t, Type *n) {
+    Type *r = mkty(TY_ARRAY);
+    r->args = xmalloc(2 * sizeof(Type *));
+    r->args[0] = t;
+    r->args[1] = n;
+    r->nargs = 2;
+    r->len = -1;
+    return r;
+}
+
+Type *ty_const(int64_t v) {
+    Type *r = mkty(TY_CONST);
+    r->len = v;
+    return r;
+}
+
+// an array's length; -1 when not known yet
+int64_t ty_array_len(Type *t) {
+    if (t->nargs == 2) {
+        Type *n = ty_resolve(t->args[1]);
+        return n->kind == TY_CONST ? n->len : -1;
+    }
+    return t->len;
+}
+
 Type *ty_tuple(Type **elems, int n) {
     if (n == 0) return T_UNIT;
     Type *r = mkty(TY_TUPLE);
@@ -190,7 +216,19 @@ bool ty_unify(Type *a, Type *b) {
         if (a->mut != b->mut) return false;
         return ty_unify(a->args[0], b->args[0]);
     case TY_SLICE: return ty_unify(a->args[0], b->args[0]);
-    case TY_ARRAY: return (a->len == b->len || a->len < 0 || b->len < 0) && ty_unify(a->args[0], b->args[0]);
+    case TY_ARRAY: {
+        int64_t la = ty_array_len(a), lb = ty_array_len(b);
+        if (la >= 0 && lb >= 0 && la != lb) return false;
+        if (a->nargs == 2 && b->nargs == 2) {
+            if (!ty_unify(a->args[1], b->args[1])) return false;
+        } else if (a->nargs == 2 && lb >= 0) {
+            if (!ty_unify(a->args[1], ty_const(lb))) return false;
+        } else if (b->nargs == 2 && la >= 0) {
+            if (!ty_unify(b->args[1], ty_const(la))) return false;
+        }
+        return ty_unify(a->args[0], b->args[0]);
+    }
+    case TY_CONST: return a->len == b->len;
     case TY_TUPLE:
         if (a->nargs != b->nargs) return false;
         for (int i = 0; i < a->nargs; i++)
@@ -252,6 +290,10 @@ Type *ty_deep(Type *t) {
         for (int i = 0; i < t->nargs; i++) r->args[i] = ty_deep(t->args[i]);
     }
     if (t->ret) r->ret = ty_deep(t->ret);
+    if (t->kind == TY_ARRAY && t->nargs == 2 && r->args[1]->kind == TY_CONST) {
+        r->len = r->args[1]->len;
+        r->nargs = 1;
+    }
     if (t->kind == TY_DYN) {
         DynBound *d = xmalloc(sizeof *d);
         *d = *t->dyn;
@@ -324,10 +366,15 @@ static void ty_print(Buf *b, Type *t, bool mangle) {
         if (t->nargs == 1) buf_addc(b, ',');
         buf_addc(b, ')');
         break;
+    case TY_CONST: buf_printf(b, "%lld", (long long)t->len); break;
     case TY_ARRAY:
         buf_addc(b, '[');
         ty_print(b, t->args[0], mangle);
-        buf_printf(b, "; %lld]", (long long)t->len);
+        if (ty_array_len(t) < 0 && t->nargs == 2) {
+            buf_adds(b, "; ");
+            ty_print(b, t->args[1], mangle);
+            buf_addc(b, ']');
+        } else buf_printf(b, "; %lld]", (long long)ty_array_len(t));
         break;
     case TY_SLICE:
         buf_addc(b, '[');
@@ -487,11 +534,13 @@ Layout ty_layout(Type *t) {
     case TY_NEVER: return (Layout){0, 1};
     case TY_REF: case TY_PTR: return ty_is_fat_ptr(t) ? (Layout){16, 8} : (Layout){8, 8};
     case TY_FNPTR: return (Layout){8, 8};
-    case TY_FNDEF: return (Layout){0, 1};
+    case TY_FNDEF: case TY_CONST: return (Layout){0, 1};
     case TY_TUPLE: return fields_layout(t->args, t->nargs, NULL);
     case TY_ARRAY: {
         Layout l = ty_layout(t->args[0]);
-        return (Layout){l.size * t->len, l.align};
+        int64_t n = ty_array_len(t);
+        if (n < 0) fatal("internal: layout of an array of unknown length");
+        return (Layout){l.size * n, l.align};
     }
     case TY_ADT: {
         AdtDef *a = t->adt;
