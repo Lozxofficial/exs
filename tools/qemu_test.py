@@ -492,6 +492,8 @@ BASH = [
     ("x=41; ((x++)); echo $x\n", "\n42\n", None),
     ("{up}\n", "\n42\n", "interactive bash recalls history with the arrow keys"),
     ("exit\n", "exit", None),
+]
+
 # sable (a package): the statistical data language runs its example programs
 # and a program from stdin, and reports an error without stopping. It is
 # removed again so that the package counts of later checks stay as they were.
@@ -1947,4 +1949,3 @@ if __name__ == "__main__":
         print(f"FAIL  {e}")
         write_results(str(e)[:4000])
         sys.exit(1)
-
