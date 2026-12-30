@@ -623,7 +623,12 @@ void message_of(Buf *b, term ball) {
         // where: context(Name/Arity, _)
         if (TAG(ctx) == TAG_STR && arity_of(ctx) == 2 && !strcmp(atoms[functors[VAL(H[VAL(ctx)])].atom].name, "context")) {
             term pi = deref(H[VAL(ctx) + 1]);
-            if (TAG(pi) != TAG_REF) {
+            if (TAG(pi) == TAG_STR && VAL(H[VAL(pi)]) == f_slash) {
+                write_term(b, H[VAL(pi) + 1], W_QUOTED, 0);
+                buf_adds(b, "/");
+                write_term(b, H[VAL(pi) + 2], 0, 0);
+                buf_adds(b, ": ");
+            } else if (TAG(pi) != TAG_REF) {
                 msg_term(b, pi);
                 buf_adds(b, ": ");
             }
@@ -638,6 +643,10 @@ void message_of(Buf *b, term ball) {
             buf_adds(b, "");
             msg_term(b, H[VAL(e) + 1]);
             buf_adds(b, " `");
+            msg_term(b, H[VAL(e) + 2]);
+            buf_adds(b, "' does not exist");
+        } else if (!strcmp(n, "type_error") && ar == 2 && deref(H[VAL(e) + 1]) == ATOM("evaluable")) {
+            buf_adds(b, "Arithmetic: evaluable `");
             msg_term(b, H[VAL(e) + 2]);
             buf_adds(b, "' does not exist");
         } else if (!strcmp(n, "type_error") && ar == 2) {

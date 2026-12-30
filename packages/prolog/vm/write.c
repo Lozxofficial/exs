@@ -235,8 +235,7 @@ static void w(Buf *b, term t, int flags, int prec, int depth) {
         w(b, H[i + 1], flags, lp, depth + 1);
         Atom *a = &atoms[fn->atom];
         if (f == f_comma) buf_adds(b, ",");
-        else if (is_alnumch((uint8_t)a->name[0]) || !strcmp(a->name, "->") || !strcmp(a->name, ":-") ||
-                 !strcmp(a->name, "-->") || !strcmp(a->name, "*->")) {
+        else if (is_alnumch((uint8_t)a->name[0])) {
             buf_addc(b, ' ');
             write_atom(b, fn->atom, flags);
             buf_addc(b, ' ');
@@ -250,7 +249,13 @@ static void w(Buf *b, term t, int flags, int prec, int depth) {
         if (open) buf_addc(b, ')');
         return;
     }
-    if (o && fn->arity == 1 && o->pre && f != f_minus1 + 0 * 0) {
+    if (o && fn->arity == 1 && o->pre && (fn->atom == VAL(a_minus) || fn->atom == VAL(a_plus)) &&
+        is_number(deref(H[i + 1]))) {
+        write_atom(b, fn->atom, flags); // -(1) is not the number -1
+        write_args(b, t, flags, depth);
+        return;
+    }
+    if (o && fn->arity == 1 && o->pre) {
         int p = o->pre, ap = o->pre_type == OP_FY ? p : p - 1;
         term a = deref(H[i + 1]);
         bool open = p > prec;
