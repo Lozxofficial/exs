@@ -1,0 +1,14 @@
+[10, 20, 30]
+{name: "exs", "key" => 1, nil => [5]}
+{"my key": 1, a?: 2}
+bad name: x
+ruby34.rb:6:in 'Greeter#hello'
+undefined method 'length' for nil
+"abab"
+{ab: "abab"}
+1.235e+04|    3.1416|42    |[1, :b]
+[1, 2, {}]
+[1, 3, {c: 4}]
+missing keyword: :a
+ruby34.rb:6:in 'Greeter#hello': bad name: final (ArgumentError)
+	from ruby34.rb:29:in '<main>'

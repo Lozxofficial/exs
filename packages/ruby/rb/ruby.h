@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -300,7 +301,7 @@ VALUE call_method(VALUE recv, Method *m, ID mid, int argc, VALUE *argv, VALUE bl
 VALUE yield(VALUE blk, int argc, VALUE *argv);
 VALUE yield1(VALUE blk, VALUE v);
 VALUE proc_call_self(VALUE proc, VALUE self, int argc, VALUE *argv, VALUE blk, CRef *cref);
-VALUE raise(VALUE klass, const char *fmt, ...);
+VALUE rb_raise(VALUE klass, const char *fmt, ...);
 VALUE raise_exc(VALUE exc);
 VALUE exc_new(VALUE klass, const char *fmt, ...);
 VALUE exc_new_str(VALUE klass, VALUE msg);

@@ -38,9 +38,9 @@ void flush_stdout(void) { fflush(stdout); }
 
 static VALUE io_check(VALUE io, bool write) {
     IOData *d = iod(io);
-    if (d->closed) return raise(cIOError, "closed stream");
-    if (write && !d->writable) return raise(cIOError, "not opened for writing");
-    if (!write && !d->readable) return raise(cIOError, "not opened for reading");
+    if (d->closed) return rb_raise(cIOError, "closed stream");
+    if (write && !d->writable) return rb_raise(cIOError, "not opened for writing");
+    if (!write && !d->readable) return rb_raise(cIOError, "not opened for reading");
     return Qnil;
 }
 
@@ -142,7 +142,8 @@ static VALUE k_putc(NARGS) {
     UNUSED;
     (void)self;
     VALUE c = argv[0];
-    VALUE s = FIXNUM_P(c) ? (char[]){(char)FIX2LONG(c), 0}, str_new((char[]){(char)FIX2LONG(c)}, 1) : c;
+    char ch = FIXNUM_P(c) ? (char)FIX2LONG(c) : 0;
+    VALUE s = FIXNUM_P(c) ? str_new(&ch, 1) : c;
     CK(io_write_str(v_stdout, STRING_P(s) && RSTR(s)->len > 1 ? str_new(RSTR(s)->ptr, 1) : s));
     return c;
 }
@@ -224,7 +225,7 @@ static VALUE k_gets(NARGS) {
 static VALUE io_readline(NARGS) {
     VALUE s = io_gets(self, argc, argv, blk);
     CK(s);
-    if (s == Qnil) return raise(cEOFError, "end of file reached");
+    if (s == Qnil) return rb_raise(cEOFError, "end of file reached");
     return s;
 }
 
@@ -602,7 +603,7 @@ static VALUE f_s_extname(NARGS) {
 
 static VALUE path_join_into(VALUE out, VALUE v, int depth) {
     if (ARRAY_P(v)) {
-        if (depth > 32) return raise(cArgumentError, "recursive array");
+        if (depth > 32) return rb_raise(cArgumentError, "recursive array");
         for (long i = 0; i < RARY(v)->len; i++) CK(path_join_into(out, RARY(v)->ptr[i], depth + 1));
         return out;
     }

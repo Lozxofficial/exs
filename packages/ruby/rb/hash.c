@@ -158,7 +158,7 @@ VALUE hash_aref(VALUE h, VALUE k) {
 static VALUE hash_frozen_check(VALUE h) {
     if (RBASIC(h)->flags & FL_FROZEN) {
         VALUE s = hash_inspect(h);
-        return raise(cFrozenError, "can't modify frozen Hash: %s", s == Qundef ? "" : str_cz(s));
+        return rb_raise(cFrozenError, "can't modify frozen Hash: %s", s == Qundef ? "" : str_cz(s));
     }
     return Qnil;
 }
@@ -285,7 +285,7 @@ static VALUE to_hash(VALUE v) {
         CK(r);
         if (HASH_P(r)) return r;
     }
-    return raise(cTypeError, "no implicit conversion of %s into Hash", obj_cname(v));
+    return rb_raise(cTypeError, "no implicit conversion of %s into Hash", obj_cname(v));
 }
 
 // --- methods ---
@@ -324,12 +324,12 @@ static VALUE h_s_aref(NARGS) {
         for (long i = 0; i < RARY(a)->len; i++) {
             VALUE p = RARY(a)->ptr[i];
             if (!ARRAY_P(p) || RARY(p)->len < 1 || RARY(p)->len > 2)
-                return raise(cArgumentError, "wrong element type %s at %ld (expected array)", obj_cname(p), i);
+                return rb_raise(cArgumentError, "wrong element type %s at %ld (expected array)", obj_cname(p), i);
             CK(hash_aset(h, RARY(p)->ptr[0], ary_entry(p, 1)));
         }
         return h;
     }
-    if (argc % 2) return raise(cArgumentError, "odd number of arguments for Hash");
+    if (argc % 2) return rb_raise(cArgumentError, "odd number of arguments for Hash");
     for (int i = 0; i < argc; i += 2) CK(hash_aset(h, argv[i], argv[i + 1]));
     return h;
 }

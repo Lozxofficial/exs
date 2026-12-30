@@ -1,0 +1,33 @@
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
+[1, 2, 3, 5, 7, 8, 9]
+2880067194370816120
+7 10
+15 22
+Ada      120.00
+Error: Ada has only 120
+{deposit: 1, withdraw: 1}
+the   ****
+and   **
+bat   *
+3
+nil
+["A->C", "A->B", "C->B", "A->C", "B->A", "B->C", "A->C"]
+Name   | Qty | Price
+apple  | 3   | 1.5  
+banana | 12  | 0.25 
+[20, 30, 40, 50, 60, 70, 80]
+circle with area 3.14
+rect with area 6
+13.566
+["MCMXCIV", "MMXXVI", "MMMCMXCIX"]
+"1 2 Fizz 4 Buzz Fizz 7 8 Fizz Buzz 11 Fizz 13 14 FizzBuzz"
+[["listen", "silent", "enlist"], ["google", "elgoog"], ["cat", "act", "tac"]]
+3
+true
+[1, 0, 0]
+10
+1024
+[10, 9, 8, 7]
+[1, 4, 9, 16]
+[4, 3, 2, 1]
+[1, 1, 1, 1]

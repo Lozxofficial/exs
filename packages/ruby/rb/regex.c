@@ -629,14 +629,6 @@ static int re_emit(Regex *re, int op) {
 
 static int re_arg(Regex *re, int v) { return re_emit(re, v); }
 
-static int oplen(int op) {
-    switch (op) {
-    case I_CHAR: case I_CHARI: case I_CLASS: case I_JMP: case I_SAVE: case I_MARK: case I_CHK: return 2;
-    case I_SPLIT: case I_BACKREF: return 3;
-    case I_LOOK: return 4;
-    default: return 1;
-    }
-}
 static bool can_be_empty(RNode *n);
 
 static void gen(Regex *re, RNode *n) {
@@ -1023,7 +1015,7 @@ bool regex_search(Regex *re, const char *s, long n, long start, long *caps) {
 VALUE regexp_new(VALUE src, int opts) {
     char err[512];
     Regex *re = regex_compile(RSTR(src)->ptr, RSTR(src)->len, opts, err, sizeof err);
-    if (!re) return raise(cRegexpError, "%s", err);
+    if (!re) return rb_raise(cRegexpError, "%s", err);
     VALUE r = obj_alloc(T_REGEXP, cRegexp);
     RREGEXP(r)->re = re;
     RREGEXP(r)->src = str_dup(src);
@@ -1052,7 +1044,7 @@ VALUE regexp_escape(VALUE s) {
 static VALUE as_regexp(VALUE re) {
     if (IS_T(re, T_REGEXP)) return re;
     if (STRING_P(re)) return regexp_new(regexp_escape(re), 0);
-    return raise(cTypeError, "wrong argument type %s (expected Regexp)", obj_cname(re));
+    return rb_raise(cTypeError, "wrong argument type %s (expected Regexp)", obj_cname(re));
 }
 
 VALUE reg_match_at(VALUE re, VALUE str, long pos, bool set_last) {
@@ -1305,7 +1297,7 @@ static VALUE md_aref(NARGS) {
     if (g == -3) {
         VALUE s = obj_to_s(argv[0]);
         CK(s);
-        return raise(cIndexError, "undefined group name reference: %s", str_cz(s));
+        return rb_raise(cIndexError, "undefined group name reference: %s", str_cz(s));
     }
     return match_group(self, g);
 }
@@ -1363,7 +1355,7 @@ static VALUE md_post(NARGS) {
 static VALUE md_begin(NARGS) {
     UNUSED;
     int g = group_index(self, argv[0]);
-    if (g < 0 || g >= RMATCH(self)->n) return raise(cIndexError, "index %ld out of matches", FIXNUM_P(argv[0]) ? FIX2LONG(argv[0]) : 0L);
+    if (g < 0 || g >= RMATCH(self)->n) return rb_raise(cIndexError, "index %ld out of matches", FIXNUM_P(argv[0]) ? FIX2LONG(argv[0]) : 0L);
     long b = RMATCH(self)->caps[g * 2];
     return b < 0 ? Qnil : INT2FIX(char_pos(RMATCH(self)->str, b));
 }
@@ -1371,7 +1363,7 @@ static VALUE md_begin(NARGS) {
 static VALUE md_end(NARGS) {
     UNUSED;
     int g = group_index(self, argv[0]);
-    if (g < 0 || g >= RMATCH(self)->n) return raise(cIndexError, "index %ld out of matches", FIXNUM_P(argv[0]) ? FIX2LONG(argv[0]) : 0L);
+    if (g < 0 || g >= RMATCH(self)->n) return rb_raise(cIndexError, "index %ld out of matches", FIXNUM_P(argv[0]) ? FIX2LONG(argv[0]) : 0L);
     long e = RMATCH(self)->caps[g * 2 + 1];
     return e < 0 ? Qnil : INT2FIX(char_pos(RMATCH(self)->str, e));
 }

@@ -1138,6 +1138,42 @@ tests = ["a Kotlin/Native program runs", "the Kotlin runtime: exceptions, garbag
          "a Kotlin desktop app (exs.ui) takes keyboard input"]
 note = "These checks run only when the Kotlin samples are built (make kotlin)."
 
+# --- Ruby --------------------------------------------------------------------
+
+[[req]]
+id = "HLR-RUBY-001"
+title = "Ruby programs"
+text = """pkg install ruby shall install ruby, which compiles a Ruby 3.4 program to bytecode and runs it
+on a virtual machine, from a file, -e or standard input. Programs using the language (classes,
+modules, blocks, procs and lambdas, exceptions with ensure and retry, catch and throw, keyword
+arguments, pattern matching, numbered and it block parameters) and the core library it
+provides (big integers, floats, strings, symbols, arrays, hashes, ranges, regular expressions,
+Struct, Data, Set, Comparable, Enumerable, enumerators, files and standard input and output)
+shall print what they print on CRuby 3.4, error messages and uncaught exceptions included."""
+kind = "functional"
+tests = ["pkg installs Ruby", "ruby -v", "ruby -e runs a one-line program", "ruby runs a program from standard input",
+         "Ruby: numbers, strings, control flow and methods",
+         "Ruby: classes, modules, blocks, procs and exceptions",
+         "Ruby: regexps, hashes, Struct, Set, pattern matching and enumerators",
+         "Ruby: complete programs", "Ruby: error messages, ensure, retry, catch and throw",
+         "Ruby: Ruby 3.4 behaviour and an uncaught exception", "Ruby: files, standard input and output",
+         "ruby --dump prints the bytecode"]
+verification = ["packages/ruby/test.sh --stress"]
+note = """packages/ruby/test.sh builds ruby for the host and compares each test program's output with
+its .out file; with --stress it also runs them under AddressSanitizer with the garbage collector
+collecting every few allocations. The .out files were checked against CRuby's output. Not
+provided: threads and fibers (Enumerator#next re-runs the enumeration), Rational and Complex,
+binding, and running other programs (system, backticks)."""
+
+[[req]]
+id = "HLR-RUBY-002"
+title = "Ruby errors"
+text = """ruby shall report a syntax error with its file and line, and a program's uncaught exception
+with its message, class and backtrace, and exit with status 1."""
+kind = "robustness"
+tests = ["ruby reports an uncaught exception and exits with 1", "ruby -c reports a syntax error",
+         "Ruby: Ruby 3.4 behaviour and an uncaught exception"]
+
 # --- Java --------------------------------------------------------------------
 
 [[req]]

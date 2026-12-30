@@ -1121,7 +1121,7 @@ static bool can_start_arg(P *p) {
         const char *k = id_name(t->id);
         return t->spc && (!strcmp(k, "nil") || !strcmp(k, "true") || !strcmp(k, "false") || !strcmp(k, "self") ||
                           !strcmp(k, "not") || !strcmp(k, "defined?") || !strcmp(k, "__FILE__") ||
-                          !strcmp(k, "__LINE__") || !strcmp(k, "case") || !strcmp(k, "if") && false ||
+                          !strcmp(k, "__LINE__") || !strcmp(k, "case") ||
                           !strcmp(k, "super") || !strcmp(k, "yield") || !strcmp(k, "begin") || !strcmp(k, "def") ||
                           !strcmp(k, "lambda"));
     }
@@ -1234,7 +1234,7 @@ static Node *parse_ternary(P *p) {
         Node *n = node(p, N_IF);
         n->line = c->line;
         n->a = c;
-        n->b = parse_ternary(p);
+        n->b = parse_arg(p);
         skip_nl(p);
         if (p->tok.t == TK_LABEL) {
             // `x ? a :b` lexed as a label `a:`
@@ -1243,7 +1243,7 @@ static Node *parse_ternary(P *p) {
         if (p->tok.t == TK_SYM && !p->tok.spc) perr(p, "syntax error in ternary operator");
         expect_op(p, ":");
         skip_nl(p);
-        n->c = parse_ternary(p);
+        n->c = parse_arg(p);
         return n;
     }
     return c;

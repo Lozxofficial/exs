@@ -241,7 +241,7 @@ static VALUE errno_class(int e) {
 }
 
 VALUE raise_errno(int e, const char *where, const char *path) {
-    return raise(errno_class(e), "%s @ %s - %s", strerror(e), where, path);
+    return rb_raise(errno_class(e), "%s @ %s - %s", strerror(e), where, path);
 }
 
 void init_exceptions(void) {
@@ -333,7 +333,7 @@ VALUE range_new(VALUE b, VALUE e, bool excl) {
             unw.kind = U_NONE;
             r = Qnil;
         }
-        if (r == Qnil) return raise(cArgumentError, "bad value for range");
+        if (r == Qnil) return rb_raise(cArgumentError, "bad value for range");
     }
     VALUE r = obj_alloc(T_RANGE, cRange);
     RRANGE(r)->beg = b;
@@ -458,9 +458,9 @@ static VALUE rg_size(NARGS) {
     UNUSED;
     VALUE b = RRANGE(self)->beg, e = RRANGE(self)->end;
     if (!INTEGER_P(b) && !FLOAT_P(b)) {
-        if (b == Qnil && (INTEGER_P(e) || FLOAT_P(e))) return raise(cTypeError, "can't iterate from NilClass");
+        if (b == Qnil && (INTEGER_P(e) || FLOAT_P(e))) return rb_raise(cTypeError, "can't iterate from NilClass");
         if (b == Qnil) return Qnil;
-        return raise(cTypeError, "can't iterate from %s", obj_cname(b));
+        return rb_raise(cTypeError, "can't iterate from %s", obj_cname(b));
     }
     if (e == Qnil) return flo_new(INFINITY);
     if (FIXNUM_P(b) && FIXNUM_P(e)) {
@@ -479,7 +479,7 @@ static VALUE rg_size(NARGS) {
 static VALUE rg_to_a(NARGS) {
     (void)argc, (void)argv;
     VALUE b = RRANGE(self)->beg, e = RRANGE(self)->end;
-    if (e == Qnil) return raise(cRangeError, "cannot convert endless range to an array");
+    if (e == Qnil) return rb_raise(cRangeError, "cannot convert endless range to an array");
     if (FIXNUM_P(b) && FIXNUM_P(e)) {
         long lo = FIX2LONG(b), hi = FIX2LONG(e) - ((RBASIC(self)->flags & FL_EXCL) ? 1 : 0);
         VALUE a = ary_new_cap(hi >= lo ? hi - lo + 1 : 0);
@@ -494,12 +494,12 @@ static VALUE rg_first(NARGS) {
     (void)blk;
     VALUE b = RRANGE(self)->beg;
     if (!argc) {
-        if (b == Qnil) return raise(cRangeError, "cannot get the first element of beginless range");
+        if (b == Qnil) return rb_raise(cRangeError, "cannot get the first element of beginless range");
         return b;
     }
     long n;
     if (!to_long(argv[0], &n)) return Qundef;
-    if (n < 0) return raise(cArgumentError, "negative array size (or size too big)");
+    if (n < 0) return rb_raise(cArgumentError, "negative array size (or size too big)");
     if (FIXNUM_P(b) && (FIXNUM_P(RRANGE(self)->end) || RRANGE(self)->end == Qnil)) {
         VALUE a = ary_new();
         long hi = RRANGE(self)->end == Qnil ? FIX_MAX : FIX2LONG(RRANGE(self)->end) - ((RBASIC(self)->flags & FL_EXCL) ? 1 : 0);
@@ -513,7 +513,7 @@ static VALUE rg_last(NARGS) {
     (void)blk;
     VALUE e = RRANGE(self)->end;
     if (!argc) {
-        if (e == Qnil) return raise(cRangeError, "cannot get the last element of endless range");
+        if (e == Qnil) return rb_raise(cRangeError, "cannot get the last element of endless range");
         return e;
     }
     VALUE a = rg_to_a(self, 0, 0, Qnil);
@@ -590,7 +590,7 @@ static VALUE pr_inspect(NARGS) {
 static VALUE pr_s_new(NARGS) {
     UNUSED;
     (void)self;
-    if (blk == Qnil) return raise(cArgumentError, "tried to create Proc object without a block");
+    if (blk == Qnil) return rb_raise(cArgumentError, "tried to create Proc object without a block");
     return blk;
 }
 
@@ -628,7 +628,7 @@ static VALUE k_block_given(NARGS) {
 static VALUE k_lambda(NARGS) {
     UNUSED;
     (void)self;
-    if (blk == Qnil) return raise(cArgumentError, "tried to create Proc object without a block");
+    if (blk == Qnil) return rb_raise(cArgumentError, "tried to create Proc object without a block");
     if (RPROC(blk)->iseq && !(RBASIC(blk)->flags & FL_LAMBDA)) {
         RBASIC(blk)->flags |= FL_LAMBDA;
         RPROC(blk)->brk = new_id();
@@ -655,10 +655,10 @@ static VALUE k_raise(NARGS) {
     } else if (STRING_P(argv[0]) && argc == 1) {
         exc = exc_new_str(cRuntimeError, argv[0]);
     } else {
-        if (!respond_to(argv[0], id_exception, true)) return raise(cTypeError, "exception class/object expected");
+        if (!respond_to(argv[0], id_exception, true)) return rb_raise(cTypeError, "exception class/object expected");
         exc = funcallv(argv[0], id_exception, argc > 1 ? 1 : 0, argv + 1, Qnil);
         CK(exc);
-        if (!obj_is_kind_of(exc, cException)) return raise(cTypeError, "exception object expected");
+        if (!obj_is_kind_of(exc, cException)) return rb_raise(cTypeError, "exception object expected");
         if (argc > 2) ivar_set(exc, intern("@__backtrace"), argv[2]);
     }
     if (cause != Qundef) ivar_set(exc, intern("@cause"), cause);
@@ -749,7 +749,7 @@ static VALUE parse_int_str(VALUE s, int base, bool strict) {
     if (bad && strict) {
         free(digits);
         VALUE q = str_inspect(s);
-        return raise(cArgumentError, "invalid value for Integer(): %s", str_cz(q));
+        return rb_raise(cArgumentError, "invalid value for Integer(): %s", str_cz(q));
     }
     VALUE v = n ? big_parse(digits, n, base) : INT2FIX(0);
     free(digits);
@@ -771,13 +771,13 @@ static VALUE k_Integer(NARGS) {
     if (FLOAT_P(x)) {
         if (isnan(FLOATV(x)) || isinf(FLOATV(x))) {
             if (!exc) return Qnil;
-            return raise(cFloatDomainError, "%s", isnan(FLOATV(x)) ? "NaN" : FLOATV(x) > 0 ? "Infinity" : "-Infinity");
+            return rb_raise(cFloatDomainError, "%s", isnan(FLOATV(x)) ? "NaN" : FLOATV(x) > 0 ? "Infinity" : "-Infinity");
         }
         return dbl_to_int(trunc(FLOATV(x)));
     }
     if (x == Qnil) {
         if (!exc) return Qnil;
-        return raise(cTypeError, "can't convert nil into Integer");
+        return rb_raise(cTypeError, "can't convert nil into Integer");
     }
     if (STRING_P(x)) {
         r = parse_int_str(x, argc > 1 ? (int)FIX2LONG(argv[1]) : 0, true);
@@ -817,13 +817,13 @@ static VALUE k_Float(NARGS) {
         if (!ok) {
             if (!exc) return Qnil;
             VALUE q = str_inspect(x);
-            return raise(cArgumentError, "invalid value for Float(): %s", str_cz(q));
+            return rb_raise(cArgumentError, "invalid value for Float(): %s", str_cz(q));
         }
         return flo_new(d);
     }
     if (x == Qnil) {
         if (!exc) return Qnil;
-        return raise(cTypeError, "can't convert nil into Float");
+        return rb_raise(cTypeError, "can't convert nil into Float");
     }
     return funcall(x, id_to_f, 0);
 }
@@ -876,7 +876,7 @@ static VALUE k_rand(NARGS) {
         }
         double bd, ed;
         if (num_coerce_dbl(b, &bd) && num_coerce_dbl(e, &ed)) return flo_new(bd + u * (ed - bd));
-        return raise(cArgumentError, "invalid argument");
+        return rb_raise(cArgumentError, "invalid argument");
     }
     long n;
     if (!to_long(x, &n)) return Qundef;
@@ -913,7 +913,7 @@ static VALUE at_exit_procs;
 static VALUE k_at_exit(NARGS) {
     UNUSED;
     (void)self;
-    if (blk == Qnil) return raise(cArgumentError, "called without a block");
+    if (blk == Qnil) return rb_raise(cArgumentError, "called without a block");
     ary_push(at_exit_procs, blk);
     return blk;
 }
@@ -1071,7 +1071,7 @@ static VALUE k_require_relative(NARGS) {
     if (n[0] == '/') snprintf(buf, sizeof buf, "%s%s", n, ext);
     else if (sl) snprintf(buf, sizeof buf, "%.*s/%s%s", (int)(sl - f), f, n, ext);
     else snprintf(buf, sizeof buf, "%s%s", n, ext);
-    if (!file_exists(buf)) return raise(cLoadError, "cannot load such file -- %s", buf);
+    if (!file_exists(buf)) return rb_raise(cLoadError, "cannot load such file -- %s", buf);
     (void)self;
     return require_path(buf);
 }
@@ -1087,13 +1087,13 @@ static VALUE k_load(NARGS) {
 static VALUE k_binding(NARGS) {
     UNUSED;
     (void)self;
-    return raise(cNotImplementedError, "binding is not supported");
+    return rb_raise(cNotImplementedError, "binding is not supported");
 }
 
 static VALUE k_system(NARGS) {
     UNUSED;
     (void)self;
-    return raise(cNotImplementedError, "system() is not supported on exs");
+    return rb_raise(cNotImplementedError, "system() is not supported on exs");
 }
 
 static VALUE k_frozen_literal(NARGS) { UNUSED; return self; }
@@ -1123,7 +1123,7 @@ static VALUE tm_s_at(NARGS) {
     UNUSED;
     double d;
     if (IS_T(argv[0], T_OBJECT) && obj_is_kind_of(argv[0], cTime)) d = time_val(argv[0]);
-    else if (!num_coerce_dbl(argv[0], &d)) return raise(cTypeError, "can't convert %s into an exact number", obj_cname(argv[0]));
+    else if (!num_coerce_dbl(argv[0], &d)) return rb_raise(cTypeError, "can't convert %s into an exact number", obj_cname(argv[0]));
     return time_new_at(self, d, 0);
 }
 
@@ -1212,7 +1212,7 @@ static VALUE tm_utc_offset(NARGS) { UNUSED; return INT2FIX(0); }
 static VALUE tm_plus(NARGS) {
     UNUSED;
     double d;
-    if (!num_coerce_dbl(argv[0], &d)) return raise(cTypeError, "can't convert %s into an exact number", obj_cname(argv[0]));
+    if (!num_coerce_dbl(argv[0], &d)) return rb_raise(cTypeError, "can't convert %s into an exact number", obj_cname(argv[0]));
     return time_new_at(obj_class(self), time_val(self) + d, 0);
 }
 
@@ -1220,7 +1220,7 @@ static VALUE tm_minus(NARGS) {
     UNUSED;
     if (HEAP_P(argv[0]) && obj_is_kind_of(argv[0], cTime)) return flo_new(time_val(self) - time_val(argv[0]));
     double d;
-    if (!num_coerce_dbl(argv[0], &d)) return raise(cTypeError, "can't convert %s into an exact number", obj_cname(argv[0]));
+    if (!num_coerce_dbl(argv[0], &d)) return rb_raise(cTypeError, "can't convert %s into an exact number", obj_cname(argv[0]));
     return time_new_at(obj_class(self), time_val(self) - d, 0);
 }
 
@@ -1369,7 +1369,7 @@ static VALUE rnd_rand(NARGS) {
     }
     long n;
     if (!to_long(x, &n)) return Qundef;
-    if (n <= 0) return raise(cArgumentError, "invalid argument - %ld", n);
+    if (n <= 0) return rb_raise(cArgumentError, "invalid argument - %ld", n);
     return INT2FIX((long)(rs_next(r) % (uint64_t)n));
 }
 

@@ -165,7 +165,7 @@ static void mag_divmod(const uint32_t *u0, long m, const uint32_t *v0, long n, u
 VALUE big_divmod(VALUE a, VALUE b, VALUE *mod) {
     a = to_big(a), b = to_big(b);
     RBignum *x = RBIG(a), *y = RBIG(b);
-    if (y->n == 0) return raise(cZeroDivisionError, "divided by 0");
+    if (y->n == 0) return rb_raise(cZeroDivisionError, "divided by 0");
     VALUE q, r;
     if (mag_cmp(x, y) < 0) {
         q = big_alloc(1, 0);
@@ -244,7 +244,7 @@ VALUE big_parse(const char *s, long n, int base) {
 }
 
 VALUE dbl_to_int(double d) {
-    if (isnan(d) || isinf(d)) return raise(cFloatDomainError, isnan(d) ? "NaN" : d < 0 ? "-Infinity" : "Infinity");
+    if (isnan(d) || isinf(d)) return rb_raise(cFloatDomainError, isnan(d) ? "NaN" : d < 0 ? "-Infinity" : "Infinity");
     d = trunc(d);
     if (d > -4.0e18 && d < 4.0e18) return LONG2NUM((int64_t)d);
     bool neg = d < 0;
@@ -297,11 +297,11 @@ bool to_long(VALUE v, long *out) {
         return true;
     }
     if (BIGNUM_P(v)) {
-        raise(cRangeError, "bignum too big to convert into 'long'");
+        rb_raise(cRangeError, "bignum too big to convert into 'long'");
         return false;
     }
-    if (v == Qnil) raise(cTypeError, "no implicit conversion from nil to integer");
-    else raise(cTypeError, "no implicit conversion of %s into Integer", obj_cname(v));
+    if (v == Qnil) rb_raise(cTypeError, "no implicit conversion from nil to integer");
+    else rb_raise(cTypeError, "no implicit conversion of %s into Integer", obj_cname(v));
     return false;
 }
 
@@ -328,7 +328,7 @@ VALUE int_cmp(VALUE a, VALUE b) {
 static VALUE int_divmod_v(VALUE a, VALUE b, VALUE *mod) {
     if (FIXNUM_P(a) && FIXNUM_P(b)) {
         intptr_t x = FIX2LONG(a), y = FIX2LONG(b);
-        if (y == 0) return raise(cZeroDivisionError, "divided by 0");
+        if (y == 0) return rb_raise(cZeroDivisionError, "divided by 0");
         intptr_t q = x / y, r = x % y;
         if (r != 0 && ((r < 0) != (y < 0))) q--, r += y;
         if (mod) *mod = INT2FIX(r);
@@ -413,8 +413,8 @@ uint64_t num_hash(VALUE v) {
 }
 
 static VALUE coerce_fail(VALUE b, const char *into) {
-    if (b == Qnil) return raise(cTypeError, "nil can't be coerced into %s", into);
-    return raise(cTypeError, "%s can't be coerced into %s", obj_cname(b), into);
+    if (b == Qnil) return rb_raise(cTypeError, "nil can't be coerced into %s", into);
+    return rb_raise(cTypeError, "%s can't be coerced into %s", obj_cname(b), into);
 }
 
 static VALUE try_coerce(VALUE a, VALUE b, ID op) {
@@ -454,7 +454,7 @@ VALUE num_binop(VALUE a, VALUE b, int op) {
             return m;
         }
         case OPOW: {
-            if (BIGNUM_P(b)) return raise(cArgumentError, "exponent too large");
+            if (BIGNUM_P(b)) return rb_raise(cArgumentError, "exponent too large");
             long e = FIX2LONG(b);
             if (e < 0) return flo_new(pow(num_to_dbl(a), (double)e));
             return ipow(a, e);
@@ -473,7 +473,7 @@ VALUE num_binop(VALUE a, VALUE b, int op) {
     case OMINUS: return flo_new(x - y);
     case OMUL: return flo_new(x * y);
     case ODIV:
-        if (!FLOAT_P(a) && !FLOAT_P(b) && y == 0) return raise(cZeroDivisionError, "divided by 0");
+        if (!FLOAT_P(a) && !FLOAT_P(b) && y == 0) return rb_raise(cZeroDivisionError, "divided by 0");
         return flo_new(x / y);
     case OMOD: {
         double m = fmod(x, y);
@@ -521,7 +521,7 @@ static int cmp_or_fail(VALUE a, VALUE b, bool *ok) {
     *ok = r != Qnil && r != Qundef;
     if (!*ok && r != Qundef) {
         VALUE s = obj_inspect(b);
-        raise(cArgumentError, "comparison of %s with %s failed", obj_cname(a), s == Qundef ? "?" : str_cz(s));
+        rb_raise(cArgumentError, "comparison of %s with %s failed", obj_cname(a), s == Qundef ? "?" : str_cz(s));
     }
     return *ok ? (int)FIX2LONG(r) : 0;
 }
@@ -567,7 +567,7 @@ static VALUE n_to_s(NARGS) {
     if (argc) {
         long b;
         if (!to_long(argv[0], &b)) return Qundef;
-        if (b < 2 || b > 36) return raise(cArgumentError, "invalid radix %ld", b);
+        if (b < 2 || b > 36) return rb_raise(cArgumentError, "invalid radix %ld", b);
         base = (int)b;
     }
     return num_to_s(self, base);
@@ -615,7 +615,7 @@ static VALUE n_divmod(NARGS) {
     }
     double x = num_to_dbl(self), y;
     if (!num_coerce_dbl(argv[0], &y)) return coerce_fail(argv[0], "Float");
-    if (y == 0) return raise(cZeroDivisionError, "divided by 0");
+    if (y == 0) return rb_raise(cZeroDivisionError, "divided by 0");
     double q = floor(x / y);
     double m = x - q * y;
     return ary_new2(dbl_to_int(q), flo_new(m));
@@ -626,7 +626,7 @@ static VALUE n_div_int(NARGS) {
     if (INTEGER_P(self) && INTEGER_P(argv[0])) return int_divmod_v(self, argv[0], 0);
     double y;
     if (!num_coerce_dbl(argv[0], &y)) return coerce_fail(argv[0], "Integer");
-    if (y == 0) return raise(cZeroDivisionError, "divided by 0");
+    if (y == 0) return rb_raise(cZeroDivisionError, "divided by 0");
     return dbl_to_int(floor(num_to_dbl(self) / y));
 }
 
@@ -638,7 +638,7 @@ static VALUE n_fdiv(NARGS) {
 static VALUE n_remainder(NARGS) {
     UNUSED;
     if (INTEGER_P(self) && INTEGER_P(argv[0]) && FIXNUM_P(self) && FIXNUM_P(argv[0])) {
-        if (FIX2LONG(argv[0]) == 0) return raise(cZeroDivisionError, "divided by 0");
+        if (FIX2LONG(argv[0]) == 0) return rb_raise(cZeroDivisionError, "divided by 0");
         return INT2FIX(FIX2LONG(self) % FIX2LONG(argv[0]));
     }
     return flo_new(fmod(num_to_dbl(self), num_to_dbl(argv[0])));
@@ -728,7 +728,7 @@ static VALUE i_pred(NARGS) { UNUSED; return int_minus(self, INT2FIX(1)); }
 static VALUE i_chr(NARGS) {
     UNUSED;
     long c = FIX2LONG(self);
-    if (c < 0 || c > 0x10FFFF) return raise(cRangeError, "%ld out of char range", c);
+    if (c < 0 || c > 0x10FFFF) return rb_raise(cRangeError, "%ld out of char range", c);
     char buf[4];
     int n;
     if (c < 0x80 || (argc == 0 && c < 256)) buf[0] = c, n = 1;
@@ -742,7 +742,7 @@ static VALUE i_ord(NARGS) { UNUSED; return self; }
 static VALUE i_bitop(VALUE self, VALUE b, int op) {
     if (!FIXNUM_P(self) || !FIXNUM_P(b)) {
         if (!INTEGER_P(b)) return coerce_fail(b, "Integer");
-        return raise(cNotImplementedError, "bit operations on big integers are not supported");
+        return rb_raise(cNotImplementedError, "bit operations on big integers are not supported");
     }
     intptr_t x = FIX2LONG(self), y = FIX2LONG(b);
     switch (op) {
@@ -825,7 +825,7 @@ static VALUE i_bit_length(NARGS) {
 static VALUE i_digits(NARGS) {
     (void)blk;
     VALUE base = argc ? argv[0] : INT2FIX(10);
-    if (FIX2LONG(int_cmp(self, INT2FIX(0))) < 0) return raise(cMathDomainError_placeholder(), "out of domain");
+    if (FIX2LONG(int_cmp(self, INT2FIX(0))) < 0) return rb_raise(cMathDomainError_placeholder(), "out of domain");
     VALUE out = ary_new(), n = self;
     if (FIXNUM_P(n) && FIX2LONG(n) == 0) {
         ary_push(out, INT2FIX(0));
@@ -844,7 +844,7 @@ static VALUE int_sqrt(NARGS) {
     (void)self, (void)argc, (void)blk;
     VALUE n = argv[0];
     if (!INTEGER_P(n)) n = n_to_i(n, 0, 0, Qnil);
-    if (FIX2LONG(int_cmp(n, INT2FIX(0))) < 0) return raise(cMathDomainError_placeholder(), "Numerical argument is out of domain - \"isqrt\"");
+    if (FIX2LONG(int_cmp(n, INT2FIX(0))) < 0) return rb_raise(cMathDomainError_placeholder(), "Numerical argument is out of domain - \"isqrt\"");
     if (FIXNUM_P(n)) {
         long x = FIX2LONG(n), r = (long)sqrt((double)x);
         while (r * r > x) r--;
@@ -877,7 +877,7 @@ static VALUE f_finite(NARGS) { UNUSED; return BOOL(isfinite(FLOATV(self))); }
     static VALUE m_##name(NARGS) {                                                                                   \
         (void)self, (void)argc, (void)blk;                                                                           \
         double x;                                                                                                    \
-        if (!num_coerce_dbl(argv[0], &x)) return raise(cTypeError, "can't convert %s into Float", obj_cname(argv[0])); \
+        if (!num_coerce_dbl(argv[0], &x)) return rb_raise(cTypeError, "can't convert %s into Float", obj_cname(argv[0])); \
         return flo_new(fn(x));                                                                                       \
     }
 MATH1(sin, sin) MATH1(cos, cos) MATH1(tan, tan) MATH1(asin, asin) MATH1(acos, acos) MATH1(atan, atan)
@@ -890,15 +890,15 @@ VALUE cMathDomainError_placeholder(void) { return cMathDomain; }
 static VALUE m_sqrt(NARGS) {
     (void)self, (void)argc, (void)blk;
     double x;
-    if (!num_coerce_dbl(argv[0], &x)) return raise(cTypeError, "can't convert %s into Float", obj_cname(argv[0]));
-    if (x < 0) return raise(cMathDomain, "Numerical argument is out of domain - \"sqrt\"");
+    if (!num_coerce_dbl(argv[0], &x)) return rb_raise(cTypeError, "can't convert %s into Float", obj_cname(argv[0]));
+    if (x < 0) return rb_raise(cMathDomain, "Numerical argument is out of domain - \"sqrt\"");
     return flo_new(sqrt(x));
 }
 static VALUE m_log(NARGS) {
     (void)self, (void)blk;
     double x;
-    if (!num_coerce_dbl(argv[0], &x)) return raise(cTypeError, "can't convert %s into Float", obj_cname(argv[0]));
-    if (x < 0) return raise(cMathDomain, "Numerical argument is out of domain - \"log\"");
+    if (!num_coerce_dbl(argv[0], &x)) return rb_raise(cTypeError, "can't convert %s into Float", obj_cname(argv[0]));
+    if (x < 0) return rb_raise(cMathDomain, "Numerical argument is out of domain - \"log\"");
     double r = log(x);
     if (argc > 1) r /= log(num_to_dbl(argv[1]));
     return flo_new(r);

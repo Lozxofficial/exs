@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_RUBY, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -139,6 +139,15 @@ static const struct lang langs[] = {
                  "local readonly shift",
                  "cd echo printf test read pwd sleep cat ls cp mv rm mkdir grep sed pkg sh",
                  "true false", "#", false, false, false, true, false, '$', HEX(0x6CC08B)},
+    [L_RUBY] = {"Ruby", ".rb .rake Gemfile Rakefile",
+                "BEGIN END alias and begin break case class def defined? do else elsif end ensure for if in "
+                "module next not or redo rescue retry return super then undef unless until when while yield "
+                "require require_relative attr_reader attr_writer attr_accessor private public protected "
+                "raise puts lambda proc loop",
+                "Integer Float String Symbol Array Hash Range Proc Struct Set Comparable Enumerable Kernel "
+                "Object Exception StandardError",
+                "true false nil self __FILE__ __LINE__ __method__", "#", false, false, false, false, false, 'R',
+                HEX(0xE0525A)},
     [L_XML] = {"XML", ".xml .html .htm .svg .xhtml .plist .xsd .xsl .iml", 0, 0, 0, 0, false, false, false, false,
                false, '<', HEX(0xE5737A)},
     [L_MAKE] = {"Makefile", "Makefile makefile GNUmakefile .mk .make",
@@ -1550,6 +1559,7 @@ static bool load_into(struct doc *d, const char *path, char *err, int errlen) {
     if (d->lang == L_TEXT && d->len > 2 && !memcmp(d->s, "#!", 2) && line_end(d, 0) > 2) {
         if (strstr(d->s, "sh") && strstr(d->s, "sh") < d->s + line_end(d, 0)) d->lang = L_SHELL;
         if (strstr(d->s, "python") && strstr(d->s, "python") < d->s + line_end(d, 0)) d->lang = L_PYTHON;
+        if (strstr(d->s, "ruby") && strstr(d->s, "ruby") < d->s + line_end(d, 0)) d->lang = L_RUBY;
     }
     return true;
 }
@@ -2275,6 +2285,7 @@ static void run(void) {
     const char *rel = rel_path(d->path), *dot = strrchr(base_name(d->path), '.');
     struct stat st;
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
+    else if (d->lang == L_RUBY) snprintf(cmd, sizeof(cmd), "ruby '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];

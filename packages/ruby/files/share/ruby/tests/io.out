@@ -1,0 +1,35 @@
+true
+29
+"c"
+".gz"
+"a/b/c"
+3
+["line one", "line two", "line three"]
+"line one\n"
+"line two"
+4
+5: five
+6: six
+6
+false
+ENOENT: No such file or directory @ rb_sysopen - no/such/file.txt
+to stdout
+printed
+written
+to stderr
+warned
+7-x
+chained 1
+"first line\n"
+"second line"
+nil
+1
+2
+
+3
+
+ab1
+{x: [1, 2]}
+1
+2
+[1, 2]

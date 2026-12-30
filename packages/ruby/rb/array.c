@@ -91,7 +91,7 @@ VALUE splat_to_ary(VALUE v) {
 static VALUE ary_frozen_check(VALUE a) {
     if (RBASIC(a)->flags & FL_FROZEN) {
         VALUE s = ary_inspect(a);
-        return raise(cFrozenError, "can't modify frozen Array: %s", s == Qundef ? "" : str_cz(s));
+        return rb_raise(cFrozenError, "can't modify frozen Array: %s", s == Qundef ? "" : str_cz(s));
     }
     return Qnil;
 }
@@ -160,8 +160,8 @@ static VALUE cmp_failed(VALUE a, VALUE b) {
     VALUE s = obj_inspect(b);
     if (s == Qundef) return Qundef;
     if (FIXNUM_P(b) || FLOAT_P(b) || b == Qnil || b == Qtrue || b == Qfalse)
-        return raise(cArgumentError, "comparison of %s with %s failed", obj_cname(a), str_cz(s));
-    return raise(cArgumentError, "comparison of %s with %s failed", obj_cname(a), obj_cname(b));
+        return rb_raise(cArgumentError, "comparison of %s with %s failed", obj_cname(a), str_cz(s));
+    return rb_raise(cArgumentError, "comparison of %s with %s failed", obj_cname(a), obj_cname(b));
 }
 
 VALUE ary_inspect(VALUE a) {
@@ -178,7 +178,7 @@ VALUE ary_inspect(VALUE a) {
 }
 
 static VALUE join_into(VALUE out, VALUE a, VALUE sep, int depth) {
-    if (depth > 100) return raise(cArgumentError, "recursive array join");
+    if (depth > 100) return rb_raise(cArgumentError, "recursive array join");
     for (long i = 0; i < RARY(a)->len; i++) {
         if (i && sep != Qnil) str_append(out, sep);
         VALUE e = RARY(a)->ptr[i];
@@ -207,7 +207,7 @@ static VALUE a_s_new(NARGS) {
         if (ARRAY_P(argv[0]) && argc == 1) return ary_concat(a, argv[0]);
         long n;
         if (!to_long(argv[0], &n)) return Qundef;
-        if (n < 0) return raise(cArgumentError, "negative array size");
+        if (n < 0) return rb_raise(cArgumentError, "negative array size");
         for (long i = 0; i < n; i++) {
             VALUE v = argc > 1 ? argv[1] : Qnil;
             if (blk != Qnil) {
@@ -265,14 +265,14 @@ static VALUE a_aset(NARGS) {
         long i;
         if (!to_long(argv[0], &i)) return Qundef;
         if (i < 0) i += len;
-        if (i < 0) return raise(cIndexError, "index %ld too small for array; minimum: -%ld", FIX2LONG(argv[0]), len);
+        if (i < 0) return rb_raise(cIndexError, "index %ld too small for array; minimum: -%ld", FIX2LONG(argv[0]), len);
         ary_store(self, i, v);
         return v;
     }
     if (argc == 3) {
         if (!to_long(argv[0], &b) || !to_long(argv[1], &n)) return Qundef;
         if (b < 0) b += len;
-        if (b < 0) return raise(cIndexError, "index out of array");
+        if (b < 0) return rb_raise(cIndexError, "index out of array");
     } else {
         VALUE r = argv[0];
         long rb = 0, re = 0;
@@ -315,7 +315,7 @@ static VALUE a_first(NARGS) {
     (void)blk;
     if (!argc) return ary_entry(self, 0);
     long n = FIX2LONG(argv[0]);
-    if (n < 0) return raise(cArgumentError, "negative array size");
+    if (n < 0) return rb_raise(cArgumentError, "negative array size");
     if (n > RARY(self)->len) n = RARY(self)->len;
     return ary_from(n, RARY(self)->ptr);
 }
@@ -384,7 +384,7 @@ static VALUE a_insert(NARGS) {
     MODIFY(self);
     long i = FIX2LONG(argv[0]), len = RARY(self)->len;
     if (i < 0) i += len + 1;
-    if (i < 0) return raise(cIndexError, "index %ld too small for array", FIX2LONG(argv[0]));
+    if (i < 0) return rb_raise(cIndexError, "index %ld too small for array", FIX2LONG(argv[0]));
     if (i > len) {
         ary_store(self, i - 1, Qnil);
         len = RARY(self)->len;
@@ -441,7 +441,7 @@ static VALUE a_plus(NARGS) {
     UNUSED;
     VALUE b = to_ary(argv[0]);
     CK(b);
-    if (b == Qnil) return raise(cTypeError, "no implicit conversion of %s into Array", obj_cname(argv[0]));
+    if (b == Qnil) return rb_raise(cTypeError, "no implicit conversion of %s into Array", obj_cname(argv[0]));
     VALUE r = ary_dup(self);
     return ary_concat(r, b);
 }
@@ -452,7 +452,7 @@ static VALUE a_concat(NARGS) {
     for (int i = 0; i < argc; i++) {
         VALUE b = to_ary(argv[i]);
         CK(b);
-        if (b == Qnil) return raise(cTypeError, "no implicit conversion of %s into Array", obj_cname(argv[i]));
+        if (b == Qnil) return rb_raise(cTypeError, "no implicit conversion of %s into Array", obj_cname(argv[i]));
         ary_concat(self, b == self ? ary_dup(b) : b);
     }
     return self;
@@ -520,7 +520,7 @@ static VALUE a_times(NARGS) {
     if (STRING_P(argv[0])) return ary_join(self, argv[0]);
     long n;
     if (!to_long(argv[0], &n)) return Qundef;
-    if (n < 0) return raise(cArgumentError, "negative argument");
+    if (n < 0) return rb_raise(cArgumentError, "negative argument");
     VALUE r = ary_new_cap(RARY(self)->len * n);
     for (long i = 0; i < n; i++) ary_concat(r, self);
     return r;
@@ -679,7 +679,7 @@ static VALUE a_compact_b(NARGS) {
 }
 
 static VALUE flatten(VALUE out, VALUE a, long depth, int level) {
-    if (level > 1000) return raise(cArgumentError, "tried to flatten recursive array");
+    if (level > 1000) return rb_raise(cArgumentError, "tried to flatten recursive array");
     for (long i = 0; i < RARY(a)->len; i++) {
         VALUE e = RARY(a)->ptr[i];
         if (ARRAY_P(e) && depth != 0) CK(flatten(out, e, depth - 1, level + 1));
@@ -887,7 +887,7 @@ static VALUE a_transpose(NARGS) {
         for (long i = 0; i < n; i++) {
             VALUE e = RARY(self)->ptr[i];
             if (!ARRAY_P(e) || RARY(e)->len != m)
-                return raise(cIndexError, "element size differs (%ld should be %ld)", ARRAY_P(e) ? RARY(e)->len : 0, m);
+                return rb_raise(cIndexError, "element size differs (%ld should be %ld)", ARRAY_P(e) ? RARY(e)->len : 0, m);
             ary_push(row, RARY(e)->ptr[j]);
         }
         ary_push(r, row);
@@ -980,7 +980,7 @@ static VALUE a_pack(NARGS) {
         }
         return out;
     }
-    return raise(cNotImplementedError, "pack format %s", f);
+    return rb_raise(cNotImplementedError, "pack format %s", f);
 }
 
 void init_array(void) {

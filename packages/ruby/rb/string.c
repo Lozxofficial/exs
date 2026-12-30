@@ -198,9 +198,9 @@ VALUE obj_inspect(VALUE v) {
 VALUE to_str(VALUE v) {
     if (STRING_P(v)) return v;
     if (HEAP_P(v) && respond_to(v, id_to_str, true)) return funcall(v, id_to_str, 0);
-    if (v == Qnil) return raise(cTypeError, "no implicit conversion of nil into String");
-    if (FIXNUM_P(v) || BIGNUM_P(v)) return raise(cTypeError, "no implicit conversion of Integer into String");
-    return raise(cTypeError, "no implicit conversion of %s into String", obj_cname(v));
+    if (v == Qnil) return rb_raise(cTypeError, "no implicit conversion of nil into String");
+    if (FIXNUM_P(v) || BIGNUM_P(v)) return rb_raise(cTypeError, "no implicit conversion of Integer into String");
+    return rb_raise(cTypeError, "no implicit conversion of %s into String", obj_cname(v));
 }
 
 static void inspect_into(VALUE out, const char *p, long n, char q) {
@@ -288,7 +288,7 @@ static void pad_into(VALUE out, const char *s, long n, int width, bool left, cha
 }
 
 VALUE str_format(int argc, VALUE *argv) {
-    if (argc < 1) return raise(cArgumentError, "too few arguments");
+    if (argc < 1) return rb_raise(cArgumentError, "too few arguments");
     VALUE fs = to_str(argv[0]);
     CK(fs);
     const char *f = RSTR(fs)->ptr;
@@ -322,9 +322,9 @@ VALUE str_format(int argc, VALUE *argv) {
             char close = f[i] == '<' ? '>' : '}';
             long s = ++i;
             while (i < fn && f[i] != close) i++;
-            if (hash == Qnil) return raise(cArgumentError, "one hash required");
+            if (hash == Qnil) return rb_raise(cArgumentError, "one hash required");
             VALUE key = ID2SYM(intern2(f + s, i - s));
-            if (!hash_lookup(hash, key, &arg)) return raise(cKeyError, "key<%.*s> not found", (int)(i - s), f + s);
+            if (!hash_lookup(hash, key, &arg)) return rb_raise(cKeyError, "key<%.*s> not found", (int)(i - s), f + s);
             if (close == '}') {
                 VALUE str = obj_to_s(arg);
                 CK(str);
@@ -357,7 +357,7 @@ VALUE str_format(int argc, VALUE *argv) {
         }
         char conv = f[i];
         if (arg == Qundef) {
-            if (ai >= argc) return raise(cArgumentError, "too few arguments");
+            if (ai >= argc) return rb_raise(cArgumentError, "too few arguments");
             arg = argv[ai++];
         }
         char padc = zero && !left ? '0' : ' ';
@@ -367,9 +367,9 @@ VALUE str_format(int argc, VALUE *argv) {
             VALUE n = arg;
             if (FLOAT_P(n)) n = dbl_to_int(floor(FLOATV(n)));
             else if (STRING_P(n)) n = funcall(n, id_to_i, 0);
-            else if (n == Qnil) return raise(cTypeError, "can't convert nil into Integer");
+            else if (n == Qnil) return rb_raise(cTypeError, "can't convert nil into Integer");
             CK(n);
-            if (!INTEGER_P(n)) return raise(cTypeError, "can't convert %s into Integer", obj_cname(n));
+            if (!INTEGER_P(n)) return rb_raise(cTypeError, "can't convert %s into Integer", obj_cname(n));
             VALUE s = num_to_s(n, 10);
             const char *p = str_cz(s);
             long len = RSTR(s)->len;
@@ -396,7 +396,7 @@ VALUE str_format(int argc, VALUE *argv) {
             double d;
             if (!num_coerce_dbl(arg, &d)) {
                 if (STRING_P(arg)) d = strtod(str_cz(arg), 0);
-                else return raise(cTypeError, "can't convert %s into Float", obj_cname(arg));
+                else return rb_raise(cTypeError, "can't convert %s into Float", obj_cname(arg));
             }
             char fmt[16];
             int k = 0;
@@ -420,7 +420,7 @@ VALUE str_format(int argc, VALUE *argv) {
         case 'x': case 'X': case 'o': case 'b': case 'B': {
             VALUE n = arg;
             if (FLOAT_P(n)) n = dbl_to_int(FLOATV(n));
-            if (!INTEGER_P(n)) return raise(cTypeError, "can't convert %s into Integer", obj_cname(n));
+            if (!INTEGER_P(n)) return rb_raise(cTypeError, "can't convert %s into Integer", obj_cname(n));
             int base = conv == 'o' ? 8 : (conv == 'b' || conv == 'B') ? 2 : 16;
             VALUE s = num_to_s(n, base);
             char *p = str_cz(s);
@@ -454,7 +454,7 @@ VALUE str_format(int argc, VALUE *argv) {
             pad_into(out, RSTR(s)->ptr, RSTR(s)->len, width, left, ' ');
             break;
         }
-        default: return raise(cArgumentError, "malformed format string - %%%c", conv);
+        default: return rb_raise(cArgumentError, "malformed format string - %%%c", conv);
         }
     }
     return out;
@@ -462,7 +462,7 @@ VALUE str_format(int argc, VALUE *argv) {
 
 // --- String methods ---
 static VALUE frozen_check(VALUE s) {
-    if (RBASIC(s)->flags & FL_FROZEN) return raise(cFrozenError, "can't modify frozen String: %s", str_cz(str_inspect(s)));
+    if (RBASIC(s)->flags & FL_FROZEN) return rb_raise(cFrozenError, "can't modify frozen String: %s", str_cz(str_inspect(s)));
     return Qnil;
 }
 #define MODIFY(s) CK(frozen_check(s))
@@ -495,7 +495,7 @@ static VALUE s_mul(NARGS) {
     UNUSED;
     long n;
     if (!to_long(argv[0], &n)) return Qundef;
-    if (n < 0) return raise(cArgumentError, "negative argument");
+    if (n < 0) return rb_raise(cArgumentError, "negative argument");
     VALUE r = str_buf(RSTR(self)->len * n);
     for (long i = 0; i < n; i++) str_append(r, self);
     return r;
@@ -625,7 +625,7 @@ static VALUE str_aref(VALUE self, int argc, VALUE *argv) {
         VALUE i = INT2FIX((long)FLOATV(a));
         return str_aref(self, 1, &i);
     }
-    return raise(cTypeError, "no implicit conversion of %s into Integer", obj_cname(a));
+    return rb_raise(cTypeError, "no implicit conversion of %s into Integer", obj_cname(a));
 }
 
 static VALUE s_aref(NARGS) { (void)blk; return str_aref(self, argc, argv); }
@@ -656,28 +656,28 @@ static VALUE s_aset(NARGS) {
     if (argc == 3) {
         if (!to_long(a, &beg) || !to_long(argv[1], &cnt)) return Qundef;
         if (beg < 0) beg += clen;
-        if (beg < 0 || beg > clen) return raise(cIndexError, "index %ld out of string", FIX2LONG(a));
+        if (beg < 0 || beg > clen) return rb_raise(cIndexError, "index %ld out of string", FIX2LONG(a));
         if (beg + cnt > clen) cnt = clen - beg;
     } else if (FIXNUM_P(a)) {
         beg = FIX2LONG(a);
         if (beg < 0) beg += clen;
-        if (beg < 0 || beg >= clen) return raise(cIndexError, "index %ld out of string", FIX2LONG(a));
+        if (beg < 0 || beg >= clen) return rb_raise(cIndexError, "index %ld out of string", FIX2LONG(a));
         cnt = 1;
     } else if (RANGE_P(a)) {
-        if (!range_bounds(a, clen, &beg, &cnt)) return raise(cRangeError, "range out of string");
+        if (!range_bounds(a, clen, &beg, &cnt)) return rb_raise(cRangeError, "range out of string");
     } else if (STRING_P(a)) {
         char *p = memmem(RSTR(self)->ptr, RSTR(self)->len, RSTR(a)->ptr, RSTR(a)->len);
-        if (!p) return raise(cIndexError, "string not matched");
+        if (!p) return rb_raise(cIndexError, "string not matched");
         long bb = p - RSTR(self)->ptr;
         splice(self, bb, bb + RSTR(a)->len, val);
         return argv[argc - 1];
     } else if (IS_T(a, T_REGEXP)) {
         VALUE m = reg_match_at(a, self, 0, false);
         CK(m);
-        if (m == Qnil) return raise(cIndexError, "regexp not matched");
+        if (m == Qnil) return rb_raise(cIndexError, "regexp not matched");
         splice(self, RMATCH(m)->caps[0], RMATCH(m)->caps[1], val);
         return argv[argc - 1];
-    } else return raise(cTypeError, "no implicit conversion into Integer");
+    } else return rb_raise(cTypeError, "no implicit conversion into Integer");
     splice(self, coff(self, beg), coff(self, beg + cnt), val);
     return argv[argc - 1];
 }
@@ -1154,7 +1154,7 @@ static VALUE justify(VALUE self, int argc, VALUE *argv, int mode) {
     long w;
     if (!to_long(argv[0], &w)) return Qundef;
     VALUE pad = argc > 1 ? argv[1] : str_new(" ", 1);
-    if (RSTR(pad)->len == 0) return raise(cArgumentError, "zero width padding");
+    if (RSTR(pad)->len == 0) return rb_raise(cArgumentError, "zero width padding");
     long cl = str_clen(self);
     if (w <= cl) return str_dup(self);
     long total = w - cl, left = mode == 0 ? 0 : mode == 1 ? total : total / 2, right = total - left;
@@ -1311,7 +1311,7 @@ static VALUE s_insert(NARGS) {
     MODIFY(self);
     long i = FIX2LONG(argv[0]), cl = str_clen(self);
     if (i < 0) i += cl + 1;
-    if (i < 0 || i > cl) return raise(cIndexError, "index %ld out of string", FIX2LONG(argv[0]));
+    if (i < 0 || i > cl) return rb_raise(cIndexError, "index %ld out of string", FIX2LONG(argv[0]));
     long b = coff(self, i);
     splice(self, b, b, argv[1]);
     return self;
@@ -1321,7 +1321,7 @@ static VALUE s_ord(NARGS) {
     UNUSED;
     const unsigned char *p = (const unsigned char *)RSTR(self)->ptr;
     long n = RSTR(self)->len;
-    if (!n) return raise(cArgumentError, "empty string");
+    if (!n) return rb_raise(cArgumentError, "empty string");
     int k = u8len(p[0]);
     if (k == 1 || n < k) return INT2FIX(p[0]);
     long cp = p[0] & (0xFF >> (k + 1));
@@ -1371,7 +1371,7 @@ static VALUE s_ascii_only(NARGS) { UNUSED; return BOOL(is_ascii(self)); }
 
 static VALUE s_match_op(NARGS) {
     UNUSED;
-    if (STRING_P(argv[0])) return raise(cTypeError, "wrong argument type String (expected Regexp)");
+    if (STRING_P(argv[0])) return rb_raise(cTypeError, "wrong argument type String (expected Regexp)");
     return funcall(argv[0], intern("=~"), 1, self);
 }
 
@@ -1650,7 +1650,7 @@ static VALUE s_setbyte(NARGS) {
     MODIFY(self);
     long i = FIX2LONG(argv[0]);
     if (i < 0) i += RSTR(self)->len;
-    if (i < 0 || i >= RSTR(self)->len) return raise(cIndexError, "index out of string");
+    if (i < 0 || i >= RSTR(self)->len) return rb_raise(cIndexError, "index out of string");
     RSTR(self)->ptr[i] = (char)FIX2LONG(argv[1]);
     str_modified(self);
     return argv[1];
@@ -1701,7 +1701,7 @@ static VALUE s_unpack1(NARGS) {
         return r;
     }
     if (f[0] == 'C' || f[0] == 'c') return RSTR(self)->len ? INT2FIX((unsigned char)RSTR(self)->ptr[0]) : Qnil;
-    return raise(cNotImplementedError, "unpack format %s", f);
+    return rb_raise(cNotImplementedError, "unpack format %s", f);
 }
 
 static VALUE s_unpack(NARGS) {
@@ -1713,10 +1713,10 @@ static VALUE s_unpack(NARGS) {
         return out;
     }
     if (!strcmp(f, "C*") || !strcmp(f, "c*")) return s_bytes(self, 0, 0, Qnil);
-    return raise(cNotImplementedError, "unpack format %s", f);
+    return rb_raise(cNotImplementedError, "unpack format %s", f);
 }
 
-static VALUE s_crypt(NARGS) { UNUSED; (void)self; return raise(cNotImplementedError, "crypt"); }
+static VALUE s_crypt(NARGS) { UNUSED; (void)self; return rb_raise(cNotImplementedError, "crypt"); }
 
 // --- Symbol ---
 static VALUE y_to_s(NARGS) { UNUSED; return str_new(id_name(SYM2ID(self)), id_len(SYM2ID(self))); }

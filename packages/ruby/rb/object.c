@@ -78,7 +78,7 @@ VALUE singleton_class(VALUE obj) {
     if (obj == Qnil) return cNilClass;
     if (obj == Qtrue) return cTrueClass;
     if (obj == Qfalse) return cFalseClass;
-    if (!HEAP_P(obj) || FLOAT_P(obj) || BIGNUM_P(obj)) return raise(cTypeError, "can't define singleton");
+    if (!HEAP_P(obj) || FLOAT_P(obj) || BIGNUM_P(obj)) return rb_raise(cTypeError, "can't define singleton");
     VALUE k = RBASIC(obj)->klass;
     if ((RBASIC(k)->flags & FL_SINGLETON) && CX(k)->attached == obj) return k;
     VALUE super;
@@ -277,7 +277,7 @@ bool respond_to(VALUE obj, ID id, bool priv) {
 VALUE check_frozen(VALUE obj) {
     if (HEAP_P(obj) && (RBASIC(obj)->flags & FL_FROZEN)) {
         VALUE s = obj_inspect(obj);
-        return raise(cFrozenError, "can't modify frozen %s: %s", obj_cname(obj), s == Qundef ? "" : str_cz(s));
+        return rb_raise(cFrozenError, "can't modify frozen %s: %s", obj_cname(obj), s == Qundef ? "" : str_cz(s));
     }
     return Qnil;
 }
@@ -527,7 +527,7 @@ static VALUE k_inspect(VALUE self, int argc, VALUE *argv, VALUE blk) {
 
 static VALUE k_is_a(VALUE self, int argc, VALUE *argv, VALUE blk) {
     (void)argc, (void)blk;
-    if (!CLASS_P(argv[0])) return raise(cTypeError, "class or module required");
+    if (!CLASS_P(argv[0])) return rb_raise(cTypeError, "class or module required");
     return BOOL(obj_is_kind_of(self, argv[0]));
 }
 
@@ -563,16 +563,16 @@ static VALUE k_respond_to_missing(VALUE self, int argc, VALUE *argv, VALUE blk) 
 }
 
 static VALUE k_send(VALUE self, int argc, VALUE *argv, VALUE blk) {
-    if (argc < 1) return raise(cArgumentError, "no method name given");
+    if (argc < 1) return rb_raise(cArgumentError, "no method name given");
     ID id = sym_or_str_id(argv[0]);
-    if (!id) return raise(cTypeError, "not a symbol nor a string");
+    if (!id) return rb_raise(cTypeError, "not a symbol nor a string");
     return funcallv(self, id, argc - 1, argv + 1, blk);
 }
 
 static VALUE k_public_send(VALUE self, int argc, VALUE *argv, VALUE blk) {
-    if (argc < 1) return raise(cArgumentError, "no method name given");
+    if (argc < 1) return rb_raise(cArgumentError, "no method name given");
     ID id = sym_or_str_id(argv[0]);
-    if (!id) return raise(cTypeError, "not a symbol nor a string");
+    if (!id) return rb_raise(cTypeError, "not a symbol nor a string");
     return funcallv_pub(self, id, argc - 1, argv + 1, blk);
 }
 
@@ -765,7 +765,7 @@ static VALUE k_extend(VALUE self, int argc, VALUE *argv, VALUE blk) {
 static VALUE k_instance_eval(VALUE self, int argc, VALUE *argv, VALUE blk) {
     if (blk == Qnil) {
         if (argc && STRING_P(argv[0])) return eval_string(RSTR(argv[0])->ptr, RSTR(argv[0])->len, "(eval)", 1, self, 0);
-        return raise(cArgumentError, "wrong number of arguments (given 0, expected 1..3)");
+        return rb_raise(cArgumentError, "wrong number of arguments (given 0, expected 1..3)");
     }
     CRef *cr = xcalloc(1, sizeof *cr);
     VALUE sc = (HEAP_P(self) && !FLOAT_P(self)) ? singleton_class(self) : obj_class(self);
@@ -775,13 +775,13 @@ static VALUE k_instance_eval(VALUE self, int argc, VALUE *argv, VALUE blk) {
 }
 
 static VALUE k_instance_exec(VALUE self, int argc, VALUE *argv, VALUE blk) {
-    if (blk == Qnil) return raise(cLocalJumpError, "no block given (yield)");
+    if (blk == Qnil) return rb_raise(cLocalJumpError, "no block given (yield)");
     return proc_call_self(blk, self, argc, argv, Qnil, 0);
 }
 
 static VALUE k_define_singleton_method(VALUE self, int argc, VALUE *argv, VALUE blk) {
     VALUE body = argc > 1 ? argv[1] : blk;
-    if (!PROC_P(body) && !IS_T(body, T_METHOD)) return raise(cArgumentError, "tried to create Proc object without a block");
+    if (!PROC_P(body) && !IS_T(body, T_METHOD)) return rb_raise(cArgumentError, "tried to create Proc object without a block");
     if (IS_T(body, T_METHOD)) body = make_lambda_from_method(body);
     VALUE s = singleton_class(self);
     CK(s);
@@ -798,7 +798,7 @@ static VALUE k_instance_variables_hash(VALUE self, int argc, VALUE *argv, VALUE 
 
 static VALUE k_method_missing(VALUE self, int argc, VALUE *argv, VALUE blk) {
     (void)blk;
-    if (argc < 1 || !SYMBOL_P(argv[0])) return raise(cArgumentError, "no method name given");
+    if (argc < 1 || !SYMBOL_P(argv[0])) return rb_raise(cArgumentError, "no method name given");
     return no_method_error(self, SYM2ID(argv[0]), false, false);
 }
 
@@ -827,7 +827,7 @@ static VALUE mod_eqq(VALUE self, int argc, VALUE *argv, VALUE blk) {
 
 static VALUE mod_lt(VALUE self, int argc, VALUE *argv, VALUE blk) {
     (void)argc, (void)blk;
-    if (!CLASS_P(argv[0])) return raise(cTypeError, "compared with non class/module");
+    if (!CLASS_P(argv[0])) return rb_raise(cTypeError, "compared with non class/module");
     if (self == argv[0]) return Qfalse;
     if (class_inherits(self, argv[0])) return Qtrue;
     if (class_inherits(argv[0], self)) return Qfalse;
@@ -897,7 +897,7 @@ static VALUE mod_instance_method(VALUE self, int argc, VALUE *argv, VALUE blk) {
     (void)argc, (void)blk;
     ID id = sym_or_str_id(argv[0]);
     Method *m = method_lookup(self, id);
-    if (!m) return raise(cNameError, "undefined method '%s' for class '%s'", id_name(id), cname(self));
+    if (!m) return rb_raise(cNameError, "undefined method '%s' for class '%s'", id_name(id), cname(self));
     return method_obj(Qundef, id, m);
 }
 
@@ -927,7 +927,7 @@ static VALUE attr_common(VALUE self, int argc, VALUE *argv, bool r, bool w) {
     VALUE out = ary_new();
     for (int i = 0; i < argc; i++) {
         ID id = sym_or_str_id(argv[i]);
-        if (!id) return raise(cTypeError, "%s is not a symbol nor a string", obj_cname(argv[i]));
+        if (!id) return rb_raise(cTypeError, "%s is not a symbol nor a string", obj_cname(argv[i]));
         add_attr(self, id, r, w);
         if (r) ary_push(out, ID2SYM(id));
         if (w) ary_push(out, str_fmt("%s=", id_name(id))), RARY(out)->ptr[RARY(out)->len - 1] = SYM(str_cz(RARY(out)->ptr[RARY(out)->len - 1]));
@@ -952,7 +952,7 @@ static VALUE mod_include(VALUE self, int argc, VALUE *argv, VALUE blk) {
     (void)blk;
     for (int i = argc - 1; i >= 0; i--) {
         if (!CLASS_P(argv[i]) || !(RBASIC(argv[i])->flags & FL_MODULE))
-            return raise(cTypeError, "wrong argument type %s (expected Module)", obj_cname(argv[i]));
+            return rb_raise(cTypeError, "wrong argument type %s (expected Module)", obj_cname(argv[i]));
         include_module(self, argv[i]);
         Method *m = method_lookup(class_of(argv[i]), id_included);
         if (m && m->kind != M_CFUNC) CK(call_method(argv[i], m, id_included, 1, &self, Qnil));
@@ -998,7 +998,7 @@ static VALUE set_visibility(VALUE self, int argc, VALUE *argv, int visi) {
     for (long i = 0; i < RARY(list)->len; i++) {
         ID id = sym_or_str_id(RARY(list)->ptr[i]);
         Method *m = method_lookup(self, id);
-        if (!m) return raise(cNameError, "undefined method '%s' for class '%s'", id_name(id), cname(self));
+        if (!m) return rb_raise(cNameError, "undefined method '%s' for class '%s'", id_name(id), cname(self));
         if (visi == VIS_MODFUNC) {
             Method *s = xmalloc(sizeof *s);
             *s = *m;
@@ -1064,7 +1064,7 @@ static VALUE mod_define_method(VALUE self, int argc, VALUE *argv, VALUE blk) {
         method_add(self, id, m);
         return ID2SYM(id);
     }
-    if (!PROC_P(body)) return raise(cArgumentError, "tried to create Proc object without a block");
+    if (!PROC_P(body)) return rb_raise(cArgumentError, "tried to create Proc object without a block");
     Method *m = method_entry_new(M_BMETHOD, id, self);
     m->proc = body;
     if (cf >= frames && cf->cref && cf->cref->klass == self && cf->cref->visi == VIS_PRIVATE) m->visi = VIS_PRIVATE;
@@ -1076,7 +1076,7 @@ static VALUE mod_alias_method(VALUE self, int argc, VALUE *argv, VALUE blk) {
     (void)argc, (void)blk;
     ID nid = sym_or_str_id(argv[0]), oid = sym_or_str_id(argv[1]);
     Method *m = method_lookup(self, oid);
-    if (!m) return raise(cNameError, "undefined method '%s' for class '%s'", id_name(oid), cname(self));
+    if (!m) return rb_raise(cNameError, "undefined method '%s' for class '%s'", id_name(oid), cname(self));
     Method *c = xmalloc(sizeof *c);
     *c = *m;
     VALUE owner = m->owner;
@@ -1090,7 +1090,7 @@ static VALUE mod_remove_method(VALUE self, int argc, VALUE *argv, VALUE blk) {
     for (int i = 0; i < argc; i++) {
         ID id = sym_or_str_id(argv[i]);
         if (!tbl_del(CX(self)->mtab, id))
-            return raise(cNameError, "method '%s' not defined in %s", id_name(id), cname(self));
+            return rb_raise(cNameError, "method '%s' not defined in %s", id_name(id), cname(self));
         method_serial++;
     }
     return self;
@@ -1109,7 +1109,7 @@ static VALUE mod_const_get(VALUE self, int argc, VALUE *argv, VALUE blk) {
     (void)argc, (void)blk;
     VALUE name = argv[0];
     if (SYMBOL_P(name)) name = str_cstr(id_name(SYM2ID(name)));
-    if (!STRING_P(name)) return raise(cTypeError, "%s is not a symbol nor a string", obj_cname(name));
+    if (!STRING_P(name)) return rb_raise(cTypeError, "%s is not a symbol nor a string", obj_cname(name));
     const char *s = str_cz(name);
     VALUE cur = self;
     while (*s) {
@@ -1122,7 +1122,7 @@ static VALUE mod_const_get(VALUE self, int argc, VALUE *argv, VALUE blk) {
         }
         ID id = intern2(s, n);
         VALUE v = const_lookup(cur, id, true);
-        if (v == Qundef && !const_get_at(cObject, id, &v)) return raise(cNameError, "uninitialized constant %s", id_name(id));
+        if (v == Qundef && !const_get_at(cObject, id, &v)) return rb_raise(cNameError, "uninitialized constant %s", id_name(id));
         cur = v;
         if (!e) break;
         s = e + 2;
@@ -1160,7 +1160,7 @@ static VALUE mod_constants(VALUE self, int argc, VALUE *argv, VALUE blk) {
 static VALUE mod_cvar_get(VALUE self, int argc, VALUE *argv, VALUE blk) {
     (void)argc, (void)blk;
     VALUE v = cvar_get(self, sym_or_str_id(argv[0]));
-    if (v == Qundef) return raise(cNameError, "uninitialized class variable %s in %s", id_name(sym_or_str_id(argv[0])), cname(self));
+    if (v == Qundef) return rb_raise(cNameError, "uninitialized class variable %s in %s", id_name(sym_or_str_id(argv[0])), cname(self));
     return v;
 }
 
@@ -1191,7 +1191,7 @@ static VALUE mod_module_eval(VALUE self, int argc, VALUE *argv, VALUE blk) {
             cr->next = top_cref;
             return eval_string(RSTR(argv[0])->ptr, RSTR(argv[0])->len, "(eval)", 1, self, cr);
         }
-        return raise(cArgumentError, "no block given");
+        return rb_raise(cArgumentError, "no block given");
     }
     CRef *cr = xcalloc(1, sizeof *cr);
     cr->klass = self;
@@ -1200,7 +1200,7 @@ static VALUE mod_module_eval(VALUE self, int argc, VALUE *argv, VALUE blk) {
 }
 
 static VALUE mod_class_exec(VALUE self, int argc, VALUE *argv, VALUE blk) {
-    if (blk == Qnil) return raise(cArgumentError, "no block given");
+    if (blk == Qnil) return rb_raise(cArgumentError, "no block given");
     CRef *cr = xcalloc(1, sizeof *cr);
     cr->klass = self;
     cr->next = RPROC(blk)->cref;
@@ -1227,7 +1227,7 @@ static VALUE mod_module_new(VALUE self, int argc, VALUE *argv, VALUE blk) {
 
 // --- Class ---
 static VALUE cls_new(VALUE self, int argc, VALUE *argv, VALUE blk) {
-    if (RBASIC(self)->flags & FL_SINGLETON) return raise(cTypeError, "can't create instance of singleton class");
+    if (RBASIC(self)->flags & FL_SINGLETON) return rb_raise(cTypeError, "can't create instance of singleton class");
     VALUE o = rb_obj_alloc(self);
     Method *m = method_lookup(self, id_initialize);
     if (m) CK(call_method(o, m, id_initialize, argc, argv, blk));
@@ -1249,7 +1249,7 @@ static VALUE cls_superclass(VALUE self, int argc, VALUE *argv, VALUE blk) {
 static VALUE cls_class_new(VALUE self, int argc, VALUE *argv, VALUE blk) {
     (void)self;
     VALUE sup = argc ? argv[0] : cObject;
-    if (!CLASS_P(sup) || (RBASIC(sup)->flags & FL_MODULE)) return raise(cTypeError, "superclass must be a Class");
+    if (!CLASS_P(sup) || (RBASIC(sup)->flags & FL_MODULE)) return rb_raise(cTypeError, "superclass must be a Class");
     VALUE k = class_new(sup, 0, Qnil);
     Method *ih = method_lookup(class_of(sup), id_inherited);
     if (ih && ih->kind != M_CFUNC) CK(call_method(sup, ih, id_inherited, 1, &k, Qnil));
@@ -1273,7 +1273,7 @@ static VALUE cls_subclasses(VALUE self, int argc, VALUE *argv, VALUE blk) {
 
 // --- Method objects ---
 static VALUE meth_call(VALUE self, int argc, VALUE *argv, VALUE blk) {
-    if (RMETH(self)->recv == Qundef) return raise(cNoMethodError, "undefined method 'call' for an unbound method");
+    if (RMETH(self)->recv == Qundef) return rb_raise(cNoMethodError, "undefined method 'call' for an unbound method");
     return call_method(RMETH(self)->recv, RMETH(self)->me, RMETH(self)->name, argc, argv, blk);
 }
 

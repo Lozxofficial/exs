@@ -97,6 +97,12 @@ static int frame_line(Frame *f) {
     return pc >= 0 ? f->iseq->lines[pc] : 0;
 }
 
+static const char *disp_file(const char *file) {
+    size_t n = strlen(file);
+    if (n >= 11 && !strcmp(file + n - 11, "/prelude.rb")) return "<internal:prelude>";
+    return file;
+}
+
 VALUE current_backtrace(int skip) {
     VALUE bt = ary_new();
     int ci = nccalls - 1;
@@ -104,15 +110,17 @@ VALUE current_backtrace(int skip) {
         // C functions called from this frame come first
         while (ci >= 0 && ccalls[ci].f == f) {
             Method *m = ccalls[ci].m;
+            if (m->owner == mKernel && (m->name == intern("raise") || m->name == intern("fail"))) {
+                ci--;
+                continue;
+            }
             const char *own = cname(m->owner);
             if (RBASIC(m->owner)->flags & FL_SINGLETON) {
                 VALUE att = CX(m->owner)->attached;
                 if (CLASS_P(att))
-                    ary_push(bt, str_fmt("%s:%d:in '%s.%s'", f->iseq->file, frame_line(f), cname(att), id_name(m->name)));
-                else ary_push(bt, str_fmt("%s:%d:in '%s'", f->iseq->file, frame_line(f), id_name(m->name)));
-            } else if (m->owner == mKernel)
-                ary_push(bt, str_fmt("%s:%d:in '%s'", f->iseq->file, frame_line(f), id_name(m->name)));
-            else ary_push(bt, str_fmt("%s:%d:in '%s#%s'", f->iseq->file, frame_line(f), own, id_name(m->name)));
+                    ary_push(bt, str_fmt("%s:%d:in '%s.%s'", disp_file(f->iseq->file), frame_line(f), cname(att), id_name(m->name)));
+                else ary_push(bt, str_fmt("%s:%d:in '%s'", disp_file(f->iseq->file), frame_line(f), id_name(m->name)));
+            } else ary_push(bt, str_fmt("%s:%d:in '%s#%s'", disp_file(f->iseq->file), frame_line(f), own, id_name(m->name)));
             ci--;
         }
         if (skip > 0) {
@@ -120,7 +128,7 @@ VALUE current_backtrace(int skip) {
             continue;
         }
         VALUE label = frame_label(f);
-        ary_push(bt, str_fmt("%s:%d:in '%s'", f->iseq->file, frame_line(f), str_cz(label)));
+        ary_push(bt, str_fmt("%s:%d:in '%s'", disp_file(f->iseq->file), frame_line(f), str_cz(label)));
     }
     return bt;
 }
@@ -133,7 +141,7 @@ VALUE raise_exc(VALUE exc) {
     return Qundef;
 }
 
-VALUE raise(VALUE klass, const char *fmt, ...) {
+VALUE rb_raise(VALUE klass, const char *fmt, ...) {
     char buf[2048];
     va_list ap;
     va_start(ap, fmt);
@@ -143,9 +151,9 @@ VALUE raise(VALUE klass, const char *fmt, ...) {
 }
 
 VALUE arity_error(int argc, int min, int max) {
-    if (max == min) return raise(cArgumentError, "wrong number of arguments (given %d, expected %d)", argc, min);
-    if (max < 0) return raise(cArgumentError, "wrong number of arguments (given %d, expected %d+)", argc, min);
-    return raise(cArgumentError, "wrong number of arguments (given %d, expected %d..%d)", argc, min, max);
+    if (max == min) return rb_raise(cArgumentError, "wrong number of arguments (given %d, expected %d)", argc, min);
+    if (max < 0) return rb_raise(cArgumentError, "wrong number of arguments (given %d, expected %d+)", argc, min);
+    return rb_raise(cArgumentError, "wrong number of arguments (given %d, expected %d..%d)", argc, min, max);
 }
 
 static const char *recv_desc(VALUE recv, char *buf, int n) {
@@ -186,7 +194,7 @@ static VALUE env_new(long n, VALUE parent) {
 
 static Frame *push_frame(Iseq *is, VALUE self, VALUE env, VALUE block, Method *me, CRef *cref, int flags) {
     if (cf + 1 >= frames + MAX_FRAMES - 1) {
-        raise(cSystemStackError, "stack level too deep");
+        rb_raise(cSystemStackError, "stack level too deep");
         return 0;
     }
     Frame *f = ++cf;
@@ -261,7 +269,7 @@ static bool bind_params(Iseq *is, VALUE env, int argc, VALUE *argv, VALUE blk, b
                 slots[is->kwidx[k]] = v;
                 used++;
             } else if (is->kwreq[k]) {
-                raise(cArgumentError, "missing keyword: :%s", id_name(is->kwn[k]));
+                rb_raise(cArgumentError, "missing keyword: :%s", id_name(is->kwn[k]));
                 return false;
             } else slots[is->kwidx[k]] = Qundef;
         }
@@ -284,7 +292,7 @@ static bool bind_params(Iseq *is, VALUE env, int argc, VALUE *argv, VALUE blk, b
                 bool known = false;
                 for (int k = 0; k < is->nkw; k++) known |= ID2SYM(is->kwn[k]) == t->e[i].k;
                 if (!known) {
-                    raise(cArgumentError, "unknown keyword: :%s", id_name(SYM2ID(t->e[i].k)));
+                    rb_raise(cArgumentError, "unknown keyword: :%s", id_name(SYM2ID(t->e[i].k)));
                     return false;
                 }
             }
@@ -335,7 +343,7 @@ VALUE to_proc(VALUE v) {
         if (r == Qundef) return Qundef;
         if (PROC_P(r)) return r;
     }
-    return raise(cTypeError, "wrong argument type %s (expected Proc)", obj_cname(v));
+    return rb_raise(cTypeError, "wrong argument type %s (expected Proc)", obj_cname(v));
 }
 
 static VALUE vm_exec(void);
@@ -344,7 +352,7 @@ static VALUE vm_exec(void);
 static VALUE call_cproc(VALUE proc, int argc, VALUE *argv, VALUE blk) {
     VALUE s = RPROC(proc)->self;
     if (SYMBOL_P(s)) {
-        if (argc < 1) return raise(cArgumentError, "no receiver given");
+        if (argc < 1) return rb_raise(cArgumentError, "no receiver given");
         return funcallv_pub(argv[0], SYM2ID(s), argc - 1, argv + 1, blk);
     }
     RMethod *m = RMETH(s);
@@ -380,7 +388,7 @@ VALUE proc_call_self(VALUE proc, VALUE self, int argc, VALUE *argv, VALUE blk, C
 }
 
 VALUE yield(VALUE blk, int argc, VALUE *argv) {
-    if (!PROC_P(blk)) return raise(cLocalJumpError, "no block given (yield)");
+    if (!PROC_P(blk)) return rb_raise(cLocalJumpError, "no block given (yield)");
     return proc_call_self(blk, RPROC(blk)->self, argc, argv, Qnil, 0);
 }
 
@@ -428,7 +436,7 @@ VALUE call_method(VALUE recv, Method *m, ID mid, int argc, VALUE *argv, VALUE bl
         return vm_exec();
     }
     }
-    return raise(cNoMethodError, "undefined method '%s'", id_name(mid));
+    return rb_raise(cNoMethodError, "undefined method '%s'", id_name(mid));
 }
 
 static VALUE call_missing(VALUE recv, ID mid, int argc, VALUE *argv, VALUE blk, bool vcall, bool priv) {
@@ -481,8 +489,8 @@ static bool lookup_const(Frame *f, ID id, VALUE *out) {
 static VALUE const_missing(VALUE scope, ID id) {
     Method *m = method_lookup(class_of(scope), id_const_missing);
     if (m && m->kind != M_CFUNC) return call_method(scope, m, id_const_missing, 1, (VALUE[]){ID2SYM(id)}, Qnil);
-    if (scope == cObject || !scope) return raise(cNameError, "uninitialized constant %s", id_name(id));
-    return raise(cNameError, "uninitialized constant %s::%s", cname(scope), id_name(id));
+    if (scope == cObject || !scope) return rb_raise(cNameError, "uninitialized constant %s", id_name(id));
+    return rb_raise(cNameError, "uninitialized constant %s::%s", cname(scope), id_name(id));
 }
 
 static void name_class(VALUE v, VALUE under, ID id) {
@@ -515,7 +523,7 @@ static VALUE set_gvar(ID id, VALUE v) {
     const char *s = id_name(id);
     if (!strcmp(s, "$stdout")) {
         if (!respond_to(v, intern("write"), false))
-            return raise(cTypeError, "$stdout must have write method, %s given", obj_cname(v));
+            return rb_raise(cTypeError, "$stdout must have write method, %s given", obj_cname(v));
         v_stdout = v;
     }
     if (!strcmp(s, "$stderr")) v_stderr = v;
@@ -676,7 +684,7 @@ static VALUE vm_exec(void) {
         Frame *f = cf;
         vsp = f->bp;
         cf--;
-        return raise(cSystemStackError, "stack level too deep");
+        return rb_raise(cSystemStackError, "stack level too deep");
     }
     Frame *f = cf;
     const int32_t *ip = f->pc;
@@ -731,7 +739,7 @@ static VALUE vm_exec(void) {
             if (RBASIC(k)->flags & FL_SINGLETON) k = CX(k)->attached;
             v = cvar_get(k, a[0]);
             if (v == Qundef) {
-                raise(cNameError, "uninitialized class variable %s in %s", id_name(a[0]), cname(k));
+                rb_raise(cNameError, "uninitialized class variable %s in %s", id_name(a[0]), cname(k));
                 goto exc;
             }
             PUSH(v);
@@ -768,7 +776,7 @@ static VALUE vm_exec(void) {
             VALUE scope = POP();
             if (!CLASS_P(scope)) {
                 VALUE s = obj_inspect(scope);
-                raise(cTypeError, "%s is not a class/module", s == Qundef ? "?" : str_cz(s));
+                rb_raise(cTypeError, "%s is not a class/module", s == Qundef ? "?" : str_cz(s));
                 goto exc;
             }
             v = const_lookup(scope, a[0], true);
@@ -829,7 +837,7 @@ static VALUE vm_exec(void) {
                 VALUE c = respond_to(h, id_to_h, true) ? funcall(h, id_to_h, 0) : Qnil;
                 if (c == Qundef) goto exc;
                 if (!HASH_P(c)) {
-                    raise(cTypeError, "no implicit conversion of %s into Hash", obj_cname(h));
+                    rb_raise(cTypeError, "no implicit conversion of %s into Hash", obj_cname(h));
                     goto exc;
                 }
                 h = c;
@@ -970,7 +978,7 @@ static VALUE vm_exec(void) {
                 VALUE arr = POP();
                 argc = RARY(arr)->len;
                 if (vsp + argc + 16 >= vstack + VSTACK_SIZE) {
-                    raise(cSystemStackError, "stack level too deep");
+                    rb_raise(cSystemStackError, "stack level too deep");
                     goto exc;
                 }
                 memcpy(vsp, RARY(arr)->ptr, argc * sizeof(VALUE));
@@ -988,7 +996,7 @@ static VALUE vm_exec(void) {
             if (op == OP_YIELD) {
                 VALUE b = f->block;
                 if (!PROC_P(b)) {
-                    raise(cLocalJumpError, "no block given (yield)");
+                    rb_raise(cLocalJumpError, "no block given (yield)");
                     goto exc;
                 }
                 base = argv;
@@ -1011,7 +1019,7 @@ static VALUE vm_exec(void) {
                 recv = f->self;
                 base = argv;
                 if (!f->me) {
-                    raise(cRuntimeError, "super called outside of method");
+                    rb_raise(cRuntimeError, "super called outside of method");
                     goto exc;
                 }
                 mid = f->me->name;
@@ -1027,7 +1035,7 @@ static VALUE vm_exec(void) {
                         break;
                     }
                     char buf[256];
-                    raise(cNoMethodError, "super: no superclass method '%s' for %s", id_name(mid),
+                    rb_raise(cNoMethodError, "super: no superclass method '%s' for %s", id_name(mid),
                           recv_desc(recv, buf, sizeof buf));
                     goto exc;
                 }
@@ -1063,7 +1071,7 @@ static VALUE vm_exec(void) {
                     if (!ok) {
                         if (m->visi == VIS_PROTECTED) {
                             char buf[256];
-                            raise(cNoMethodError, "protected method '%s' called for %s", id_name(mid),
+                            rb_raise(cNoMethodError, "protected method '%s' called for %s", id_name(mid),
                                   recv_desc(recv, buf, sizeof buf));
                         } else no_method_error(recv, mid, false, true);
                         goto exc;
@@ -1221,7 +1229,7 @@ static VALUE vm_exec(void) {
             ID id = a[0];
             VALUE klass;
             if (super != Qundef && !(CLASS_P(super) && !(RBASIC(super)->flags & FL_MODULE))) {
-                raise(cTypeError, "superclass must be an instance of Class (given an instance of %s)",
+                rb_raise(cTypeError, "superclass must be an instance of Class (given an instance of %s)",
                       obj_cname(super));
                 goto exc;
             }
@@ -1229,14 +1237,14 @@ static VALUE vm_exec(void) {
             if (!found && !(fl & DC_SCOPE) && scope == cObject) found = false;
             if (found) {
                 if (!CLASS_P(klass) || (!!(RBASIC(klass)->flags & FL_MODULE) != !!(fl & DC_MODULE))) {
-                    raise(cTypeError, "%s is not a %s", id_name(id), (fl & DC_MODULE) ? "module" : "class");
+                    rb_raise(cTypeError, "%s is not a %s", id_name(id), (fl & DC_MODULE) ? "module" : "class");
                     goto exc;
                 }
                 if (super != Qundef && CX(klass)->super != super) {
                     VALUE real = CX(klass)->super;
                     while (real != Qnil && (RBASIC(real)->flags & FL_SINGLETON)) real = CX(real)->super;
                     if (real != super) {
-                        raise(cTypeError, "superclass mismatch for class %s", id_name(id));
+                        rb_raise(cTypeError, "superclass mismatch for class %s", id_name(id));
                         goto exc;
                     }
                 }
@@ -1318,7 +1326,7 @@ static VALUE vm_exec(void) {
             }
             Method *m = method_lookup(klass, a[1]);
             if (!m) {
-                raise(cNameError, "undefined method '%s' for class '%s'", id_name(a[1]), cname(klass));
+                rb_raise(cNameError, "undefined method '%s' for class '%s'", id_name(a[1]), cname(klass));
                 goto exc;
             }
             Method *c = xmalloc(sizeof *c);
@@ -1330,7 +1338,7 @@ static VALUE vm_exec(void) {
         case OP_UNDEF: {
             VALUE klass = f->cref ? f->cref->klass : cObject;
             if (!method_lookup(klass, a[0])) {
-                raise(cNameError, "undefined method '%s' for class '%s'", id_name(a[0]), cname(klass));
+                rb_raise(cNameError, "undefined method '%s' for class '%s'", id_name(a[0]), cname(klass));
                 goto exc;
             }
             method_add(klass, a[0], method_entry_new(M_UNDEF, a[0], klass));
@@ -1338,7 +1346,7 @@ static VALUE vm_exec(void) {
             break;
         }
         case OP_XSTR:
-            raise(cNotImplementedError, "backticks are not supported");
+            rb_raise(cNotImplementedError, "backticks are not supported");
             goto exc;
         default:
             fprintf(stderr, "ruby: bad instruction %d\n", op);
@@ -1422,7 +1430,7 @@ VALUE eval_string(const char *src, long len, const char *file, int line, VALUE s
 VALUE load_file(const char *path, bool wrap) {
     (void)wrap;
     FILE *fp = fopen(path, "r");
-    if (!fp) return raise(cLoadError, "cannot load such file -- %s", path);
+    if (!fp) return rb_raise(cLoadError, "cannot load such file -- %s", path);
     long cap = 4096, n = 0;
     char *buf = xmalloc(cap);
     size_t r;

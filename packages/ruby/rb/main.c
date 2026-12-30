@@ -197,8 +197,8 @@ static int __attribute__((noinline)) ruby_main(int argc, char **argv) {
         }
         if (!strcmp(a, "-e") && i + 1 < argc) {
             if (code == Qnil) code = str_new("", 0);
+            else str_cats(code, "\n");
             str_cats(code, argv[++i]);
-            str_cats(code, "\n");
         } else if (!strcmp(a, "-I") && i + 1 < argc) ary_push(load_path, str_cstr(argv[++i]));
         else if (!strncmp(a, "-I", 2)) ary_push(load_path, str_cstr(a + 2));
         else if (!strcmp(a, "-r") && i + 1 < argc) ary_push(requires, str_cstr(argv[++i]));

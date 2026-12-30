@@ -986,6 +986,14 @@ class Array
     !(self & other).empty?
   end
 
+  def fetch(i, *default)
+    j = i < 0 ? i + size : i
+    return self[j] if j >= 0 && j < size
+    return yield(i) if block_given?
+    return default[0] unless default.empty?
+    raise IndexError, "index #{i} outside of array bounds: #{-size}...#{size}"
+  end
+
   def minmax(&b)
     [min(&b), max(&b)]
   end

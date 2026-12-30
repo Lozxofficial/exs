@@ -846,7 +846,7 @@ static void compile_defined(C *c, Node *a) {
     emit(c, OP_PUTSTR, 1, lit(c, str));
 }
 
-static Node nil_node = {N_NIL};
+static Node nil_node = {.type = N_NIL};
 Node *node_nil_placeholder(C *c) {
     (void)c;
     return &nil_node;

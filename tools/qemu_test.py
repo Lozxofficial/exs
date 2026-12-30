@@ -365,7 +365,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(10 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(11 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -505,6 +505,35 @@ JAVA = [
                  stdin=True),
     ("java NoSuchClass\n", "Error: Could not find or load main class NoSuchClass",
      "java reports a missing main class", 60),
+]
+
+# Ruby (a package): the test programs it installs in /usr/share/ruby/tests
+# print what their .out files hold (written on the host by
+# packages/ruby/test.sh, and checked against CRuby 3.4's output)
+RT = "/usr/share/ruby/tests"
+
+
+def ruby_program(name, label, stdin="/dev/null"):
+    return (f"cd {RT}; ruby {name}.rb < {stdin} 2>&1 | cmp - {name}.out && echo same as expected: {name}; cd /\n",
+            f"\nsame as expected: {name}\n", label, 120)
+
+
+RUBY = [
+    ("pkg -y install ruby\n", "(1/1) installing ruby 3.4...", "pkg installs Ruby"),
+    ("ruby -v\n", "ruby 3.4.0 (exs-ruby 1.0) [x86_64-exs]", "ruby -v"),
+    ("ruby -e 'puts [1, 2, 3].sum * 7'\n", "\n42\n", "ruby -e runs a one-line program"),
+    ("echo 'puts %w[b c a].sort.join(\",\")' | ruby\n", "\na,b,c\n", "ruby runs a program from standard input"),
+    ruby_program("basics", "Ruby: numbers, strings, control flow and methods"),
+    ruby_program("objects", "Ruby: classes, modules, blocks, procs and exceptions"),
+    ruby_program("library", "Ruby: regexps, hashes, Struct, Set, pattern matching and enumerators"),
+    ruby_program("programs", "Ruby: complete programs"),
+    ruby_program("errors", "Ruby: error messages, ensure, retry, catch and throw"),
+    ruby_program("ruby34", "Ruby: Ruby 3.4 behaviour and an uncaught exception"),
+    ruby_program("io", "Ruby: files, standard input and output", stdin="io.in"),
+    ("ruby -e 'raise ArgumentError, \"boom\"'; echo status $?\n",
+     "-e:1:in '<main>': boom (ArgumentError)\nstatus 1\n", "ruby reports an uncaught exception and exits with 1"),
+    ("ruby -c -e 'def x('\n", "-e:1: syntax error", "ruby -c reports a syntax error"),
+    ("ruby --dump -e 'p 1 + 2'\n", "OPT_BIN        0 :+\n  0008 SEND           :p 1", "ruby --dump prints the bytecode"),
 ]
 
 IPC = [
@@ -1642,7 +1671,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(11 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(12 packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1781,7 +1810,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + STRESS + RUBY + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
