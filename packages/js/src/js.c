@@ -244,8 +244,8 @@ static void usage(void) {
 }
 
 int main(int argc, char **argv) {
-    volatile int base_marker = 0;
-    R.cstack_base = (void *)&base_marker;
+    // the garbage collector scans the C stack from here down
+    R.cstack_base = __builtin_frame_address(0);
     setvbuf(stdout, NULL, _IOFBF, 1 << 16);
     const char *eval = NULL, *file = NULL;
     bool print = false, check = false;
