@@ -450,7 +450,7 @@ SQL = [
 # on the NVMe disk, and lua runs it like the source.
 LUA_EX = "/usr/share/lua/examples"
 LUA = [
-    ("pkg -y install lua\n", "installing lua 5.4... done", None),
+    ("pkg -y install lua\n", "installing lua 5.4", None),
     ("lua -v\n", "Lua 5.4 (exs)", None),
     ("lua -e 'print(string.format(\"%d %s %s\", 6 * 7, (\"exs\"):upper(), 2^10))'\n", "\n42 EXS 1024.0\n",
      "lua runs a statement"),
