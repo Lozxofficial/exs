@@ -311,6 +311,7 @@ Value *lua_arg(lua_State *L, int i); // 1-based, NULL past the arguments
 int lua_type(lua_State *L, int i);
 Value *lua_upv(lua_State *L, int i);
 
+_Noreturn void lib_error(lua_State *L, const char *fmt, ...);
 _Noreturn void arg_error(lua_State *L, int arg, const char *extra);
 _Noreturn void type_error(lua_State *L, int arg, const char *tname);
 lua_Integer check_int(lua_State *L, int arg);
