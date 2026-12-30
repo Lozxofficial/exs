@@ -1043,6 +1043,20 @@ def ide(m, out, passed):
            (f"cat {d}/src/main.c\n", "\n// int main(void) {\n    return 1;\n", None),
            (f"rm -r {d}\n", None, None)], passed)
 
+    # an assembly file on its own: Run assembles it with as -x and runs the program
+    a = "/asmtest"
+    m.run([(f"rm -r {a}; mkdir -p {a}; cp {ASM_DIR}/hello.s {a}/\n", None, None)], passed)
+    step(None, f"ide: opened {a}/hello.s", f"exsd 'ide {a}/hello.s'\n", timeout=60)
+    step(None, f"ide: ready {a}")
+    time.sleep(1)
+    step(None, "ide: run started: as -x 'hello.s' -o 'hello' && './hello'", ("f5",))
+    step("Run (F5) in the IDE assembles an assembly file and runs it", "ide: run finished 0")
+    time.sleep(1)
+    m.screenshot(out, "ide-asm")
+    m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
+    m.pos = wait_for(m.log, "$ ", m.pos)
+    m.run([(f"{a}/hello\n", "\nHello from x86-64 assembly on exs!\n", None), (f"rm -r {a}\n", None, None)], passed)
+
 
 def linux(m, out, passed, linux_dir):
     """The unmodified Linux programs tools/linuxbins.py could provide."""
