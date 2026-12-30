@@ -513,3 +513,22 @@ expand_term(T, X) :- '$expand_term'(T, X).
 
 % --- misc ---
 read_term_from_atom(A, T) :- read_term_from_atom(A, T, []).
+
+% --- lambdas (yall): [X,Y]>>Goal and Free/[X]>>Goal ---
+'>>'(Ps, B) :- '$lambda'(Ps, B, []).
+'>>'(Ps, B, A1) :- '$lambda'(Ps, B, [A1]).
+'>>'(Ps, B, A1, A2) :- '$lambda'(Ps, B, [A1, A2]).
+'>>'(Ps, B, A1, A2, A3) :- '$lambda'(Ps, B, [A1, A2, A3]).
+'>>'(Ps, B, A1, A2, A3, A4) :- '$lambda'(Ps, B, [A1, A2, A3, A4]).
+'>>'(Ps, B, A1, A2, A3, A4, A5) :- '$lambda'(Ps, B, [A1, A2, A3, A4, A5]).
+'>>'(Ps, B, A1, A2, A3, A4, A5, A6) :- '$lambda'(Ps, B, [A1, A2, A3, A4, A5, A6]).
+'$lambda'(Ps0, B0, Args) :-
+    (   nonvar(Ps0), Ps0 = Free/Ps1
+    ->  copy_term(Free/Ps1>>B0, Free1/Ps>>B), Free1 = Free
+    ;   copy_term(Ps0>>B0, Ps>>B)
+    ),
+    '$lambda_bind'(Ps, Args, Rest),
+    (   Rest == [] -> call(B) ; G =.. [call, B|Rest], call(G) ).
+'$lambda_bind'(Ps, Rest, Rest) :- Ps == [], !.
+'$lambda_bind'([P|Ps], [A|As], Rest) :- !, P = A, '$lambda_bind'(Ps, As, Rest).
+'$lambda_bind'(_, [], []).

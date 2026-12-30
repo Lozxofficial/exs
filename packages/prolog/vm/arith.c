@@ -551,7 +551,6 @@ static Num apply(int op, Num a, Num b) {
             }
             return ipow(a, b.i);
         }
-        if (op == OP_CARET) type_error("integer", num_to_term(a.k == N_FLT ? a : b));
         return check_f(pow(as_f(a), as_f(b)));
     case OP_FLOAT: return nf(as_f(a));
     case OP_INTEGER:

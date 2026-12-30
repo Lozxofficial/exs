@@ -35,8 +35,7 @@ void format_float(Buf *b, double d) {
     if (e) {
         out[o++] = 'e';
         const char *p = e + 1;
-        if (*p == '+') p++;
-        if (*p == '-') out[o++] = *p++;
+        if (*p == '+' || *p == '-') out[o++] = *p++;
         while (*p == '0' && p[1]) p++;
         while (*p) out[o++] = *p++;
     }
@@ -261,18 +260,15 @@ static void w(Buf *b, term t, int flags, int prec, int depth) {
         bool open = p > prec;
         if (open) add_token(b, "(", 1);
         write_atom(b, fn->atom, flags);
-        // - 1 must not read back as the number -1; -(a) as a call
-        bool space = is_number(a) && (fn->atom == VAL(a_minus) || fn->atom == VAL(a_plus));
+        // "- 1" must not read back as the number -1, "- (a,b)" not as a call
+        Buf ob = {0};
+        w(&ob, a, flags, ap, depth + 1);
+        bool space = ob.len && ((isdigit((uint8_t)ob.s[0]) && (fn->atom == VAL(a_minus) || fn->atom == VAL(a_plus))) || ob.s[0] == '(');
         if (TAG(a) == TAG_ATM && op_get((uint32_t)VAL(a))) space = true;
         if (is_alnumch((uint8_t)atoms[fn->atom].name[0])) space = true;
-        if (TAG(a) == TAG_STR) {
-            Op *ao = op_get(atoms[functors[VAL(H[VAL(a)])].atom].len ? functors[VAL(H[VAL(a)])].atom : 0);
-            if (ao && ((functors[VAL(H[VAL(a)])].arity == 2 && ao->in > ap) ||
-                       (functors[VAL(H[VAL(a)])].arity == 1 && ao->pre > ap)))
-                space = true; // it will be in parentheses: "- (a+b)" is not "-(a+b)" with a funct
-        }
         if (space) buf_addc(b, ' ');
-        w(b, a, flags, ap, depth + 1);
+        if (ob.len) add_token(b, ob.s, ob.len);
+        free(ob.s);
         if (open) buf_addc(b, ')');
         return;
     }
