@@ -596,6 +596,7 @@ TRANSPOSE and SQL (joins, GROUP BY, HAVING, ORDER BY, CASE, INTO :macro).
 `LIBNAME name 'dir'` keeps data sets in that folder. Not there yet: %IF/%DO
 inside macros, ODS, graphs, and the statistics procedures such as REG and GLM.
 The IDE runs a `.sas` file with sable.
+
 ### JavaScript
 
 `pkg install js` brings `js`, a JavaScript engine written for exs
