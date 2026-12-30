@@ -63,6 +63,20 @@ void thread_free(struct thread *t) {
     kfree(t);
 }
 
+#if defined(__aarch64__)
+// Lays out the stack switch_context (arch/aarch64/switch.S) expects: x19-x30
+// and DAIF (interrupts masked; the entry point unmasks them). x30 is where it
+// returns to; kthread_trampoline takes the function in x19, its argument in x20.
+static void push_switch_frame(struct thread *t, uint64_t sp, void (*ret)(void), uint64_t x19, uint64_t x20) {
+    uint64_t *s = (uint64_t *)sp - 14;
+    for (int i = 0; i < 14; i++) s[i] = 0;
+    s[0] = x19;
+    s[1] = x20;
+    s[11] = (uint64_t)ret; // x30
+    s[12] = 0x3C0;         // DAIF: all masked
+    t->rsp = (uint64_t)s;
+}
+#else
 // Lays out the stack switch_context expects: 6 saved registers, RFLAGS
 // (interrupts off; the entry point turns them on) and a return address.
 static void push_switch_frame(struct thread *t, uint64_t sp, void (*ret)(void), uint64_t r12, uint64_t r13) {
@@ -77,6 +91,7 @@ static void push_switch_frame(struct thread *t, uint64_t sp, void (*ret)(void), 
     *--s = 0; // r15
     t->rsp = (uint64_t)s;
 }
+#endif
 
 struct thread *kthread_create(const char *name, void (*fn)(void *), void *arg) {
     struct thread *t = thread_alloc(name);
@@ -117,7 +132,7 @@ static void idle_loop(void *arg) {
             thread_free(d);
             d = n;
         }
-        __asm__ volatile("sti; hlt");
+        cpu_idle();
     }
 }
 
@@ -153,19 +168,13 @@ void schedule(void) {
     next->state = T_RUNNING;
     c->current = next;
     c->kstack_top = next->kstack_top;
-    tss_set_kernel_stack(next->kstack_top);
-    if (next->proc) {
-        vmm_switch(next->proc->pml4);
-        wrmsr(MSR_FS_BASE, next->fs_base);
-        wrmsr(MSR_KERNEL_GS_BASE, next->gs_base); // swapped in on the way back to user mode
-    }
+    if (next->proc) vmm_switch(next->proc->pml4);
     if (prev->state == T_DEAD && (!prev->proc || prev->reap_self)) {
         prev->next = dead; // the idle thread frees it once we're off its stack
         dead = prev;
     }
 
-    __asm__ volatile("fxsave %0" : "=m"(prev->fpu));
-    __asm__ volatile("fxrstor %0" ::"m"(next->fpu));
+    arch_thread_switch(prev, next); // FPU state, TLS
     switch_context(&prev->rsp, next->rsp);
     irq_restore(fl);
 }

@@ -5,7 +5,9 @@
 #include "arch/cpu.h"
 #include "arch/acpi.h"
 #include "arch/power.h"
+#if !defined(__aarch64__)
 #include "arch/apic.h"
+#endif
 #include "dev/block.h"
 #include "dev/console.h"
 #include "dev/pci.h"
@@ -51,6 +53,15 @@ static void add_qemu_cmdline(void) {
     while (len && cmdline[len - 1] == ' ') cmdline[--len] = 0;
 }
 
+static void read_cmdline(const struct boot_info *bi) {
+    memcpy(cmdline, bi->cmdline, sizeof(cmdline) - 1);
+    add_qemu_cmdline();
+    safe = str_has_word(cmdline, "safe");
+    dev = str_has_word(cmdline, "dev");
+    if (cmdline[0]) kprintf("command line: %s\n", cmdline);
+    if (safe) kprintf("\033[93msafe mode\033[0m: the EXSDATA disk goes to /mnt/usr, not /usr, and the network is off\n");
+}
+
 void kmain(struct boot_info *bi) {
     entry_mark(&bi->fb);
     serial_init();
@@ -61,19 +72,24 @@ void kmain(struct boot_info *bi) {
     fbcon_init(&bi->fb);
     kprintf("\033[94mexs %s\033[0m\n", EXS_VERSION);
     kprintf("framebuffer: %ux%u at %p\n", bi->fb.width, bi->fb.height, (void *)bi->fb.phys);
-    memcpy(cmdline, bi->cmdline, sizeof(cmdline) - 1);
-    add_qemu_cmdline();
-    safe = str_has_word(cmdline, "safe");
-    dev = str_has_word(cmdline, "dev");
-    if (cmdline[0]) kprintf("command line: %s\n", cmdline);
-    if (safe) kprintf("\033[93msafe mode\033[0m: the EXSDATA disk goes to /mnt/usr, not /usr, and the network is off\n");
+#if !defined(__aarch64__)
+    read_cmdline(bi);
+#endif
 
+#if defined(__aarch64__)
+    cpu_init();
+    pmm_init(bi);
+    vmm_init(bi);
+    platform_init(bi); // the serial port (with what was logged so far), PCI I/O space, the clock
+    read_cmdline(bi);  // (QEMU's fw_cfg is memory-mapped here: only now can it be reached)
+#else
     gdt_init();
     idt_init();
     cpu_init(); // after gdt_init, which clears the GS base
 
     pmm_init(bi);
     vmm_init(bi);
+#endif
     fbcon_remap(vmm_map_mmio(bi->fb.phys, (uint64_t)bi->fb.pitch * bi->fb.height, CACHE_WC));
     kprintf("memory: %llu MiB free of %llu MiB\n", pmm_free_pages() * PAGE_SIZE >> 20,
             pmm_total_pages() * PAGE_SIZE >> 20);
@@ -98,6 +114,13 @@ void kmain(struct boot_info *bi) {
     bi = 0;
 
     sched_init();
+#if defined(__aarch64__)
+    gic_init();
+    timer_init(100);
+    rtc_init();
+    serial_enable_input();
+    kprintf("timer at %u Hz (generic timer, %s)\n", timer_hz(), gic_describe());
+#else
     pic_init(); // remapped even when unused, so stray legacy interrupts land on harmless vectors
     apic_init();
     timer_init(100);
@@ -105,6 +128,7 @@ void kmain(struct boot_info *bi) {
     serial_enable_input();
     kprintf("timer at %u Hz (%s)\n", timer_hz(),
             apic_active() ? "local APIC" : "PIT");
+#endif
 
     pci_init();
     ahci_init();
