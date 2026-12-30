@@ -298,8 +298,8 @@ DISK_CLONE = [
 
 # lsblk lists the disks with their partitions under them. It runs before
 # DISK_CLONE, while sata3 is still blank.
-# as, the assembler: the examples in /usr/share/examples/asm, assembled and run
-ASM_DIR = "/usr/share/examples/asm"
+# as, the assembler: the examples in /share/examples/asm, assembled and run
+ASM_DIR = "/share/examples/asm"
 ASSEMBLER = [
     (f"as -x {ASM_DIR}/hello.s -o /mnt/nvme0/hello && /mnt/nvme0/hello\n", "\nHello from x86-64 assembly on exs!\n",
      "as assembles a program that runs"),
