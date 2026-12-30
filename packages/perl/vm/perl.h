@@ -122,6 +122,7 @@ typedef struct CV {
     const char *pkg;
     SV *constval;      // `use constant`: the values (an array ref) or NULL
     bool is_const_list;
+    bool block_proto; // takes a block first: first { ... } @list
 } CV;
 
 typedef struct IO {
@@ -163,6 +164,7 @@ typedef struct GV {
     CV *cv;
     IO *io;
     bool declared; // `sub foo;` or seen while parsing: a known sub
+    bool block_proto; // prototype (&...): foo { ... } LIST
 } GV;
 
 // --- syntax tree -------------------------------------------------------------

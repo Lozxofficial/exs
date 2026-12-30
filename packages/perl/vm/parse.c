@@ -771,6 +771,22 @@ static void parse_call_args(Parser *P, Node *call, bool *had_parens) {
         return;
     }
     if (had_parens) *had_parens = false;
+    if (is_op(t, "{") && call->t == N_CALL && call->s) {
+        GV *g = sub_gv(P, call->s, false);
+        if (g && (g->block_proto || (g->cv && g->cv->block_proto))) {
+            // first { ... } @list: the block is an anonymous sub
+            int line = t->line;
+            Node *body = parse_block(P);
+            Node *s = mk(N_ANONSUB, line);
+            s->a = body;
+            s->x = (void *)P->pkg;
+            add_kid(call, s);
+            P->term = true;
+            accept(P, ",");
+            P->term = true;
+            if (!starts_term(P)) return;
+        }
+    }
     if (!starts_term(P)) return;
     Node *e = parse_comma(P);
     if (e->t == N_LIST && !(e->flags & NF_PAREN)) {
@@ -1286,6 +1302,9 @@ static Node *parse_sub_body(Parser *P, const char *name, int line) {
         bool proto = true;
         for (size_t i = p; i < P->L.len && P->L.src[i] != ')'; i++)
             if (is_word(P->L.src[i])) proto = false;
+        size_t q = p;
+        while (q < P->L.len && isspace((unsigned char)P->L.src[q])) q++;
+        if (proto && name && q < P->L.len && P->L.src[q] == '&') sub_gv(P, name, true)->block_proto = true;
         skip(P);
         if (proto) {
             while (!is_op(peek_term(P), ")")) skip(P);

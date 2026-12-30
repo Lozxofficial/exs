@@ -1,6 +1,7 @@
 // The built-in functions called by OP_FUNC.
 
 static const char *import_pkg; // the package `use` imports into while parsing
+static int import_base = -1;   // the frame index of that import call
 static uint64_t rng_state = 88172645463325252ull;
 
 static double next_rand(void) {
@@ -498,15 +499,16 @@ static void call_builtin(int id, Obj **args, int n, int ctx) {
     case BI_CALLER: {
         int64_t level = a0 ? sv_ivval(a0) : 0;
         int fi = vm.nframe - 1 - (int)level;
+        if (import_pkg && fi == import_base) { // caller of import() while parsing
+            PUSH(sv_pv(import_pkg));
+            if (ctx == CTX_LIST) {
+                PUSH(sv_pv(cur_file));
+                PUSH(sv_iv(cur_line));
+            }
+            return;
+        }
         if (fi <= 0 || fi >= vm.nframe) {
-            if (fi == 0 && import_pkg && level == 0) { // import while parsing
-                PUSH(sv_pv(import_pkg));
-                if (ctx == CTX_LIST) {
-                    PUSH(sv_pv(cur_file));
-                    PUSH(sv_iv(cur_line));
-                }
-            } else if (ctx == CTX_SCALAR)
-                PUSH(sv_new());
+            if (ctx == CTX_SCALAR) PUSH(sv_new());
             return;
         }
         Frame *f = &vm.frames[fi];

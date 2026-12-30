@@ -1,0 +1,74 @@
+use strict;
+use warnings;
+
+my @a = (3, 1, 4, 1, 5, 9, 2, 6);
+push @a, 5, 3;
+unshift @a, 0;
+my $last = pop @a;
+my $first = shift @a;
+print "a=@a first=$first last=$last count=", scalar(@a), " max index=$#a\n";
+my @sorted = sort { $a <=> $b } @a;
+print "sorted=@sorted\n";
+print "rev sorted=@{[ sort { $b <=> $a } @a ]}\n";
+print "str sorted=@{[ sort qw(pear apple fig) ]}\n";
+my @sl = @a[1 .. 3];
+print "slice=@sl neg=$a[-1]\n";
+my @sp = splice(@a, 2, 3);
+print "spliced=@sp rest=@a\n";
+splice(@a, 1, 0, 'x', 'y');
+print "inserted=@a\n";
+print "exists: ", (exists $a[1] ? "yes" : "no"), "\n";
+my @w = reverse 1 .. 4;
+print "reverse=@w\n";
+print "wantarray list: ", join("|", map { "<$_>" } @w), "\n";
+
+my %h = (apple => 3, banana => 5, cherry => 7);
+$h{date} = 9;
+print "keys: ", join(",", sort keys %h), "\n";
+print "values: ", join(",", sort { $a <=> $b } values %h), "\n";
+for my $k (sort keys %h) { print "$k=$h{$k};" }
+print "\n";
+delete $h{banana};
+print "exists banana: ", (exists $h{banana} ? 1 : 0), " count: ", scalar(keys %h), "\n";
+my @hs = @h{qw(apple cherry)};
+print "hash slice: @hs\n";
+while (my ($k, $v) = each %h) { $h{$k} = $v * 10 }
+print join(",", map { "$_=$h{$_}" } sort keys %h), "\n";
+my %inv = reverse %h;
+print "inverted: ", join(",", map { "$_=$inv{$_}" } sort { $a <=> $b } keys %inv), "\n";
+
+# references
+my $ar = [1, [2, 3], { k => 'v' }];
+print "nested: $ar->[1][1] $ar->[2]{k} ${$ar}[0] @{$ar->[1]}\n";
+my $hr = { list => [1, 2, 3], name => 'x' };
+push @{ $hr->{list} }, 4;
+push $hr->{more}->@*, 'auto';
+print "list: @{$hr->{list}} more: @{$hr->{more}} count ", scalar @{$hr->{list}}, "\n";
+my %deep;
+$deep{a}{b}{c} = 1;
+print "autoviv: ", join(",", keys %{ $deep{a} }), "\n";
+my $cr = sub { my ($x) = @_; return $x * 2 };
+print "code: ", $cr->(21), " ", &$cr(5), " ", &{$cr}(6), "\n";
+my $sr = \"scalar";
+print "sref: $$sr ", ref($sr), " ", ref([]), " ", ref({}), " ", ref($cr), " ", ref(\$sr), "\n";
+my @aoa = ([1, 2], [3, 4]);
+print "aoa: ", join(";", map { join(",", @$_) } @aoa), "\n";
+my ($x, $y) = @{[10, 20]};
+print "list assign from ref: $x $y\n";
+my $count = () = (1, 2, 3, 4);
+print "count=$count\n";
+my @copy = @{ $ar->[1] };
+$copy[0] = 99;
+print "copy indep: $ar->[1][0]\n";
+my $str = "@{[ map { $_ * $_ } 1..4 ]}";
+print "interp expr: $str\n";
+print "hash in list: ", scalar(%h) ? "true" : "false", "\n";
+my @empty = ();
+print "empty: '@empty' ", scalar(@empty), "\n";
+print "array functions: ", join(" ", grep { defined } (1, undef, 2)), "\n";
+my @nums = map { { n => $_ } } 1 .. 3;
+print "map hashes: ", join(",", map { $_->{n} } @nums), "\n";
+print "exists sub: ", (exists &main::foo ? 1 : 0), "\n";
+local $, = "-";
+local $\ = "!\n";
+print "a", "b", "c";

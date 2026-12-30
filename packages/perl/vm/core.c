@@ -928,7 +928,7 @@ static GV *gv_lookup(const char *full, size_t n, bool create) {
 static bool is_special_main_name(const char *n, size_t len) {
     if (len == 1 && !isalpha((unsigned char)n[0])) return true; // punctuation, $_, $0, digits
     if (len >= 1 && isdigit((unsigned char)n[0])) return true;
-    static const char *names[] = {"ENV", "INC", "ARGV", "ARGVOUT", "STDIN", "STDOUT", "STDERR", "_", "0", NULL};
+    static const char *names[] = {"ENV", "INC", "ARGV", "ARGVOUT", "STDIN", "STDOUT", "STDERR", "SIG", "_", "0", NULL};
     for (int i = 0; names[i]; i++)
         if (strlen(names[i]) == len && !memcmp(names[i], n, len)) return true;
     if (len >= 1 && n[0] == '^') return true;
