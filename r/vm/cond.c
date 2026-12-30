@@ -250,7 +250,7 @@ void print_warnings(void) {
                 if (10 + (int)strlen(dc) + line1_len(msg) > 75) buf_printf(&b, "%lld: In %s :\n  %s\n", (long long)i + 1, dc, msg);
                 else buf_printf(&b, "%lld: In %s : %s\n", (long long)i + 1, dc, msg);
                 free(dc);
-            } else buf_printf(&b, "%lld: %s\n", (long long)i + 1, msg);
+            } else buf_printf(&b, "%lld: %s \n", (long long)i + 1, msg);
         }
     } else if (n < 50) {
         buf_printf(&b, "There were %lld warnings (use warnings() to see them)\n", (long long)n);
@@ -639,7 +639,11 @@ static Obj *bi_try(Obj *call, int argc, Obj **argv, Obj **names, Obj *env) {
         Obj *cond = current_cond;
         protect(cond);
         Buf b = {0};
-        format_error(&b, cond_call(cond), cond_msg(cond));
+        Obj *ecall = cond_call(cond);
+        Ctx *fc = fun_ctx(env);
+        // stop() straight inside try(): R reports the try() call itself
+        if (ecall == R_Nil || (fc && ecall == fc->call)) ecall = call;
+        format_error(&b, ecall, cond_msg(cond));
         if (!silent) { out_flush(); out_err(b.s); }
         r = mk_str(b.s);
         buf_free(&b);

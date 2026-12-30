@@ -547,8 +547,16 @@ void print_default_digits(Obj *x, Obj *env, int digits, int quote) {
     case T_LGL: case T_INT: case T_DBL: case T_STR: {
         Obj *dim = getattr(x, S_dim);
         if (inherits(x, "factor")) { print_factor(x); return; }
+        Obj *dn1 = dim != R_Nil && LEN(dim) == 1 ? getattr(x, S_dimnames) : R_Nil;
         if (dim != R_Nil && LEN(dim) == 2) print_matrix(x, quote, digits);
-        else print_atomic_vector(x, quote, digits, 0);
+        else if (dn1 != R_Nil && OBJS(dn1)[0] != R_Nil) {
+            Obj *y = shallow_dup(x);
+            protect(y);
+            y->attr = R_Nil;
+            setattr(y, S_names, OBJS(dn1)[0]);
+            print_atomic_vector(y, quote, digits, 0);
+            unprotect(1);
+        } else print_atomic_vector(x, quote, digits, 0);
         print_attributes(x, env, 0);
         return;
     }

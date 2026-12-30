@@ -137,14 +137,18 @@ static void cat_item(Buf *b, Obj *x, int64_t i) {
 
 BI(bi_cat) {
     const char *sep = " ";
-    int fill = 0, append = 0;
+    int fill = 0, append = 0, fill_width = 0;
     Obj *file = NULL;
     Obj *av[argc ? argc : 1];
     int k = 0;
     for (int i = 0; i < argc; i++) {
         const char *nm = names && names[i] ? names[i]->sym.name : NULL;
         if (nm && !strcmp(nm, "sep")) { sep = as_cstr1(argv[i]); continue; }
-        if (nm && !strcmp(nm, "fill")) { fill = lgl_arg(argv[i], 0); continue; }
+        if (nm && !strcmp(nm, "fill")) {
+            if (argv[i]->type == T_LGL) fill = lgl_arg(argv[i], 0);
+            else { fill_width = as_int1(argv[i]); fill = fill_width > 0; }
+            continue;
+        }
         if (nm && !strcmp(nm, "file")) { file = argv[i]; continue; }
         if (nm && !strcmp(nm, "append")) { append = lgl_arg(argv[i], 0); continue; }
         if (nm && !strcmp(nm, "labels")) continue;
@@ -153,6 +157,19 @@ BI(bi_cat) {
     Buf b = {0};
     buf_puts(&b, "");
     int first = 1;
+    int fillw = fill ? (fill_width > 0 ? fill_width : opt_width) : 0;
+    size_t linestart = 0;
+#define CAT_SEP() do { if (!first) { buf_puts(&b, sep); } } while (0)
+#define CAT_ITEM(stmt) do { \
+        CAT_SEP(); \
+        size_t before = b.n; \
+        stmt; \
+        if (fillw && !first && (int)(b.n - linestart) + (int)strlen(sep) > fillw) { \
+            char *tmp = xmalloc(b.n - before + 1); memcpy(tmp, b.s + before, b.n - before); tmp[b.n - before] = 0; \
+            b.n = before; buf_puts(&b, "\n"); linestart = b.n; buf_puts(&b, tmp); free(tmp); \
+        } \
+        first = 0; \
+    } while (0)
     for (int i = 0; i < k; i++) {
         Obj *x = av[i];
         if (x == R_Nil) continue;
@@ -160,21 +177,15 @@ BI(bi_cat) {
             for (int64_t j = 0; j < LEN(x); j++) {
                 Obj *e = OBJS(x)[j];
                 if (!is_atomic(e) || LEN(e) != 1) rerror(call, "argument %d (type 'list') cannot be handled by 'cat'", i + 1);
-                if (!first) buf_puts(&b, sep);
-                first = 0;
-                cat_item(&b, e, 0);
+                CAT_ITEM(cat_item(&b, e, 0));
             }
             continue;
         }
         if (inherits(x, "factor")) { x = coerce_vec(x, T_INT); }
-        if (x->type == T_SYM) { if (!first) buf_puts(&b, sep); first = 0; buf_puts(&b, x->sym.name); continue; }
-        if (x->type == T_LANG) { if (!first) buf_puts(&b, sep); first = 0; char *d = deparse_str(x); buf_puts(&b, d); free(d); continue; }
+        if (x->type == T_SYM) { CAT_ITEM(buf_puts(&b, x->sym.name)); continue; }
+        if (x->type == T_LANG) { char *d = deparse_str(x); CAT_ITEM(buf_puts(&b, d)); free(d); continue; }
         if (!is_atomic(x)) rerror(call, "argument %d (type '%s') cannot be handled by 'cat'", i + 1, type_name(x));
-        for (int64_t j = 0; j < LEN(x); j++) {
-            if (!first) buf_puts(&b, sep);
-            first = 0;
-            cat_item(&b, x, j);
-        }
+        for (int64_t j = 0; j < LEN(x); j++) CAT_ITEM(cat_item(&b, x, j));
     }
     if (fill && (b.n == 0 || b.s[b.n - 1] != '\n')) buf_puts(&b, "\n");
     if (file && file->type == T_STR && CS(OBJS(file)[0])[0]) {
@@ -835,6 +846,17 @@ static Obj *sub_impl(Obj *call, int argc, Obj **argv, Obj **names, int global) {
 BI(bi_sub) { return sub_impl(call, argc, argv, names, 0); }
 BI(bi_gsub) { return sub_impl(call, argc, argv, names, 1); }
 
+static int all_ascii(const char *s) {
+    for (; *s; s++) if ((unsigned char)*s >= 0x80) return 0;
+    return 1;
+}
+static void add_match_attrs(Obj *r, Obj *s, Obj *pat) {
+    int ascii = all_ascii(as_cstr1(pat));
+    for (int64_t i = 0; i < LEN(s) && ascii; i++) if (OBJS(s)[i] != R_NaString) ascii = all_ascii(CS(OBJS(s)[i]));
+    setattr(r, mk_sym("index.type"), mk_str("chars"));
+    setattr(r, mk_sym("useBytes"), mk_lgl(ascii));
+}
+
 static int char_index(const char *s, size_t byte) { return utf8_len(s, (int64_t)byte); }
 
 BI(bi_regexpr) {
@@ -860,6 +882,7 @@ BI(bi_regexpr) {
     }
     regex_free(re);
     setattr(r, mk_sym("match.length"), ml);
+    add_match_attrs(r, s, pat);
     unprotect(3);
     return r;
 }
@@ -896,6 +919,7 @@ BI(bi_gregexpr) {
             if (LEN(r) == 0) { vec_setlen(r, 1); vec_setlen(ml, 1); INTS(r)[0] = -1; INTS(ml)[0] = -1; }
         }
         setattr(r, mk_sym("match.length"), ml);
+        add_match_attrs(r, s, pat);
         OBJS(res)[i] = r;
         unprotect(2);
     }

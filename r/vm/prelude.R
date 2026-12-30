@@ -285,7 +285,8 @@ setdiff <- function(x, y) {
 }
 is.element <- function(el, table) match(el, table, 0L) > 0L
 
-toString <- function(x, sep = ", ", ...) paste(x, collapse = sep)
+toString <- function(x, ...) UseMethod("toString")
+toString.default <- function(x, sep = ", ", ...) paste(x, collapse = sep)
 
 noquote <- function(obj, right = FALSE) {
     if (!inherits(obj, "noquote")) class(obj) <- c(attr(obj, "class"), if (right) c(right = "noquote") else "noquote")
@@ -920,7 +921,7 @@ str <- function(object, ...) {
     str1 <- function(x, indent) {
         if (is.data.frame(x)) {
             cat("'data.frame':\t", nrow(x), " obs. of  ", length(x), " variable", if (length(x) != 1L) "s", ":\n", sep = "")
-            for (nm in names(x)) { cat(indent, " $ ", nm, ":", sep = ""); str1(x[[nm]], paste0(indent, "  ")) }
+            for (nm in names(x)) { cat(indent, "$ ", nm, ":", sep = ""); str1(x[[nm]], paste0(indent, " ..")) }
         } else if (is.factor(x)) {
             lv <- levels(x)
             cat(" Factor w/ ", length(lv), " level", if (length(lv) != 1L) "s", " ",
@@ -930,7 +931,7 @@ str <- function(object, ...) {
             cat("List of ", length(x), "\n", sep = "")
             nms <- names(x)
             if (is.null(nms)) nms <- rep("", length(x))
-            for (i in seq_along(x)) { cat(indent, " $ ", nms[i], ":", sep = ""); str1(x[[i]], paste0(indent, "  ")) }
+            for (i in seq_along(x)) { cat(indent, "$ ", nms[i], ":", sep = ""); str1(x[[i]], paste0(indent, " ..")) }
         } else if (is.function(x)) {
             cat("function (", paste(names(formals(x)), collapse = ", "), ")  \n", sep = "")
         } else if (is.null(x)) {
@@ -945,7 +946,7 @@ str <- function(object, ...) {
             cat(" ", abbr, " ", dims, paste(v, collapse = " "), if (n > 10L) " ...", "\n", sep = "")
         }
     }
-    str1(object, "")
+    str1(object, " ")
     invisible()
 }
 

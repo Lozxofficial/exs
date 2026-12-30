@@ -61,7 +61,7 @@ static int is_sym(Obj *e, Obj *s) { return e == s; }
 static int is_eager_builtin_name(Obj *sym) {
     if (sym->type != T_SYM) return 0;
     Obj *v = sym->sym.value;
-    return v && v->type == T_BUILTIN && v->bi.kind == BI_EAGER;
+    return v && v->type == T_BUILTIN && (v->bi.kind & 15) == BI_EAGER;
 }
 
 static void cassign(Comp *c, Obj *target, Obj *value, int super, Obj *call);
@@ -100,7 +100,7 @@ static void ccall(Comp *c, Obj *e) {
         c->depth++;
         return;
     }
-    if (fn->type == T_SYM) { emit(c, OP_GETFUN); emit(c, konst(c, fn)); }
+    if (fn->type == T_SYM) { emit(c, OP_GETFUN); emit(c, konst(c, fn)); c->depth++; }
     else cexpr(c, fn);
     // c->depth now includes the function
     Obj *site = mk_list(n + 1);

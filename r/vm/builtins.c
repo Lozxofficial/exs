@@ -447,7 +447,7 @@ BI(bi_nargs) {
     Ctx *c = fun_ctx(env);
     if (!c) return mk_int(0);
     int n = 0;
-    for (int64_t i = 0; i < LEN(c->promargs); i++) if (OBJS(c->promargs)[i] != R_Missing) n++;
+    n = (int)LEN(c->promargs);
     return mk_int(n);
 }
 
@@ -2533,7 +2533,7 @@ BI(bi_print) {
         // toString/format methods
         Obj *fm = NULL;
         Obj *cls = get_class(x);
-        for (int64_t i = 0; i < LEN(cls) && !fm; i++) {
+        for (int64_t i = 0; i < LEN(cls) && !fm && !inherits(x, "factor"); i++) {
             char nm[256];
             snprintf(nm, sizeof nm, "format.%s", CS(OBJS(cls)[i]));
             fm = find_fun_opt(mk_sym(nm), env);

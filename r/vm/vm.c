@@ -394,6 +394,7 @@ Obj *dispatch_or_null(const char *generic, Obj *obj, Obj *call, int argc, Obj **
             unprotect(2);
             return r;
         }
+        if (m && m->type == T_BUILTIN) return apply_fn(m, call, argc, argv, names, env);
     }
     return NULL;
 }
