@@ -1,0 +1,4 @@
+name: graphql
+version: 1.0
+description: GraphQL: check schemas, run queries against JSON data
+depends:

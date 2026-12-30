@@ -1,0 +1,16 @@
+{
+  "users": [
+    {"id": 1, "name": "Ada", "email": "ada@example.org", "role": "ADMIN"},
+    {"id": 2, "name": "Linus", "role": "EDITOR"},
+    {"id": 3, "name": "Grace", "email": "grace@example.org", "role": "EDITOR"}
+  ],
+  "posts": [
+    {"id": "p3", "title": "Writing a compiler", "tags": ["c", "compilers"], "likes": 12, "author": 3},
+    {"id": "p2", "title": "Booting on UEFI", "tags": ["os"], "likes": 30, "author": 2},
+    {"id": "p1", "title": "Hello, exs", "tags": ["intro", "os"], "likes": 7, "author": 1}
+  ],
+  "nodes": [
+    {"__typename": "User", "id": 1, "name": "Ada", "role": "ADMIN"},
+    {"__typename": "Post", "id": "p2", "title": "Booting on UEFI", "tags": ["os"], "likes": 30, "author": 2}
+  ]
+}

@@ -365,7 +365,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(11 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(12 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -444,6 +444,35 @@ SQL = [
      "sql compiles queries to bytecode"),
     (f"sql {SQL_DB} .tables\n", "\nitems  sales\n", None),
     (f"sql {SQL_DB} 'SELEC 1'\n", "Error: near \"SELEC\": syntax error", "sql reports syntax errors"),
+]
+
+# graphql (a package): GraphQL queries against JSON data, checked against a
+# schema. The package ships a small blog to query.
+GQL = "/usr/share/graphql/blog"
+GQL_S = f"graphql -c -s {GQL}/schema.graphql"
+GRAPHQL = [
+    ("pkg -y install graphql\n", "installing graphql 1.0... done", None),
+    (f"graphql -s {GQL}/schema.graphql --check\n", "schema.graphql: the schema is valid (5 types)",
+     "graphql checks a schema"),
+    (f"graphql -c -v '{{\"n\": 1}}' -f {GQL}/query.graphql\n",
+     '{"data":{"posts":[{"title":"Writing a compiler","likes":12,"author":{"name":"Grace","role":"EDITOR",'
+     '"posts":[{"title":"Writing a compiler"}]}}]}}', "graphql runs a query file with fragments and variables"),
+    (f"{GQL_S} '{{ user(id: 2) {{ name posts {{ title }} }} }}'\n",
+     '{"data":{"user":{"name":"Linus","posts":[{"title":"Booting on UEFI"}]}}}', "graphql joins lists with @from"),
+    (f"{GQL_S} '{{ posts(tag: \"os\", first: 1) {{ id }} }}'\n", '{"data":{"posts":[{"id":"p2"}]}}',
+     "graphql filters lists by arguments"),
+    (f"{GQL_S} '{{ node(id: \"p2\") {{ __typename ... on Post {{ title }} }} }}'\n",
+     '{"data":{"node":{"__typename":"Post","title":"Booting on UEFI"}}}', "graphql resolves interface types"),
+    (f"{GQL_S} '{{ __type(name: \"Role\") {{ enumValues {{ name }} }} }}'\n",
+     '{"data":{"__type":{"enumValues":[{"name":"ADMIN"},{"name":"EDITOR"}]}}}', "graphql answers introspection"),
+    (f"echo '{{ users(role: ADMIN) {{ email }} }}' | {GQL_S}\n", '{"data":{"users":[{"email":"ada@example.org"}]}}',
+     "graphql reads a query from standard input"),
+    (f"{GQL_S} '{{ user(id: 1) {{ nam }} }}'\n",
+     r'Cannot query field \"nam\" on type \"User\". Did you mean \"name\"?', "graphql validates queries"),
+    (f"{GQL_S} 'query($id: ID!) {{ user(id: $id) {{ name }} }}'\n",
+     r'Variable \"$id\" of required type \"ID!\" was not provided.', "graphql checks variables"),
+    (f"{GQL_S} '{{ user(id: 1) {{ name }}'\n", "Syntax Error: Expected Name, found <EOF>.",
+     "graphql reports syntax errors"),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -1675,7 +1704,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(12 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(13 packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1814,7 +1843,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + GRAPHQL + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         linux(m, args.out, passed, args.linux)

@@ -16,8 +16,9 @@
 // operation. A field reads the property of its name from the parent object.
 // A field that returns one item from a JSON list, or a list with arguments,
 // is filtered: each argument keeps the items whose property of the same name
-// is equal to it (first/last/offset count instead). The @from directive in a
-// schema reads another property or joins lists:
+// is equal to it, or holds it when the property is a list (a "tag" argument
+// also looks in "tags"); first/limit, last and offset/skip count instead.
+// The @from directive in a schema reads another property or joins lists:
 //
 //   author: User @from(path: "/users", by: "authorId")   # users[id == authorId]
 //   posts: [Post] @from(path: "/posts", match: "authorId", by: "id")
@@ -3516,7 +3517,10 @@ static Json *resolve(Type *parent, Field *def, Json *src, Json *args) {
                     !strcmp(an, "skip"))
                     if (is_number(av) && !jget(it, an)) continue;
                 Json *iv = jget(it, an);
+                if (!iv) iv = jget(it, fmt("%ss", an)); // tag: "os" looks in tags
                 keep = iv && loose_equal(iv, av);
+                for (int x = 0; iv && !keep && iv->kind == J_LIST && x < iv->items.n; x++)
+                    keep = loose_equal(iv->items.v[x], av);
             }
             if (keep) push(&l->items, it);
         }

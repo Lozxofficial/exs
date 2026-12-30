@@ -618,6 +618,20 @@ tests = ["sql keeps tables in a file and queries them", "sql joins tables and gr
          "sql rolls back a transaction", "sql draws a table", "sql compiles queries to bytecode",
          "sql reports syntax errors"]
 
+[[req]]
+id = "HLR-CMD-011"
+title = "GraphQL"
+text = """exs shall provide graphql (in a package), which checks a schema written in the GraphQL schema
+language and runs GraphQL queries against JSON data: it shall validate a query against the schema
+and report every error with its location, accept variables, fragments and inline fragments,
+resolve interface and union types, filter and join lists of data, answer introspection queries,
+read a query from its arguments, a file or standard input, and report a syntax error."""
+kind = "functional"
+tests = ["graphql checks a schema", "graphql runs a query file with fragments and variables",
+         "graphql joins lists with @from", "graphql filters lists by arguments", "graphql resolves interface types",
+         "graphql answers introspection", "graphql reads a query from standard input", "graphql validates queries",
+         "graphql checks variables", "graphql reports syntax errors"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

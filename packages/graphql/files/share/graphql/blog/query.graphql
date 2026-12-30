@@ -1,0 +1,16 @@
+# The two newest posts, who wrote them, and what else they wrote
+query Newest($n: Int = 2) {
+  posts(first: $n) {
+    title
+    likes
+    author {
+      ...Person
+    }
+  }
+}
+
+fragment Person on User {
+  name
+  role
+  posts { title }
+}
