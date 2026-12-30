@@ -6,9 +6,19 @@
 // there, with "safe" added when Shift is held while it loads (safe mode) and
 // "text" when Ctrl is (the text console instead of the desktop).
 // See include/bootinfo.h for the memory layout handed to the kernel.
+//
+// The same loader is built for PCs (BOOTX64.EFI) and 64-bit ARM
+// (BOOTAA64.EFI); what differs is the page table format and the final switch
+// into the kernel's tables (the #if defined(__aarch64__) parts).
 #include "efi.h"
 #include "../include/bootinfo.h"
 #include "../include/elf.h"
+
+#if defined(__aarch64__)
+#define HALT() __asm__ volatile("wfi")
+#else
+#define HALT() __asm__ volatile("hlt")
+#endif
 
 #define PAGE_SIZE 4096ULL
 #define PAGES(n) (((n) + PAGE_SIZE - 1) / PAGE_SIZE)
@@ -81,7 +91,7 @@ static void fail(const char *what, EFI_STATUS st) {
     con_puts(" (status ");
     con_puthex(st);
     con_puts(")\nHalting.\n");
-    for (;;) __asm__ volatile("hlt");
+    for (;;) HALT();
 }
 
 #define CHECK(expr, what)                  \
@@ -144,8 +154,12 @@ static uint64_t load_kernel(const uint8_t *elf, uint64_t size, uint64_t *entry,
                             uint64_t *vbase, uint64_t *span) {
     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)elf;
     if (size < sizeof(*eh) || eh->e_magic != ELF_MAGIC || eh->e_class != ELFCLASS64 ||
-        eh->e_machine != EM_X86_64)
+        eh->e_machine != EM_NATIVE)
+#if defined(__aarch64__)
+        fail("kernel.elf is not an AArch64 ELF64 file", 0);
+#else
         fail("kernel.elf is not an x86_64 ELF64 file", 0);
+#endif
 
     uint64_t lo = ~0ULL, hi = 0;
     for (int i = 0; i < eh->e_phnum; i++) {
@@ -349,6 +363,7 @@ static uint64_t *pt_alloc(void) {
     return p; // pool is pre-zeroed
 }
 
+#if !defined(__aarch64__)
 static uint64_t *pt_next(uint64_t *table, int idx) {
     if (!(table[idx] & PTE_P)) table[idx] = (uint64_t)pt_alloc() | PTE_P | PTE_RW;
     return (uint64_t *)(table[idx] & PTE_ADDR);
@@ -366,6 +381,7 @@ static void map_4k(uint64_t *pml4, uint64_t virt, uint64_t phys) {
     uint64_t *pt = pt_next(pd, (virt >> 21) & 511);
     pt[(virt >> 12) & 511] = phys | PTE_P | PTE_RW;
 }
+#endif
 
 // Highest physical address that should be reachable through the HHDM:
 // all RAM-like regions plus the framebuffer, and never less than 4 GiB so the
@@ -396,6 +412,109 @@ static uint64_t compute_phys_top(const struct framebuffer *fb) {
     return top;
 }
 
+#if defined(__aarch64__)
+// ARM: the kernel half is a separate table (TTBR1). It gets the direct map of
+// all memory the firmware reports (2 MiB blocks), the framebuffer and the
+// kernel image; the loader keeps running on the firmware's identity map
+// (TTBR0) until the kernel replaces it.
+#define D_VALID 1ULL
+#define D_TABLE 2ULL
+#define D_AF (1ULL << 10)
+#define D_SH_INNER (3ULL << 8)
+#define D_ADDR 0x0000FFFFFFFFF000ULL
+static uint64_t wb_attr; // the MAIR index the firmware uses for write-back memory
+
+static uint64_t *arm_next(uint64_t *t, int idx) {
+    if (!(t[idx] & D_VALID)) t[idx] = (uint64_t)pt_alloc() | D_VALID | D_TABLE;
+    return (uint64_t *)(t[idx] & D_ADDR);
+}
+
+static void arm_map_2m(uint64_t *l0, uint64_t virt, uint64_t phys) {
+    uint64_t *l1 = arm_next(l0, (virt >> 39) & 511);
+    uint64_t *l2 = arm_next(l1, (virt >> 30) & 511);
+    l2[(virt >> 21) & 511] = phys | D_VALID | D_AF | D_SH_INNER | (wb_attr << 2);
+}
+
+static void arm_map_4k(uint64_t *l0, uint64_t virt, uint64_t phys) {
+    uint64_t *l1 = arm_next(l0, (virt >> 39) & 511);
+    uint64_t *l2 = arm_next(l1, (virt >> 30) & 511);
+    uint64_t *l3 = arm_next(l2, (virt >> 21) & 511);
+    l3[(virt >> 12) & 511] = phys | D_VALID | D_TABLE | D_AF | D_SH_INNER | (wb_attr << 2);
+}
+
+static int ram_like(uint32_t type) {
+    return type != EfiMemoryMappedIO && type != EfiMemoryMappedIOPortSpace && type != EfiReservedMemoryType &&
+           type != EfiUnusableMemory;
+}
+
+static uint64_t *build_page_tables(uint64_t phys_top, uint64_t kphys, uint64_t kvbase, uint64_t kspan,
+                                   const struct framebuffer *fb) {
+    uint64_t mair;
+    __asm__ volatile("mrs %0, mair_el1" : "=r"(mair));
+    wb_attr = 8;
+    for (uint64_t i = 0; i < 8; i++)
+        if ((mair >> (8 * i) & 0xFF) == 0xFF) {
+            wb_attr = i;
+            break;
+        }
+    if (wb_attr == 8) fail("the firmware has no write-back memory type in MAIR_EL1", mair);
+
+    UINTN size = 0, key, dsize;
+    uint32_t dver;
+    BS->GetMemoryMap(&size, 0, &key, &dsize, &dver);
+    size += 8 * dsize;
+    uint8_t *buf;
+    CHECK(BS->AllocatePool(EfiLoaderData, size, (void **)&buf), "allocate memory map");
+    CHECK(BS->GetMemoryMap(&size, (EFI_MEMORY_DESCRIPTOR *)buf, &key, &dsize, &dver), "GetMemoryMap");
+    uint64_t ram = 0;
+    for (UINTN off = 0; off < size; off += dsize) {
+        EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)(buf + off);
+        if (ram_like(d->Type)) ram += d->NumberOfPages * PAGE_SIZE;
+    }
+    uint64_t fb_size = (uint64_t)fb->pitch * fb->height;
+    uint64_t pages = 4 + 2 * ((ram + fb_size) / GiB + 8) + 2 * (kspan / (512 * PAGE_SIZE) + 2) + 16 +
+                     (ram + fb_size) / (512 * MiB2) * 2;
+    pt_pool = alloc_pages(pages, EfiLoaderData);
+    pt_pool_left = pages;
+    uint64_t *l0 = pt_alloc();
+
+    // (the memory map is read again: allocating the pool may have changed it, and
+    // what it added is mapped too, which does no harm)
+    size += 8 * dsize;
+    BS->FreePool(buf);
+    CHECK(BS->AllocatePool(EfiLoaderData, size, (void **)&buf), "allocate memory map");
+    CHECK(BS->GetMemoryMap(&size, (EFI_MEMORY_DESCRIPTOR *)buf, &key, &dsize, &dver), "GetMemoryMap");
+    for (UINTN off = 0; off < size; off += dsize) {
+        EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)(buf + off);
+        if (!ram_like(d->Type)) continue;
+        uint64_t start = d->PhysicalStart & ~(MiB2 - 1), end = d->PhysicalStart + d->NumberOfPages * PAGE_SIZE;
+        for (uint64_t a = start; a < end && a < phys_top; a += MiB2) arm_map_2m(l0, HHDM_BASE + a, a);
+    }
+    BS->FreePool(buf);
+    for (uint64_t a = fb->phys & ~(MiB2 - 1); a < fb->phys + fb_size; a += MiB2) arm_map_2m(l0, HHDM_BASE + a, a);
+    for (uint64_t off = 0; off < kspan; off += PAGE_SIZE) arm_map_4k(l0, kvbase + off, kphys + off);
+
+    // The kernel was copied in through the data cache: make sure instruction
+    // fetches see it.
+    uint64_t ctr;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    uint64_t line = 4ULL << ((ctr >> 16) & 0xF);
+    for (uint64_t a = kphys; a < kphys + kspan; a += line) __asm__ volatile("dc cvau, %0" ::"r"(a) : "memory");
+    __asm__ volatile("dsb ish; ic iallu; dsb ish; isb" ::: "memory");
+    return l0;
+}
+
+// After ExitBootServices: TTBR1 on, with 48-bit addresses and 4 KiB pages,
+// leaving TTBR0 (the firmware's identity map, which this code runs on) alone.
+static void enable_kernel_half(uint64_t *l0) {
+    uint64_t tcr;
+    __asm__ volatile("mrs %0, tcr_el1" : "=r"(tcr));
+    tcr &= ~(0xFFFFULL << 16); // T1SZ, A1, EPD1, IRGN1, ORGN1, SH1, TG1
+    tcr |= (16ULL << 16) | (1ULL << 24) | (1ULL << 26) | (3ULL << 28) | (2ULL << 30);
+    __asm__ volatile("dsb ish; msr ttbr1_el1, %0; msr tcr_el1, %1; isb; tlbi vmalle1; dsb ish; isb"
+                     ::"r"((uint64_t)l0), "r"(tcr) : "memory");
+}
+#else
 static uint64_t *build_page_tables(uint64_t phys_top, uint64_t kphys, uint64_t kvbase, uint64_t kspan,
                                    const struct framebuffer *fb) {
     uint64_t gibs = phys_top / GiB;
@@ -416,6 +535,32 @@ static uint64_t *build_page_tables(uint64_t phys_top, uint64_t kphys, uint64_t k
     for (uint64_t a = fb->phys & ~(MiB2 - 1); a >= phys_top && a < fb_end; a += MiB2)
         map_2m(pml4, HHDM_BASE + a, a);
     return pml4;
+}
+#endif
+
+// The firmware's clock, as seconds since 1970 (UTC); 0 if it has none.
+static uint64_t read_clock(void) {
+    struct {
+        uint16_t year;
+        uint8_t month, day, hour, minute, second, pad1;
+        uint32_t nanosecond;
+        int16_t time_zone; // minutes; 2047: local time, unspecified
+        uint8_t daylight, pad2;
+    } t;
+    struct {
+        uint8_t hdr[24];
+        EFI_STATUS (*GetTime)(void *time, void *caps);
+    } *rt = ST->RuntimeServices;
+    if (!rt || EFI_ERROR(rt->GetTime(&t, 0)) || t.month < 1 || t.month > 12 || t.year < 1970) return 0;
+    int y = t.year, m = t.month;
+    y -= m <= 2;
+    int era = y / 400, yoe = y - era * 400;
+    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + t.day - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    int64_t days = (int64_t)era * 146097 + doe - 719468;
+    int64_t s = days * 86400 + t.hour * 3600 + t.minute * 60 + t.second;
+    if (t.time_zone != 2047 && t.time_zone >= -1440 && t.time_zone <= 1440) s += (int64_t)t.time_zone * 60;
+    return s > 0 ? (uint64_t)s : 0;
 }
 
 // --- memory map conversion ---------------------------------------------------
@@ -476,7 +621,11 @@ static uint64_t convert_mmap(const uint8_t *map, UINTN size, UINTN dsize, struct
     return n;
 }
 
+#if defined(__aarch64__)
+typedef void (*kernel_entry_t)(struct boot_info *);
+#else
 typedef void (__attribute__((sysv_abi)) * kernel_entry_t)(struct boot_info *);
+#endif
 
 EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     ST = systab;
@@ -520,6 +669,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     setup_framebuffer(&bi->fb);
     bi->rsdp_phys = find_rsdp();
     bi->efi_runtime = (uint64_t)ST->RuntimeServices;
+    bi->boot_time = read_clock();
     bi->kernel_phys = kphys;
     bi->kernel_size = kspan;
     bi->phys_top = compute_phys_top(&bi->fb);
@@ -537,9 +687,15 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
     con_putdec(bi->phys_top / GiB);
     con_puts(" GiB\n");
 
+#if defined(__aarch64__)
+    uint64_t el;
+    __asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
+    if ((el >> 2 & 3) != 1) fail("exs runs at EL1, but the firmware started it at another exception level", el >> 2 & 3);
+#else
     uint64_t cr4;
     __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
     if (cr4 & (1ULL << 12)) fail("the firmware uses 5-level paging, which exs does not support yet", 0);
+#endif
 
     // Size the buffers for the final memory map now: nothing may be allocated
     // between the last GetMemoryMap and ExitBootServices.
@@ -564,25 +720,33 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab) {
         if (EFI_ERROR(st)) {
             if (tries == 0) fail("GetMemoryMap", st);
             boot_mark_row(&bi->fb, bi->fb.phys, 1, tries, 0x40E0E0);
-            for (;;) __asm__ volatile("hlt");
+            for (;;) HALT();
         }
         boot_mark(&bi->fb, bi->fb.phys, 1, 0xE08020);
         st = BS->ExitBootServices(image, map_key);
         if (!EFI_ERROR(st)) break;
         boot_mark_row(&bi->fb, bi->fb.phys, 1, tries, 0xE040E0);
         if (tries == 7)
-            for (;;) __asm__ volatile("hlt");
+            for (;;) HALT();
     }
 
     // Boot services are gone: no more firmware calls from here on.
+#if defined(__aarch64__)
+    __asm__ volatile("msr daifset, #0xf");
+#else
     __asm__ volatile("cli");
+#endif
     boot_mark(&bi->fb, bi->fb.phys, 2, 0xE0C040);
     bi->mmap_count = convert_mmap(map, map_size, dsize, regions, region_cap, kphys, kspan);
     bi->mmap = (struct mem_region *)(HHDM_BASE + (uint64_t)regions);
 
+#if defined(__aarch64__)
+    enable_kernel_half(pml4);
+#else
     __asm__ volatile("mov %0, %%cr3" ::"r"(pml4) : "memory");
+#endif
     boot_mark(&bi->fb, bi->fb.virt, 3, 0x40C040);
     kernel_entry_t kentry = (kernel_entry_t)entry;
     kentry((struct boot_info *)(HHDM_BASE + (uint64_t)bi));
-    for (;;) __asm__ volatile("hlt");
+    for (;;) HALT();
 }
