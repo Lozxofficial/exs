@@ -470,6 +470,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
 | `sql` | a SQL database kept in a file (see below) |
+| `sable` | a statistical data language: runs programs in the SAS language (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -593,6 +594,30 @@ blocks, Java 25's compact source files and `IO`, `java.util`, `regex`,
 on methods and fields, no networking, `java.time`, AWT or Swing, and it is
 interpreted, so slower than the JDK.
 
+### Data analysis: `sable`
+
+`pkg install sable` brings an interpreter for programs written in the SAS
+language, written from scratch for exs (`packages/sable/`; not affiliated with
+SAS Institute). The listing goes to stdout and the log to stderr:
+
+```sh
+sable /usr/share/sable/examples/class.sas   # a DATA step, PROC SORT, PRINT, MEANS, FREQ
+sable -q report.sas                         # -q leaves the NOTE: lines out
+echo 'data _null_; x = 6*7; put x=; run;' | sable
+```
+
+It covers DATA steps (DATALINES and INFILE with DLM/DSD, list, column and
+formatted INPUT, SET, MERGE, BY with FIRST./LAST., IF/ELSE, DO loops, SELECT,
+arrays, RETAIN, sum statements, OUTPUT, PUT, KEEP/DROP/RENAME, data set
+options), about 90 functions (SUBSTR, SCAN, CATX, PUT, INPUT, LAG, MDY, INTNX
+and more), formats (w.d, DOLLAR, COMMA, PERCENT, DATE9., MMDDYY10. ...), %LET,
+%MACRO with parameters, CALL SYMPUTX, and PROC PRINT, SORT, MEANS, SUMMARY,
+FREQ (with crosstabs and chi-square), CONTENTS, DATASETS, IMPORT, EXPORT (CSV),
+TRANSPOSE and SQL (joins, GROUP BY, HAVING, ORDER BY, CASE, INTO :macro).
+`LIBNAME name 'dir'` keeps data sets in that folder. Not there yet: %IF/%DO
+inside macros, ODS, graphs, and the statistics procedures such as REG and GLM.
+The IDE runs a `.sas` file with sable.
+
 ### Kotlin apps
 
 Kotlin programs are built with Kotlin/Native for `linux_x64` and linked
@@ -653,6 +678,7 @@ Tests:
 | `make as-test` | the assembler against GNU `as` on test files and on every C file of exs compiled by clang |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
 | `make win-test` | Windows test programs on a host build of `exwin` |
+| `make sable-test` | the `tests/sable` programs on `sable`, against their expected output |
 | `make verify-unit` | host unit tests of libc, pkg and kernel code |
 
 The boot test (`tools/qemu_test.py`) needs QEMU and OVMF but no KVM; without
