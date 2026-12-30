@@ -67,37 +67,34 @@ extern char **environ;
 
 // --- memory and strings ---------------------------------------------------------
 
+static void out_of_memory(void) __attribute__((noreturn));
+static void out_of_memory(void) {
+    write(2, "bash: out of memory\n", 20);
+    _exit(2);
+}
 static void *xmalloc(size_t n) {
     void *p = malloc(n ? n : 1);
-    if (!p) {
-        write(2, "bash: out of memory\n", 20);
-        _exit(2);
-    }
+    if (!p) out_of_memory();
     return p;
 }
 static void *xrealloc(void *p, size_t n) {
     p = realloc(p, n ? n : 1);
-    if (!p) {
-        write(2, "bash: out of memory\n", 20);
-        _exit(2);
-    }
+    if (!p) out_of_memory();
     return p;
 }
 static void *xcalloc(size_t n, size_t s) {
-    void *p = xmalloc(n * s);
-    memset(p, 0, n * s);
+    void *p = calloc(n ? n : 1, s ? s : 1);
+    if (!p) out_of_memory();
     return p;
 }
 static char *xstrdup(const char *s) {
-    size_t n = strlen(s);
-    char *d = xmalloc(n + 1);
-    memcpy(d, s, n + 1);
+    char *d = strdup(s);
+    if (!d) out_of_memory();
     return d;
 }
 static char *xstrndup(const char *s, size_t n) {
-    char *d = xmalloc(n + 1);
-    memcpy(d, s, n);
-    d[n] = 0;
+    char *d = strndup(s, n);
+    if (!d) out_of_memory();
     return d;
 }
 
@@ -108,7 +105,7 @@ typedef struct {
 } Str;
 
 static void sb_grow(Str *b, size_t more) {
-    if (b->n + more + 1 <= b->cap) return;
+    if (b->s && b->n + more + 1 <= b->cap) return;
     size_t c = b->cap ? b->cap * 2 : 32;
     while (c < b->n + more + 1) c *= 2;
     b->s = xrealloc(b->s, c);
@@ -116,7 +113,7 @@ static void sb_grow(Str *b, size_t more) {
 }
 static void sb_putn(Str *b, const char *s, size_t n) {
     sb_grow(b, n);
-    memcpy(b->s + b->n, s, n);
+    if (n) memcpy(b->s + b->n, s, n);
     b->n += n;
     b->s[b->n] = 0;
 }
@@ -2223,7 +2220,7 @@ static bool try_alias(Parser *p) {
     int i = p->i, n = 0;
     while (p->s[i + n] && !is_meta(p->s[i + n]) && !strchr("'\"\\$`=", p->s[i + n])) n++;
     if (!n || !is_meta(p->s[i + n])) return false;
-    char name[256];
+    char name[256] = {0};
     if (n >= (int)sizeof(name)) return false;
     memcpy(name, p->s + i, n);
     name[n] = 0;
@@ -3547,7 +3544,7 @@ static char *quote_value(const char *s);
 
 // ${...}: c is the text between the braces.
 static bool expand_brace(XB *x, const char *c, int len, int ctx) {
-    char name[256];
+    char name[256] = {0};
     char *sub = 0;
     int used = 0;
     // ${#...}: length
@@ -4084,7 +4081,7 @@ static int expand_dollar(XB *x, const char *w, int i, int len, int ctx) {
         return e;
     }
     if (n == '"' && !(ctx & (CX_DQ | CX_HEREDOC))) return i + 1; // $"..." is "..."
-    char name[256];
+    char name[256] = {0};
     int k = 0;
     if (n && strchr("@*#?-$!0123456789", n)) {
         name[0] = n;
@@ -4280,7 +4277,6 @@ static void finish_fields(XB *x, bool split, bool glob, List *out) {
             } else {
                 if (have) FINISH();
                 else if (!just_ended) {
-                    have = true;
                     FINISH();
                 }
                 just_ended = false;
@@ -4963,7 +4959,7 @@ static bool assign_literal; // do_assign: the value is already expanded
 
 static bool do_assign(const char *word, int flags, bool local) {
     int k = name_len(word);
-    char name[256];
+    char name[256] = {0};
     if (k >= (int)sizeof(name)) k = sizeof(name) - 1;
     memcpy(name, word, k);
     name[k] = 0;
@@ -5191,7 +5187,8 @@ static int run_pipeline(Node *n) {
         return st;
     }
     long t0 = n->timed ? now_ms() : 0;
-    pid_t *pids = xcalloc(n->nkids, sizeof(pid_t));
+    pid_t *pids = calloc(n->nkids ? n->nkids : 1, sizeof(pid_t));
+    if (!pids) out_of_memory();
     int prev = -1;
     flush_out();
     for (int k = 0; k < n->nkids; k++) {
@@ -5820,7 +5817,7 @@ static int test_unary(const char *op, const char *a) {
         return 1;
     }
     case 'v': {
-        char name[256];
+        char name[256] = {0};
         char *sub = 0;
         int used;
         if (!parse_param_ref(a, strlen(a), name, sizeof(name), &sub, &used)) return 1;
@@ -6084,7 +6081,7 @@ static int bi_echo(int argc, char **argv) {
 
 // Assigns to name or name[subscript].
 static bool assign_ref(const char *ref, const char *val) {
-    char name[256];
+    char name[256] = {0};
     char *sub = 0;
     int used;
     if (!parse_param_ref(ref, strlen(ref), name, sizeof(name), &sub, &used) || used != (int)strlen(ref) ||
@@ -6749,7 +6746,7 @@ static int declare_common(int argc, char **argv, int set_flags, bool force_local
             continue;
         }
         int nl = name_len(a + (a[0] == '\x01'));
-        char name[256];
+        char name[256] = {0};
         snprintf(name, sizeof(name), "%.*s", nl, a + (a[0] == '\x01'));
         const char *rest = a + (a[0] == '\x01') + nl;
         if (!nl || (*rest && *rest != '=' && *rest != '[' && strncmp(rest, "+=", 2))) {
@@ -6845,7 +6842,7 @@ static int bi_unset(int argc, char **argv) {
                 }
             continue;
         }
-        char name[256];
+        char name[256] = {0};
         char *sub = 0;
         int used;
         if (!parse_param_ref(a, strlen(a), name, sizeof(name), &sub, &used) || used != (int)strlen(a) ||
@@ -7301,6 +7298,7 @@ static int bi_exec(int argc, char **argv) {
     if (interactive) hist_save_file();
     execve(path, a.v, env);
     int e = errno;
+    free_env(env);
     if (e == ENOEXEC) exec_script_in_child(path, &a);
     errmsg("%s: %s", path, strerror(e));
     if (!interactive) do_exit(126);
@@ -7509,14 +7507,14 @@ static int bi_read(int argc, char **argv) {
             case 'e': break;
             case 'p': prompt = arg; break;
             case 'a': array = arg; break;
-            case 'd': delim = arg[0]; break;
-            case 'n': nchars = atoi(arg); break;
+            case 'd': delim = arg ? arg[0] : '\n'; break;
+            case 'n': nchars = arg ? atoi(arg) : -1; break;
             case 'N':
-                nchars = atoi(arg);
+                nchars = arg ? atoi(arg) : -1;
                 exact = true;
                 break;
-            case 't': timeout_ms = (int)(strtod(arg, 0) * 1000); break;
-            case 'u': fd = atoi(arg); break;
+            case 't': timeout_ms = arg ? (int)(strtod(arg, 0) * 1000) : -1; break;
+            case 'u': fd = arg ? atoi(arg) : 0; break;
             case 'i': break;
             default:
                 bi_err("read", "-%c: invalid option", *p);
@@ -8333,6 +8331,7 @@ static void ed_set(const char *s) {
 
 static void ed_insert(const char *s, int n) {
     sb_grow(&ed.buf, n);
+    if (!ed.buf.s) return;
     ed.buf.s[ed.buf.n] = 0;
     memmove(ed.buf.s + ed.pos + n, ed.buf.s + ed.pos, ed.buf.n - ed.pos + 1);
     memcpy(ed.buf.s + ed.pos, s, n);

@@ -10,7 +10,7 @@ read a b <<< "first second third"; echo "$a|$b"
 IFS=: read -r x y <<< "k:v:w"; echo "$x $y"
 read -r line <<< '  keep  '; echo "[$line]"
 read <<< '  reply  '; echo "[$REPLY]"
-type echo | head -1; type -t cd; type -t ls >/dev/null && echo type-file
+type echo | head -n 1; type -t cd; type -t ls >/dev/null && echo type-file
 command -v printf
 f() { :; }; type -t f; declare -F f
 alias greet='echo hello'; alias greet

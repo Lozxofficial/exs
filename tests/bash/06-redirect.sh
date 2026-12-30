@@ -22,7 +22,7 @@ exec 3>$f; echo via-fd3 >&3; exec 3>&-; cat $f
 echo piped | { read v; echo "read $v"; }
 echo a b c | while read x y; do echo "$y|$x"; done
 r=$(echo -n abc | wc -c); echo $r
-out=$( { echo x; echo y; } | tail -1 ); echo $out
+out=$( { echo x; echo y; } | tail -n 1 ); echo $out
 echo hi | cat | cat | tr h H
 printf 'a\nb\nc\n' | grep -v b
 x=outer; (x=inner; echo $x); echo $x

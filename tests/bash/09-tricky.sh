@@ -37,7 +37,7 @@ re='^([0-9]+)-([a-z]+)$'; [[ "42-abc" =~ $re ]] && echo "${BASH_REMATCH[1]} ${BA
 [[ "foo.txt" =~ \.txt$ ]] && echo literal-dot
 [[ "a.c" =~ "a.c" ]] && [[ ! "abc" =~ "a.c" ]] && echo quoted-regex
 echo $(( $(echo 2) ** 3 ))
-echo "${HOME_UNSET_Q:-~}" ~/x | sed "s#$HOME#HOME#g"
+t=$(echo "${HOME_UNSET_Q:-~}" ~/x); echo "${t//$HOME/HOME}"
 declare -A h; h[a b]=1; h["c"]=2; echo ${#h[@]} "${h[a b]}"
 k="c"; echo ${h[$k]}
 echo "multi
