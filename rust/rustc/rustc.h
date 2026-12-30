@@ -483,6 +483,7 @@ typedef struct Binding {
 } Binding;
 
 extern Module *crate_root;
+extern bool lookup_cache_on;
 extern Module *std_root;  // the prelude crate
 extern List all_impls;    // ImplDef*
 extern List all_traits;

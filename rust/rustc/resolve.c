@@ -168,7 +168,6 @@ static void collect_module(Module *m) {
 
 // ---------- lookup ----------
 
-static bool resolve_use_binding(Module *m, Binding *b);
 static int resolve_prefix(Module *m, Path *p, int nsegs, Def *out, Loc loc);
 
 static bool lookup_in(Module *m, const char *name, int ns, Def *out, int depth);
@@ -331,8 +330,66 @@ static bool lookup_globs(Module *m, const char *name, int ns, Def *out, int dept
     return false;
 }
 
-// A name declared in or imported into module m (no lexical scoping).
+// After name resolution, lookups are remembered: type checking asks for the
+// same names again and again, and following use trees each time is slow.
+bool lookup_cache_on;
+typedef struct LookupEntry {
+    Module *m;
+    const char *name;
+    int ns;
+    Def def;  // kind -1: not found
+} LookupEntry;
+static LookupEntry *lcache;
+static int lcache_cap, lcache_len;
+
+static unsigned lookup_hash(Module *m, const char *name, int ns) {
+    unsigned long h = (unsigned long)m * 31 + (unsigned long)name * 17 + (unsigned)ns;
+    h ^= h >> 15;
+    h *= 0x2c1b3c6dU;
+    h ^= h >> 12;
+    return (unsigned)h;
+}
+
+static void lookup_cache_put(Module *m, const char *name, int ns, Def *d) {
+    if (lcache_len * 2 >= lcache_cap) {
+        LookupEntry *old = lcache;
+        int oc = lcache_cap;
+        lcache_cap = oc ? oc * 2 : 4096;
+        lcache = xmalloc(lcache_cap * sizeof(LookupEntry));
+        lcache_len = 0;
+        for (int i = 0; i < oc; i++)
+            if (old[i].m) lookup_cache_put(old[i].m, old[i].name, old[i].ns, &old[i].def);
+        free(old);
+    }
+    unsigned h = lookup_hash(m, name, ns) & (lcache_cap - 1);
+    while (lcache[h].m) h = (h + 1) & (lcache_cap - 1);
+    lcache[h] = (LookupEntry){m, name, ns, *d};
+    lcache_len++;
+}
+
+static bool lookup_in_uncached(Module *m, const char *name, int ns, Def *out, int depth);
 static bool lookup_in(Module *m, const char *name, int ns, Def *out, int depth) {
+    if (!lookup_cache_on || depth) return lookup_in_uncached(m, name, ns, out, depth);
+    if (lcache_cap) {
+        unsigned h = lookup_hash(m, name, ns) & (lcache_cap - 1);
+        for (; lcache[h].m; h = (h + 1) & (lcache_cap - 1))
+            if (lcache[h].m == m && lcache[h].name == name && lcache[h].ns == ns) {
+                if (lcache[h].def.kind < 0) return false;
+                *out = lcache[h].def;
+                return true;
+            }
+    }
+    if (!lookup_in_uncached(m, name, ns, out, depth)) {
+        Def none = {.kind = -1};
+        lookup_cache_put(m, name, ns, &none);
+        return false;
+    }
+    lookup_cache_put(m, name, ns, out);
+    return true;
+}
+
+// A name declared in or imported into module m (no lexical scoping).
+static bool lookup_in_uncached(Module *m, const char *name, int ns, Def *out, int depth) {
     for (int i = 0; i < m->names.len; i++) {
         Binding *b = m->names.items[i];
         if (b->name == name && b->ns == ns) {

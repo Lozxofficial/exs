@@ -1909,19 +1909,6 @@ static char *read_file(const char *path, int *len) {
 
 Module *parse_file(const char *path, const char *name, Module *parent, bool mod_rs);
 
-static void skip_balanced(Parser *P) {
-    const char *open = peek(P)->text;
-    const char *close = !strcmp(open, "(") ? ")" : !strcmp(open, "[") ? "]" : "}";
-    next(P);
-    int depth = 1;
-    while (depth > 0) {
-        Token *t = next(P);
-        if (t->kind == TK_EOF) fatal_at(t->loc, "unbalanced delimiters");
-        if (is_p(t, open)) depth++;
-        if (is_p(t, close)) depth--;
-    }
-}
-
 static Item *parse_item(Parser *P, List *attrs) {
     Loc loc = peek(P)->loc;
     Item *it = xmalloc(sizeof(Item));

@@ -1,0 +1,4 @@
+name: rust
+version: 1.0
+description: Rust compiler (rustc) and standard library: rustc main.rs builds an exs program
+depends:

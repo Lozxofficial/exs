@@ -129,6 +129,20 @@ static bool unsize_target(Type *t) {
     }
     return false;
 }
+
+// Is the trait in scope for method calls written in module m? Only checked
+// in the user's crate: std is written knowing what it calls.
+static bool trait_in_scope(Module *m, TraitDef *tr) {
+    Module *r = m;
+    while (r && r->parent) r = r->parent;
+    if (!m || r != crate_root) return true;
+    Module *tm = tr->mod;
+    while (tm && tm->parent) tm = tm->parent;
+    if (tm == crate_root) return true;  // the crate's own traits
+    Def d;
+    if (lookup_name(m, tr->name, 0, &d) && d.kind == DEF_ITEM && d.item->kind == I_TRAIT && d.item->trait == tr) return true;
+    return false;
+}
 static void unify_or_die(Loc loc, Type *expected, Type *found) {
     if (!ty_unify(expected, found)) mismatch(loc, ty_deep(expected), ty_deep(found));
 }
@@ -428,6 +442,7 @@ static bool probe_self(Ctx *cx, Type *x, const char *name, int want, Pick *out) 
         FnDecl *f = trait_method(tr, name);
         if (!f || !self_kind_ok(f, want)) continue;
         if (fn_trait_of(tr)) continue;
+        if (!trait_in_scope(cx->env.mod, tr)) continue;
         int count = 0;
         int mark = trail_mark();
         in_probe++;
@@ -1977,7 +1992,7 @@ static Type *check_cast(Ctx *cx, Node *e) {
     return to;
 }
 
-static Type *check_try(Ctx *cx, Node *e) {
+static Type *check_try(Ctx *cx, Node *e, Type *expected) {
     Type *t = ty_resolve(check(cx, e->a, NULL));
     if (t->kind == TY_VAR) {
         solve_obligs(cx, false);
@@ -2001,6 +2016,13 @@ static Type *check_try(Ctx *cx, Node *e) {
     if (!strcmp(t->adt->lang, "Result")) {
         // Err(e) converts with From unless the types already match
         Type *fe = ty_resolve(rt->args[1]), *te = ty_resolve(t->args[1]);
+        if (te->kind == TY_VAR && expected) {
+            // `let a: i64 = s.parse()?`: the Ok type may decide the Err type
+            int mark = trail_mark();
+            if (!ty_unify(t->args[0], expected)) trail_undo(mark);
+            solve_obligs(cx, false);
+            te = ty_resolve(t->args[1]);
+        }
         if (fe->kind == TY_VAR || te->kind == TY_VAR) ty_unify(fe, te);
     }
     return t->args[0];
@@ -2097,6 +2119,17 @@ static Type *check_expr(Ctx *cx, Node *e, Type *expected) {
     case E_ARRAY_REP: {
         Type *x = expected ? ty_resolve(expected) : NULL;
         Type *el = check(cx, e->a, x && x->kind == TY_ARRAY ? x->args[0] : NULL);
+        // [x; N] with N a const generic parameter
+        if (e->b->kind == E_PATH && e->b->path->segs.len == 1 && !e->b->path->global) {
+            const char *nm = ((PathSeg *)e->b->path->segs.items[0])->name;
+            for (int i = cx->env.n - 1; i >= 0; i--)
+                if (cx->env.names[i] == nm) {
+                    Type *v = ty_resolve(cx->env.types[i]);
+                    check(cx, e->b, T_USIZE);
+                    if (v->kind == TY_CONST) return ty_array(el, v->len);
+                    return ty_array_var(el, v);
+                }
+        }
         int64_t n = const_eval_int(&cx->env, e->b);
         check(cx, e->b, T_USIZE);
         return ty_array(el, n);
@@ -2263,7 +2296,7 @@ static Type *check_expr(Ctx *cx, Node *e, Type *expected) {
         return T_NEVERT;
     case E_CLOSURE: return check_closure(cx, e, expected);
     case E_RANGE: return range_type(cx, e, expected);
-    case E_TRY: return check_try(cx, e);
+    case E_TRY: return check_try(cx, e, expected);
     case E_FORMAT: return check_format(cx, e);
     }
     fatal_at(e->loc, "unsupported expression");

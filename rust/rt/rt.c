@@ -83,8 +83,8 @@ USED int rt_getc(void) {
 
 USED _Noreturn void rt_panic(const char *msg, size_t len, const char *file, size_t flen, uint32_t line, uint32_t col) {
     fflush(stdout);
-    if (file && flen) fprintf(stderr, "thread 'main' panicked at %.*s:%u:%u:\n%.*s\n", (int)flen, file, line, col, (int)len, msg);
-    else fprintf(stderr, "thread 'main' panicked:\n%.*s\n", (int)len, msg);
+    if (file && flen) fprintf(stderr, "\nthread 'main' panicked at %.*s:%u:%u:\n%.*s\n", (int)flen, file, line, col, (int)len, msg);
+    else fprintf(stderr, "\nthread 'main' panicked:\n%.*s\n", (int)len, msg);
     fprintf(stderr, "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n");
     fflush(stderr);
     exit(101);

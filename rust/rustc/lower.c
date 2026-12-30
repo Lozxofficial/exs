@@ -63,6 +63,7 @@ typedef struct LCtx {
     LLoop *loops[64];
     int nloops;
     int line;
+    Loc cur_loc;  // the expression being lowered: where std calls panic from
     Env env;
 } LCtx;
 
@@ -137,13 +138,6 @@ static void movi(LCtx *lc, Opnd dst, int64_t v, int64_t size) {
     Ins *i = emit(lc, IR_MOV);
     i->dst = dst;
     i->a = O_imm(v);
-    i->size = size;
-}
-
-static void zero(LCtx *lc, Opnd dst, int64_t size) {
-    if (size <= 0) return;
-    Ins *i = emit(lc, IR_ZERO);
-    i->dst = dst;
     i->size = size;
 }
 
@@ -253,7 +247,51 @@ typedef struct Arg {
 } Arg;
 
 // call a Rust function instance; returns the result place
+static Module *root_of(Module *m) {
+    while (m && m->parent) m = m->parent;
+    return m;
+}
+
+static int static_index(const char *path) {
+    Module *m = std_root;
+    const char *p = path;
+    for (;;) {
+        const char *sep = strstr(p, "::");
+        if (!sep) break;
+        Def d;
+        if (!lookup_name(m, intern(p, sep - p), 0, &d) || d.kind != DEF_MODULE) fatal("prelude: no module in %s", path);
+        m = d.mod;
+        p = sep + 2;
+    }
+    Def d;
+    if (!lookup_name(m, intern0(p), 1, &d) || d.kind != DEF_ITEM || d.item->kind != I_STATIC) fatal("prelude: no static %s", path);
+    return d.item->index;
+}
+
+static LPlace lit_str(LCtx *lc, const char *s, int len);
+
+// A call from the user's code into std: remember where it was made, so a
+// panic inside std reports the user's line (like #[track_caller]).
+static void note_caller(LCtx *lc, int inst) {
+    static int s_file = -1, s_line, s_col;
+    if (!lc->cur_loc.file || !lc->self || !lc->self->fn) return;
+    Instance *callee = instances.items[inst];
+    if (!callee->fn || root_of(callee->fn->mod) != std_root) return;
+    if (root_of(lc->self->fn->mod) == std_root) return;
+    if (s_file < 0) {
+        s_file = static_index("panicking::__CALLER_FILE");
+        s_line = static_index("panicking::__CALLER_LINE");
+        s_col = static_index("panicking::__CALLER_COL");
+    }
+    const char *path = lc->cur_loc.file->path;
+    LPlace f = lit_str(lc, path, strlen(path));
+    mov(lc, (Opnd){.kind = OP_STATIC, .slot = s_file}, f.o, 16);
+    movi(lc, (Opnd){.kind = OP_STATIC, .slot = s_line}, lc->cur_loc.line, 4);
+    movi(lc, (Opnd){.kind = OP_STATIC, .slot = s_col}, lc->cur_loc.col, 4);
+}
+
 static LPlace call_inst(LCtx *lc, int inst, Arg *args, int nargs, Type *ret) {
+    note_caller(lc, inst);
     LPlace r = tmp(lc, ret);
     Opnd ra = lea(lc, r.o);
     Ins *i = emit(lc, IR_CALL);
@@ -837,7 +875,16 @@ static LPlace lower_path(LCtx *lc, Node *e) {
 }
 
 // places: expressions that name memory (variables, fields, derefs, indexing)
+static LPlace lower_place_inner(LCtx *lc, Node *e, bool mut);
 static LPlace lower_place(LCtx *lc, Node *e, bool mut) {
+    Loc saved_loc = lc->cur_loc;
+    if (e->loc.line) lc->cur_loc = e->loc;
+    LPlace r = lower_place_inner(lc, e, mut);
+    lc->cur_loc = saved_loc;
+    return r;
+}
+
+static LPlace lower_place_inner(LCtx *lc, Node *e, bool mut) {
     Instance *in = lc->in;
     switch (e->kind) {
     case E_PATH: return lower_path(lc, e);
@@ -911,7 +958,13 @@ static LPlace lower_place(LCtx *lc, Node *e, bool mut) {
                 movi(lc, l2, ty_array_len(bt), 8);
                 a[1].o = l2;
             }
+            // rustc reports a built-in index at the start of the expression
+            Node *l = e;
+            while ((l->kind == E_INDEX || l->kind == E_FIELD || l->kind == E_METHOD || l->kind == E_TRY) && l->a) l = l->a;
+            Loc saved = lc->cur_loc;
+            if (l->loc.line) lc->cur_loc = l->loc;
             call_lang(lc, "panicking::panic_bounds", NULL, 0, a, 2, T_NEVERT, e->loc);
+            lc->cur_loc = saved;
             emit(lc, IR_TRAP);
         }
         label(lc, good);
@@ -1328,9 +1381,11 @@ static LPlace lower_expr(LCtx *lc, Node *e);
 
 static LPlace lower(LCtx *lc, Node *e) {
     int saved = lc->line;
-    if (e->loc.line) lc->line = e->loc.line;
+    Loc saved_loc = lc->cur_loc;
+    if (e->loc.line) lc->line = e->loc.line, lc->cur_loc = e->loc;
     LPlace r = lower_expr(lc, e);
     lc->line = saved;
+    lc->cur_loc = saved_loc;
     return r;
 }
 

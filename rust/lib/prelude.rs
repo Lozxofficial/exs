@@ -49,6 +49,7 @@ pub mod any;
 pub mod borrow;
 pub mod array;
 pub mod tuple;
+pub mod panic;
 // Only `mod` items and the prelude live here: in this file a module like
 // `str` or `f64` would hide the primitive type of the same name.
 

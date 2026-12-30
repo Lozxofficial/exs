@@ -1,0 +1,38 @@
+6 * 7 = 42
+10 / 0 -> error: division by zero (DivByZero)
+x + 1 -> error: cannot parse "invalid digit found in string" (Parse("invalid digit found in string"))
+3 % 2 -> error: unknown operator % (Unknown('%'))
+12 - 30 = -18
+1 + -> error: cannot parse "1 +" (Parse("1 +"))
+6
+sum error: invalid digit found in string
+Some(400) None
+Rect { w: 3, h: 3 } 9 Rect { w: 6, h: 3 } 0
+sum 8
+sum 115 rc=2
+[1, 2, 3] len 3
+([]{}) true
+(] false
+(( false
+{[()()]} true
+THEQUICKBR
+the quick brown fox jumps over a lazy dog
+Some("fox")
+dog lazy the over jumps fox brown quick The
+["dog", "fox", "The", "the", "lazy", "over", "brown", "jumps", "quick"]
+true false true
+[      ab] [cd      ] [   ef   ] [***mid***]
+13 11 Some((3, 'l'))
+4
+0003.142|+42|ff|0b101
+"padded"
+[("k", "v"), ("a", "b")]
+[2, 1]
+{"apple": 1, "fig": 2, "pear": 0} first=Some(("apple", 1))
+[1, 2] Some(0) Some(2)
+[[1, 4], [2, 5], [3, 6]]
+[21, 57, 93, 39] 3
+[1, 4, 7, 9] Ok(2) [9, 7]
+[1, 2, 3]
+Some(6) true
+true

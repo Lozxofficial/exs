@@ -79,6 +79,7 @@ int main(int argc, char **argv) {
     crate_root = parse_file(in, "main", NULL, true);
     resolve_crate(std_root);
     resolve_crate(crate_root);
+    lookup_cache_on = true;
     Def d;
     if (!lookup_name(crate_root, intern0("main"), 1, &d) || d.kind != DEF_ITEM || d.item->kind != I_FN)
         fatal("`main` function not found in crate `%s`", out);
