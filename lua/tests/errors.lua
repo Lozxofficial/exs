@@ -1,6 +1,6 @@
 print(pcall(function() error("msg") end))
 print(pcall(function() error("msg", 0) end))
-print(pcall(function() error({code = 1}) end))
+print(select(2, pcall(function() error({code = 1}) end)).code)
 print(select(2, pcall(function() local t = nil; return t.x end)))
 print(select(2, pcall(function() return undefinedglobal.x end)))
 print(select(2, pcall(function() undefinedfunc() end)))

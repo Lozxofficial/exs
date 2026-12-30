@@ -361,13 +361,13 @@ static int m_fmod(lua_State *L) {
 static int m_modf(lua_State *L) {
     Value *v = ARG(1);
     if (v && v->t == T_INT) {
-        lua_pushnum(L, (lua_Number)v->u.i);
+        lua_pushint(L, v->u.i);
         lua_pushnum(L, 0);
         return 2;
     }
     lua_Number n = check_num(L, 1);
     lua_Number ip = (n < 0) ? ceil(n) : floor(n);
-    lua_pushnum(L, ip);
+    push_flt_or_int(L, ip);
     lua_pushnum(L, (n == ip) ? 0.0 : (n - ip));
     return 2;
 }

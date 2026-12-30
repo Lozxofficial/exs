@@ -1,0 +1,19 @@
+(4,6)	true	true	true	false	2	10	(1,2)|(3,4)	(-1,-2)	25
+true	false
+foo!
+42
+hello from base	hello from derived
+1	2	nil
+nil
+locked	false	cannot change a protected metatable
+added	added	mul	div	mod	idiv	pow	band	shl	bnot
+in block
+closed	nil
+close b
+close a
+ret
+10
+xxx	1
+1	one
+false
+MyType: ADDR

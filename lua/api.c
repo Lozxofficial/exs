@@ -239,7 +239,14 @@ Table *new_lib(lua_State *L, const char *name, const struct LReg *r) {
         const Value *loaded = tab_getstr(L->G->registry, str_newz(L, "_LOADED"));
         if (loaded->t == T_TABLE) set_field(L, tabv(loaded), name, &tv);
     }
-    set_funcs(L, t, r);
+    for (; r->name; r++) {
+        Value v;
+        char *q = malloc(strlen(name ? name : "") + strlen(r->name) + 2);
+        if (name) sprintf(q, "%s.%s", name, r->name);
+        else strcpy(q, r->name);
+        setgc(&v, T_CFUNC, cclosure_new(L, r->fn, q, 0));
+        set_field(L, t, r->name, &v);
+    }
     return t;
 }
 

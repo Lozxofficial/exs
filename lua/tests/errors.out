@@ -1,0 +1,48 @@
+false	errors.lua:1: msg
+false	msg
+1
+errors.lua:4: attempt to index a nil value (local 't')
+errors.lua:5: attempt to index a nil value (global 'undefinedglobal')
+errors.lua:6: attempt to call a nil value (global 'undefinedfunc')
+errors.lua:7: attempt to index a nil value (field 'a')
+errors.lua:8: attempt to perform arithmetic on a table value
+errors.lua:9: attempt to add a 'string' with a 'number'
+errors.lua:10: attempt to get length of a nil value
+errors.lua:11: attempt to compare two table values
+errors.lua:12: attempt to compare number with string
+errors.lua:13: attempt to call a nil value (method 'bad')
+errors.lua:14: attempt to divide by zero
+errors.lua:15: attempt to perform 'n%0'
+errors.lua:16: number has no integer representation
+errors.lua:17: attempt to concatenate a table value
+bad argument #1 to 'string.rep' (string expected, got no value)
+bad argument #2 to 'string.sub' (number expected, got string)
+bad argument #1 to 'setmetatable' (table expected, got number)
+errors.lua:21: attempt to call a nil value (local 'a')
+errors.lua:22: deep
+false	handled: errors.lua:23: E
+true	7
+true	false	x
+false	nil
+false	nil
+false	42
+false	outer:inner
+true	1
+false	assertion failed!
+false	custom
+true	1	2	3
+false	errors.lua:42: attempt to index a nil value (field 'y')
+false	errors.lua:46: at level 2
+false	custom error
+false	stack overflow
+[string "x = "]:1: unexpected symbol near <eof>
+[string "for"]:1: <name> expected near <eof>
+[string "x = 'abc"]:1: unfinished string near <eof>
+[string "goto nowhere"]:1: no visible label 'nowhere' for <goto> at line 1
+[string "local x <const> = 1; x = 2"]:1: attempt to assign to const variable 'x'
+[string "break"]:1: break outside loop at line 1
+[string "::a:: ::a::"]:1: label 'a' already defined on line 1
+[string "return 1 +"]:1: unexpected symbol near <eof>
+[string "f("]:1: unexpected symbol near <eof>
+[string "x = }"]:1: unexpected symbol near '}'
+[string "x = 0x"]:1: malformed number near '0x'

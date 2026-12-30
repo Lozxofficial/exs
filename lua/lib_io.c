@@ -168,7 +168,7 @@ static int g_write(lua_State *L, FILE *f, int first, const Value *self) {
         Value *v = ARG(i);
         if (v->t == T_INT || v->t == T_FLT) {
             char b[64];
-            int len = num2str(v, b);
+            int len = v->t == T_INT ? num2str(v, b) : snprintf(b, sizeof b, "%.14g", v->u.n);
             status = status && fwrite(b, 1, (size_t)len, f) == (size_t)len;
         } else {
             size_t l;

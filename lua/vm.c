@@ -465,7 +465,7 @@ int vm_lessequal(lua_State *L, const Value *a, const Value *b) {
 // --- arithmetic ------------------------------------------------------------------------------
 
 static lua_Integer int_mod(lua_State *L, lua_Integer a, lua_Integer b) {
-    if (b == 0) rt_error(L, "attempt to perform 'n%%%%0'");
+    if (b == 0) rt_error(L, "attempt to perform 'n%%0'");
     if (b == -1) return 0;
     lua_Integer r = a % b;
     if (r != 0 && (r ^ b) < 0) r += b;
@@ -473,7 +473,7 @@ static lua_Integer int_mod(lua_State *L, lua_Integer a, lua_Integer b) {
 }
 
 static lua_Integer int_idiv(lua_State *L, lua_Integer a, lua_Integer b) {
-    if (b == 0) rt_error(L, "attempt to perform 'n//0'");
+    if (b == 0) rt_error(L, "attempt to divide by zero");
     if (b == -1) return (lua_Integer)(0u - (lua_Unsigned)a);
     lua_Integer q = a / b;
     if ((a % b != 0) && ((a ^ b) < 0)) q--;
@@ -577,11 +577,13 @@ void vm_arith(lua_State *L, int op, const Value *a0, const Value *b0, Value *out
         const Value *bad = (isnum(&a) && !unary) ? &b : &a;
         typeerror_at(L, bad, "perform bitwise operation on", bad == &b);
     }
+    if (a.t == T_STR || b.t == T_STR) { // the string library's arithmetic metamethods say this
+        static const char *const names[] = {"add", "sub", "mul", "mod", "pow", "div", "idiv"};
+        const char *nm = op == OP_UNM ? "unm" : names[op - OP_ADD];
+        rt_error(L, "attempt to %s a '%s' with a '%s'", nm, objtypename(L, &a), objtypename(L, &b));
+    }
     Value tmp;
     const Value *bad = (tonumber_v(&a, &tmp) && !unary) ? &b : &a;
-    if (bad->t == T_STR) {
-        typeerror_at(L, bad, "perform arithmetic on", bad == &b);
-    }
     typeerror_at(L, bad, "perform arithmetic on", bad == &b);
 }
 

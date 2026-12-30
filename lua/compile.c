@@ -72,7 +72,6 @@ static _Noreturn void lex_error(LexState *ls, const char *msg, int tok);
 
 static void save(LexState *ls, int c) { buf_addc(&ls->buf, (char)c); }
 static int cur(LexState *ls) { return ls->p < ls->end ? (unsigned char)*ls->p : -1; }
-static int peekc(LexState *ls, int off) { return ls->p + off < ls->end ? (unsigned char)ls->p[off] : -1; }
 static void nextc(LexState *ls) { ls->p++; }
 static void save_next(LexState *ls) {
     save(ls, cur(ls));
@@ -928,18 +927,21 @@ static void label_stat(LexState *ls, String *name, int line) {
             lua_throw(ls->L, ST_ERRSYNTAX);
         }
     checknext(ls, TK_DBCOLON);
-    while (ls->t.tok == ';' || ls->t.tok == TK_DBCOLON) statement(ls);
     if (ls->nlabels == ls->labelcap) {
         int ncap = ls->labelcap ? ls->labelcap * 2 : 16;
         ls->labels = lrealloc(ls->L, ls->labels, ls->labelcap * sizeof(LabelDesc), ncap * sizeof(LabelDesc));
         ls->labelcap = ncap;
     }
-    LabelDesc *lb = &ls->labels[ls->nlabels++];
-    lb->name = name;
-    lb->line = line;
-    lb->pc = fs->pc;
-    lb->nactvar = block_follow(ls, 0) ? fs->bl->nactvar : fs->nactvar;
-    LabelDesc copy = *lb;
+    int li = ls->nlabels++;
+    ls->labels[li].name = name;
+    ls->labels[li].line = line;
+    ls->labels[li].pc = fs->pc;
+    ls->labels[li].nactvar = fs->nactvar;
+    // other no-op statements (labels emit no code): a label at the end of its block counts as
+    // outside the block's locals
+    while (ls->t.tok == ';' || ls->t.tok == TK_DBCOLON) statement(ls);
+    if (block_follow(ls, 0)) ls->labels[li].nactvar = fs->bl->nactvar;
+    LabelDesc copy = ls->labels[li];
     for (int i = fs->bl->firstgoto; i < ls->ngotos;) {
         if (ls->gotos[i].name == name) solve_goto(ls, i, &copy);
         else i++;
@@ -1454,9 +1456,10 @@ static void check_readonly(LexState *ls, ExpDesc *e) {
         if (fs->upkind[e->info]) name = fs->upnames[e->info];
     }
     if (name) {
-        char msg[200];
-        snprintf(msg, sizeof msg, "attempt to assign to const variable '%s'", name->s);
-        syntax_error(ls, msg);
+        char id[80];
+        chunkid(id, ls->chunkname, sizeof id);
+        lua_pushfstr(ls->L, "%s:%d: attempt to assign to const variable '%s'", id, ls->line, name->s);
+        lua_throw(ls->L, ST_ERRSYNTAX);
     }
 }
 
@@ -1607,8 +1610,7 @@ static void break_stat(LexState *ls, int line) {
     if (!bl) {
         char id[80];
         chunkid(id, ls->chunkname, sizeof id);
-        lua_pushfstr(ls->L, "%s:%d: break outside a loop at line %d near %s", id, line, line,
-                     ls->t.tok == TK_EOS ? "<eof>" : "'end'");
+        lua_pushfstr(ls->L, "%s:%d: break outside loop at line %d", id, ls->line, line);
         lua_throw(ls->L, ST_ERRSYNTAX);
     }
     emit(fs, MK_A(OP_CLOSETOP, bl->nactvar), 0);
