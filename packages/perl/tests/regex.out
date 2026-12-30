@@ -1,0 +1,47 @@
+match
+no match
+last two: lazy dog
+five letter: quick brown jumps
+o count: 4
+The slow brown fox jumps over the lazy dog
+9: The Quick Brown Fox Jumps Over The Lazy Dog
+THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG
+vowels: 11
+y=2024 m=01 d=15
+named: 2024/01
+a|b|c|d
+a|b|c
+lead|and|trail
+1|,|2|,|3
+a|b,c,d
+x -> 1 at 3
+y -> 22 at 9
+z -> 333 at 16
+x:1,y:22,z:333
+qr: 1 22 333 5
+eval subst: 7
+<aaa> <bbb> <ccc>
+greedy: g(x) lazy: g(x
+case: ok
+multiline: line1 line2 line3
+dot-s: ok
+HELLO world
+escaped: 10.99
+alternation: cat,bird
+lookahead: baz
+backref: ok
+word count: 3
+x flag: ok
+Hello Bob, you are 42
+tr ranges: ifmmp
+tr delete: he wrd
+tr squeeze: abcd
+tr return: 34
+a1,b2
+subst r: aBc
+join nums: 1,22,333
+pre/post: hell|o w|orld
+k1 v1 k2 v2
+default match
+changed var
+a b

@@ -1,0 +1,37 @@
+first: line one
+rest count: 3 last: appended
+1: line one
+2: line 2
+3: line three
+4: appended
+length: 36
+exists
+size: 36
+is file
+not dir
+dir ok
+string handle lines: 3
+out: to string 42
+read 4: 'line'
+getc: ' '
+at eof
+files: a.txt b.txt c.log
+glob: a.txt b.txt
+renamed
+cleaned: yes
+deleted: yes
+open failed: ENOENT
+to stdout
+pad   |
+Hello, World!
+  Indented line
+No $interpolation here
+stripped indent
+  keeps relative
+sum: 55
+2.500 4 0.0001 1.23457e+06 0.3
+  3.1|1.234e+03|+5| 7
+000,001,010,011,100
+   42|7   |
+Hi!
+%literal     x%

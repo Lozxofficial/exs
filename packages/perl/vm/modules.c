@@ -326,6 +326,11 @@ static void lu_sum(VM *v, Obj **args, int n, int ctx) {
         DEC(acc);
         acc = r;
     }
+    if ((acc->f & F_IOK) && !(acc->f & F_ROK)) { // List::Util adds as floats
+        double v = (double)acc->iv;
+        DEC(acc);
+        acc = sv_nv(v);
+    }
     PUSH(acc);
 }
 
@@ -343,6 +348,11 @@ static void lu_product(VM *v, Obj **args, int n, int ctx) {
         SV *r = binop(OPB_MUL, acc, (SV *)args[i]);
         DEC(acc);
         acc = r;
+    }
+    if ((acc->f & F_IOK) && !(acc->f & F_ROK)) {
+        double v = (double)acc->iv;
+        DEC(acc);
+        acc = sv_nv(v);
     }
     PUSH(acc);
 }
@@ -1057,7 +1067,8 @@ static void dd_value(Dumper *d, SV *s, int depth, const char *name) {
     }
     size_t l;
     const char *p = sv_str(s, &l);
-    if (dd_is_plain_num(p, l)) dd_add(d, p, l);
+    // like the XS Data::Dumper: integers bare, strings and floats quoted
+    if ((s->f & F_IOK) && dd_is_plain_num(p, l)) dd_add(d, p, l);
     else dd_quote(d, p, l);
 }
 
@@ -1090,7 +1101,7 @@ static SV *dd_dump(SV **vals, int n, SV **names) {
         }
         dd_value(&d, vals[i], d.terse ? 0 : 0, name);
         if (!d.terse) dd_add(&d, ";", 1);
-        if (d.indent || !d.terse) dd_add(&d, "\n", 1);
+        if (d.indent) dd_add(&d, "\n", 1);
         free(d.seen);
         d.seen = NULL;
         d.nseen = 0;

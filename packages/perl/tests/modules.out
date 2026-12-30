@@ -1,0 +1,43 @@
+sum=25 max=9 min=1 sum0=0
+first>5: 8
+reduce: 120
+uniq: 1,2,3
+any: yes
+all: yes
+none: yes
+maxstr: pear
+shuffle count: 5
+blessed: Foo undef
+reftype: HASH
+lln: 1,1,0,1,1,0
+floor/ceil: 3 4 -4
+basename: libc.a dirname: /usr/lib
+fileparse: file.tar /a/b/ .gz
+constants: 3.14159 2.718 const red/green/blue 3
+area: 12.56636
+$VAR1 = {
+          'list' => [
+                      1,
+                      2,
+                      [
+                        3,
+                        4
+                      ]
+                    ],
+          'name' => 'test',
+          'nested' => {
+                        'a' => undef,
+                        'b' => 'x'
+                      },
+          'num' => '3.5'
+        };
+$VAR1 = [
+  1,
+  {
+    'x' => 1
+  }
+];
+$VAR2 = 'str';
+{'k' => [1,2]}
+verbose=1 name=Bob count=3 libs=a b color=0 rest=extra file2
+flag=1,x=5
