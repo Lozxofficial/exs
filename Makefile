@@ -20,6 +20,7 @@
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
 #                 JVM and on the JDK, and compare what they print (programs for
 #                 Java 8 to 25; Java8.java is also compiled for every release)
+#   make sable-test run tests/sable/*.sas on sable (packages/sable) on the host, compare with .out files
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
 #   make docker   the package server as a Docker image (Dockerfile); make docker-run starts it
 #   make config   show the /etc files the settings in exs.conf produce
@@ -739,3 +740,13 @@ test-iso: iso $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 
 clean:
 	rm -rf $(BUILD)
+
+# sable, the statistical data language (packages/sable): exs programs are static
+# Linux binaries, so the package's own binary runs the test programs on the host
+.PHONY: sable-test
+sable-test: $(BUILD)/pkgbin/sable/src/sable
+	@mkdir -p $(BUILD)/sable-test/lib
+	@for t in tests/sable/*.sas; do \
+		(cd $(BUILD)/sable-test && $(CURDIR)/$(BUILD)/pkgbin/sable/src/sable -q $(CURDIR)/$$t 2>&1) | \
+			diff -u $${t%.sas}.out - || { echo "sable-test: $$t differs"; exit 1; }; \
+	done; echo "sable-test: $(words $(wildcard tests/sable/*.sas)) programs passed"

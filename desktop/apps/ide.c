@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SAS, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -151,6 +151,14 @@ static const struct lang langs[] = {
                 HEX(0xE8C25F)},
     [L_CONF] = {"Config", ".toml .ini .conf .cfg .properties .yaml .yml PKGINFO .ide .gitignore", 0, 0,
                 "true false yes no on off", "#", false, false, false, false, false, '#', HEX(0x9AA3B2)},
+    [L_SAS] = {"SAS", ".sas",
+               "data set merge by if then else do end to while until output delete stop return retain keep drop "
+               "length format informat label array input infile datalines cards put file run quit proc select "
+               "when otherwise where and or not in eq ne lt le gt ge var class tables title libname options "
+               "create table as from group order having",
+               "print sort means summary freq contents datasets import export transpose sql",
+               "_n_ _error_ _null_ _all_ _numeric_ _character_ _temporary_", 0, true, false, false, false,
+               false, 'S', HEX(0x4FB3BF)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -2275,6 +2283,7 @@ static void run(void) {
     const char *rel = rel_path(d->path), *dot = strrchr(base_name(d->path), '.');
     struct stat st;
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
+    else if (d->lang == L_SAS) snprintf(cmd, sizeof(cmd), "sable '%s'", rel); // the sable package
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];
