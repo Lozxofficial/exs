@@ -55,6 +55,7 @@ struct boot_info64 {
     u64 initrd_size;
     char cmdline[BOOT_CMDLINE_MAX];
     u64 efi_runtime; // always 0 here: no UEFI
+    u64 boot_time;   // 0: the kernel reads the CMOS clock itself
 };
 
 // the kernel's layout (clang, x86_64)
@@ -63,6 +64,7 @@ _Static_assert(offsetof(struct boot_info64, fb) == 8, "struct boot_info layout")
 _Static_assert(offsetof(struct boot_info64, mmap) == 48, "struct boot_info layout");
 _Static_assert(offsetof(struct boot_info64, cmdline) == 112, "struct boot_info layout");
 _Static_assert(offsetof(struct boot_info64, efi_runtime) == 112 + BOOT_CMDLINE_MAX, "struct boot_info layout");
+_Static_assert(offsetof(struct boot_info64, boot_time) == 120 + BOOT_CMDLINE_MAX, "struct boot_info layout");
 _Static_assert(sizeof(struct mem_region) == 24, "struct mem_region layout");
 
 #define EFLAGS_CF 0x01
