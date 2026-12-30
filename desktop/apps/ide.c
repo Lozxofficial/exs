@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -151,6 +151,15 @@ static const struct lang langs[] = {
                 HEX(0xE8C25F)},
     [L_CONF] = {"Config", ".toml .ini .conf .cfg .properties .yaml .yml PKGINFO .ide .gitignore", 0, 0,
                 "true false yes no on off", "#", false, false, false, false, false, '#', HEX(0x9AA3B2)},
+    [L_SQL] = {"SQL", ".sql", // matched in lower case: SQL words are written either way
+               "select from where group by order having limit offset union all intersect except join left inner "
+               "cross natural outer on using as and or not in is like glob between case when then else end insert "
+               "into values update set delete create drop table index unique primary key default check references "
+               "foreign constraint alter add column rename to distinct exists cast collate asc desc begin commit "
+               "rollback transaction explain replace ignore if autoincrement view",
+               "integer int real text blob numeric boolean varchar char float double date datetime",
+               "null true false current_timestamp current_date current_time", "--", true, false, false, false,
+               false, 'Q', HEX(0xD98FCB)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -474,9 +483,15 @@ static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
                 if (j < n && (s[j] == '=' || s[j] == ':' || (s[j] == '?' || s[j] == '+'))) kind = T_ATTR;
             }
             if (kind == T_TEXT) {
-                if (word_in(L->keywords, s + i, len)) kind = T_KEYWORD;
-                else if (word_in(L->types, s + i, len)) kind = T_TYPE;
-                else if (word_in(L->consts, s + i, len)) kind = T_CONST;
+                const char *w = s + i;
+                char lower[32];
+                if (lang == L_SQL && len < (int)sizeof(lower)) {
+                    for (int x = 0; x < len; x++) lower[x] = s[i + x] >= 'A' && s[i + x] <= 'Z' ? s[i + x] + 32 : s[i + x];
+                    w = lower;
+                }
+                if (word_in(L->keywords, w, len)) kind = T_KEYWORD;
+                else if (word_in(L->types, w, len)) kind = T_TYPE;
+                else if (word_in(L->consts, w, len)) kind = T_CONST;
                 else if (j < n && s[j] == '(' && lang != L_MAKE && lang != L_CONF) kind = T_FUNC;
                 else if ((lang == L_JAVA || lang == L_KOTLIN) && s[i] >= 'A' && s[i] <= 'Z') kind = T_TYPE;
                 else if (lang == L_C && len > 2 && s[e - 2] == '_' && s[e - 1] == 't') kind = T_TYPE;
@@ -2275,6 +2290,8 @@ static void run(void) {
     const char *rel = rel_path(d->path), *dot = strrchr(base_name(d->path), '.');
     struct stat st;
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
+    else if (d->lang == L_SQL) // on a database in memory, unless the script opens one with .open
+        snprintf(cmd, sizeof(cmd), "sql -header -table < '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];
