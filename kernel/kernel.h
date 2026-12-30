@@ -39,5 +39,9 @@ void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 noreturn void panic(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 static inline noreturn void halt_forever(void) {
+#if defined(__aarch64__)
+    for (;;) __asm__ volatile("msr daifset, #0xf; wfi");
+#else
     for (;;) __asm__ volatile("cli; hlt");
+#endif
 }
