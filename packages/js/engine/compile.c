@@ -486,6 +486,8 @@ typedef struct Ctl {
 
 typedef struct FS {
     struct FS *parent;
+    uint32_t *calls;
+    uint32_t ncalls, capcalls;
     bool strict;
     FuncInfo *fi;
     Scope *scope;
@@ -927,6 +929,16 @@ static void compile_call(FS *fs, Node *n) {
     set_line(fs, n);
     if (spread) emit(fs, OP_CALL_ARR);
     else emit_u(fs, OP_CALL, n->list.n);
+    // remember the callee's text for "x.y is not a function"
+    if (fs->ncalls + 3 > fs->capcalls) {
+        fs->capcalls = fs->capcalls ? fs->capcalls * 2 : 24;
+        fs->calls = xrealloc(fs->calls, fs->capcalls * sizeof(uint32_t));
+    }
+    fs->calls[fs->ncalls++] = fs->n;
+    Node *left = callee;
+    while ((left->type == N_MEMBER || left->type == N_CALL) && left->a) left = left->a;
+    fs->calls[fs->ncalls++] = left->start;
+    fs->calls[fs->ncalls++] = callee->end;
 }
 
 static void compile_function_value(FS *fs, Node *f) {
@@ -2022,6 +2034,8 @@ static Func *finish_func(FS *fs) {
     f->nfuncs = fs->nfuncs;
     f->lines = fs->lines;
     f->nlines = fs->nlines;
+    f->calls = fs->calls;
+    f->ncalls = fs->ncalls;
     f->nslots = fs->nslots;
     free(fs->ctl);
     free(fs->opt_patches);

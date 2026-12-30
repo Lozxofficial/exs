@@ -757,6 +757,7 @@ static Node *parse_member_rest(Parser *P, Node *e, bool allow_call, bool *in_cha
             if (*in_chain) perr("Invalid tagged template on optional chain");
             e = parse_template(P, e);
         } else if (allow_call && is(P, TK_LPAREN)) {
+            e->end = P->L.prev_end;
             Node *c = new_node(P, N_CALL);
             c->a = e;
             c->line = e->line;

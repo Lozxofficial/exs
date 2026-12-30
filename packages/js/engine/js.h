@@ -211,6 +211,8 @@ typedef struct Func {
     struct Str *file;
     uint32_t *lines; // pairs: pc, line
     uint32_t nlines;
+    uint32_t *calls; // triples: pc after a call, source range of its callee
+    uint32_t ncalls;
     uint32_t start, end; // source range, for toString
     struct Str *source;
 } Func;

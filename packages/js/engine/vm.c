@@ -1314,16 +1314,30 @@ static Value copy_props(Obj *dst, Value src, Value *exclude, int nex) {
     return V_UNDEF;
 }
 
+// The source text of the callee of the call that ends at pc, if short.
 static Str *name_of_value_for_call(Frame *fr, uint8_t *pc) {
-    (void)fr;
-    (void)pc;
+    Func *f = fr->func;
+    uint32_t at = pc - f->code;
+    for (uint32_t i = 0; i + 2 < f->ncalls; i += 3)
+        if (f->calls[i] == at) {
+            uint32_t st = f->calls[i + 1], en = f->calls[i + 2];
+            if (!f->source || en <= st || en - st > 60) return NULL;
+            size_t n;
+            char *u = str_utf8(f->source, &n);
+            Str *s = en <= n ? str_from_utf8(u + st, en - st) : NULL;
+            free(u);
+            if (s)
+                for (uint32_t k = 0; k < s->len; k++)
+                    if (s->c[k] == '\n' || s->c[k] == '(' || s->c[k] == ')') return NULL;
+            return s;
+        }
     return NULL;
 }
 
-static Value not_function_error(Value fn) {
-    Str *d = to_display(fn);
+static Value not_function_error(Value fn, Str *name) {
+    Str *d = name ? name : to_display(fn);
     char *s = str_utf8(d, NULL);
-    Value e = throw_error(E_TYPE, "%s is not a function", fn.tag == T_OBJ ? "object" : s);
+    Value e = throw_error(E_TYPE, "%s is not a function", fn.tag == T_OBJ && !name ? "object" : s);
     free(s);
     return e;
 }
@@ -1342,7 +1356,6 @@ static Value run(int mode) {
     Value *base = fr->base, *sp = R.sp;
     Value *consts = fr->func->consts;
     Value thisv;
-    (void)name_of_value_for_call;
     if (mode == 1) goto exception;
 
 #define LOAD_FRAME() do { fr = &R.frames[R.nframes - 1]; pc = fr->pc; base = fr->base; consts = fr->func->consts; } while (0)
@@ -1810,7 +1823,7 @@ static Value run(int mode) {
                 break;
             }
             if (!is_callable(fn)) {
-                not_function_error(fn);
+                not_function_error(fn, name_of_value_for_call(fr, pc));
                 goto exception;
             }
             Value r = call(fn, args[-1], argc, args);

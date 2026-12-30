@@ -696,7 +696,7 @@ static void print_uncaught(Value e) {
         s = fmt_value(&c, e, 0);
         free(c.seen);
         free(c.circ);
-        s = cat("Uncaught ", s, NULL);
+        if (R.repl) s = cat("Uncaught ", s, NULL);
     } else
         s = cat("Uncaught ", inspect(e, 2, false), NULL);
     char *u = str_utf8(s, NULL);

@@ -325,6 +325,7 @@ static void gc_collect(void) {
                 free(f->consts);
                 free(f->funcs);
                 free(f->lines);
+                free(f->calls);
             }
             free(h);
         }
