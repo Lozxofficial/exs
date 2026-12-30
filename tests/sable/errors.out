@@ -1,0 +1,16 @@
+ERROR: expected ';', found 'y' (line 3)
+ERROR: File WORK.NOSUCH.DATA does not exist (line 5)
+Obs    v    w   pos
+  1    3    6     1
+  2    .    .     .
+  3   -1   -2     0
+
+ERROR: Data set WORK.B is not sorted in ascending sequence by the BY variables (line 16)
+blank padded compare ok
+y=.
+ERROR: Procedure frobnicate not found (line 23)
+Obs    v    w   pos
+  1    3    6     1
+  2   -1   -2     0
+
+NOTE: sable finished with 4 errors.
