@@ -329,7 +329,7 @@ Mono text.
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
 in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
-Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
+Makefiles, Markdown, JSON, SQL, Scheme and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
 
@@ -448,6 +448,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
 | `sql` | a SQL database kept in a file (see below) |
+| `scheme` | Scheme (R7RS-small), compiled to bytecode (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -497,6 +498,35 @@ list|table|csv|line`, `.headers on`, `.open FILE` and `.read FILE` work as in
 as tables.
 
 ![sql at its prompt on the text console](docs/screenshots/sql.png)
+
+### Scheme: `scheme`
+
+`scheme` (the `scheme` package) runs Scheme programs: most of R7RS-small,
+written from scratch for exs. Each top-level form is compiled to bytecode
+for a small virtual machine, then run.
+
+```sh
+scheme                                   # a REPL
+scheme life.scm arg1 arg2                # run a program; (command-line) gives the arguments
+scheme -e '(fact 30)' '(map square (iota 5))'  # evaluate and print
+echo '(+ 1 2)' | scheme                  # read expressions from standard input
+scheme -d life.scm                       # show the bytecode instead of running it
+```
+
+The compiler expands `syntax-rules` macros with renaming (a macro's own
+names never capture yours), turns local variables into frame slots, and
+makes every call in tail position a jump, so loops written as recursion run
+in constant space. `call/cc` copies the machine's stack, so continuations can
+be called more than once; `dynamic-wind`, `guard`, `with-exception-handler`,
+`raise` and `error` work together. Integers are exact at any size (bignums),
+next to doubles; exact division that leaves a remainder gives a double, as
+exs has no exact fractions. Also there: records (`define-record-type`),
+`case-lambda`, `define-values`, `let-values`, `parameterize`, promises and
+`cons-stream` streams, string and file ports, bytevectors, hash tables (SRFI
+69 and MIT names), `sort`, SRFI-1 list procedures and `format`. Strings are
+bytes, so UTF-8 text goes through but `string-length` counts bytes. An
+uncaught error prints its message and the procedures it happened in. In the
+IDE, Run (F5) on a `.scm` file runs it.
 
 ### Configuration
 
@@ -618,7 +648,7 @@ Tests:
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
 | `make test-arm` | the boot test on 64-bit ARM (see below) |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `scheme`, `disk_clone`, `lsblk`, `nano`, `ide`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
@@ -630,6 +660,7 @@ Tests:
 | `make test-server` | the package server, without QEMU |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
 | `make win-test` | Windows test programs on a host build of `exwin` |
+| `make scheme-test` | the `scheme` package's checks (tests/scheme), run on the host |
 | `make verify-unit` | host unit tests of libc, pkg and kernel code |
 
 The boot test (`tools/qemu_test.py`) needs QEMU and OVMF but no KVM; without

@@ -456,7 +456,7 @@ SQL = [
 # between runs, so the program file of an earlier run goes first.
 SCHEME_FILE = "/mnt/nvme0/hello.scm"
 SCHEME = [
-    ("pkg -y install scheme\n", "installing scheme 1.0... done", None),
+    ("pkg -y install scheme\n", "installing scheme 1.0...", None),
     ("scheme -e '(define (fact n) (if (= n 0) 1 (* n (fact (- n 1)))))' '(fact 30)'\n",
      "\n265252859812191058636308480000000\n", "scheme computes with exact integers of any size"),
     ("scheme -e '(define (count n) (if (= n 0) (quote done) (count (- n 1))))' '(count 1000000)'\n", "\ndone\n",

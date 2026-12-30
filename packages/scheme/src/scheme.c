@@ -64,7 +64,7 @@ struct Obj {
 #define CHARVAL(v) ((int)((uintptr_t)(v) >> 3))
 #define IS_PTR(v) (((uintptr_t)(v)&7) == 0)
 #define TYPE(v) (((Obj *)(v))->type)
-#define IS(v, t) (IS_PTR(v) && TYPE(v) == (t))
+#define IS(v, t) (IS_PTR(v) && (v) && TYPE(v) == (t))
 
 typedef struct { Obj h; V car, cdr; } Pair;
 typedef struct { Obj h; V name; V value; V syntax; int special; bool interned; } Symbol;
@@ -353,7 +353,10 @@ static V gensym(const char *prefix) {
 static V *gc_roots[256];
 static int ngc_roots;
 #define PROTECT(v) (gc_roots[ngc_roots++] = &(v))
-#define UNPROTECT(n) (ngc_roots -= (n))
+#define UNPROTECT(n)                                                                                          \
+    do {                                                                                                       \
+        for (int i_ = 0; i_ < (n); i_++) gc_roots[--ngc_roots] = NULL;                                         \
+    } while (0)
 
 static V *mark_stack;
 static size_t nmark, markcap;
@@ -1136,8 +1139,7 @@ static size_t read_token(V port, int first) {
 }
 
 static V read_list(V port, int close) {
-    V head = NIL, tail = NIL;
-    PROTECT(head);
+    V head = NIL, tail = NIL; // the collector does not run while reading
     for (;;) {
         int c = skip_space(port);
         if (c == EOF) read_err(port, "a list is not closed");
@@ -1165,7 +1167,6 @@ static V read_list(V port, int close) {
         else CDR(tail) = cell;
         tail = cell;
     }
-    UNPROTECT(1);
     return head;
 }
 
@@ -1242,7 +1243,6 @@ static V read_hash(V port) {
 
 static V read_string(V port) {
     V s = mkstrn("", 0);
-    PROTECT(s);
     for (;;) {
         int c = port_getc(port);
         if (c == EOF) read_err(port, "a string is not closed");
@@ -1292,7 +1292,6 @@ static V read_string(V port) {
         char ch = c;
         str_add(s, &ch, 1);
     }
-    UNPROTECT(1);
     return s;
 }
 
@@ -2367,7 +2366,7 @@ static V comp_define_values(V x) {
         V t = gensym("v");
         *ot = cons(list2(K[SF_DEFINE], f), NIL), ot = &CDR(*ot);
         *tt = t;
-        *st = cons(list3(K[SF_SET], f, t), NIL), st = &CDR(*st);
+        *st = cons(list3(K[SF_SET], f, t), NIL);
     }
     V producer = cons(K[SF_LAMBDA], cons(NIL, cons(CADDR(x), NIL)));
     V consumer = cons(K[SF_LAMBDA], cons(temps, sets));
@@ -4998,13 +4997,11 @@ static void report_error(V e) {
 
 static V read_port_forms(V port) {
     V head = NIL, *t = &head;
-    PROTECT(head);
     for (;;) {
         V x = read_datum(port);
         if (x == EOFV) break;
         *t = cons(x, NIL), t = &CDR(*t);
     }
-    UNPROTECT(1);
     return head;
 }
 
