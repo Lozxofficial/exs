@@ -7,6 +7,10 @@
 #   tests/run.sh --regen          remake the .out files with the host perl
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+case "$PERL" in
+"" | /*) ;;
+*) PERL="$PWD/$PERL" ;;
+esac
 cd "$here"
 if [ "$1" = "--regen" ]; then
     for t in *.pl; do perl "$t" > "${t%.pl}.out" 2>&1 || true; done
