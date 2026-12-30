@@ -80,7 +80,7 @@ static void print_answer(term varnames, bool *any) {
         if (*any) buf_adds(&b, ",\n");
         buf_adds(&b, ANAME(name));
         buf_adds(&b, " = ");
-        write_term(&b, val, W_QUOTED | W_NUMBERVARS, 699);
+        write_term(&b, val, W_QUOTED | W_NUMBERVARS | W_SPACING, 699);
         *any = true;
     }
     if (!*any) buf_adds(&b, "true");

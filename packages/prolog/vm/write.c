@@ -127,7 +127,7 @@ static void write_args(Buf *b, term t, int flags, int depth) {
     size_t i = VAL(t), n = functors[VAL(H[i])].arity;
     buf_addc(b, '(');
     for (size_t k = 1; k <= n; k++) {
-        if (k > 1) buf_addc(b, ',');
+        if (k > 1) buf_adds(b, flags & W_SPACING ? ", " : ",");
         w(b, H[i + k], flags, 999, depth + 1);
     }
     buf_addc(b, ')');
@@ -138,7 +138,7 @@ static void w(Buf *b, term t, int flags, int prec, int depth) {
     switch (TAG(t)) {
     case TAG_REF: {
         char tmp[32];
-        snprintf(tmp, sizeof tmp, "_G%zu", VAL(t));
+        snprintf(tmp, sizeof tmp, "_%zu", VAL(t));
         add_token(b, tmp, strlen(tmp));
         return;
     }
@@ -192,7 +192,7 @@ static void w(Buf *b, term t, int flags, int prec, int depth) {
         term tail = deref(H[i + 2]);
         size_t count = 0;
         while (TAG(tail) == TAG_STR && VAL(H[VAL(tail)]) == f_dot) {
-            buf_addc(b, ',');
+            buf_adds(b, flags & W_SPACING ? ", " : ",");
             w(b, H[VAL(tail) + 1], flags, 999, depth + 1);
             tail = deref(H[VAL(tail) + 2]);
             if (++count > 10000000) break;

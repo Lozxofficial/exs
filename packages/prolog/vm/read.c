@@ -52,7 +52,7 @@ void ops_init(void) {
         {1000, OP_XFY, ","},
         {990, OP_XFX, ":="},
         {900, OP_FY, "\\+"},
-        {700, OP_XFX, "= \\= == \\== @< @> @=< @>= =.. is =:= =\\= < > =< >= >:< :< as"},
+        {700, OP_XFX, "= \\= == \\== @< @> @=< @>= =.. is =:= =\\= < > =< >= >:< :< as =@= \\=@="},
         {600, OP_XFY, ":"},
         {500, OP_YFX, "+ - /\\ \\/ xor"},
         {400, OP_YFX, "* / // rem mod div << >> divmod rdiv"},
@@ -540,7 +540,7 @@ static term primary(Reader *r, int maxp, int *prec) {
             Tok *p = peek(r);
             if (p->kind == T_PUNCT && p->punct == ']') {
                 advance(r);
-                if (r->tok.kind == T_PUNCT && s_peekc(r->s) == '(' && 0) {}
+                if (s_peekc(r->s) == '(' && !r->has_peek) return parse_args(r, (uint32_t)VAL(a_nil));
                 return a_nil;
             }
             term items[64];
@@ -578,6 +578,10 @@ static term primary(Reader *r, int maxp, int *prec) {
             Tok *p = peek(r);
             if (p->kind == T_PUNCT && p->punct == '}') {
                 advance(r);
+                if (s_peekc(r->s) == '(' && !r->has_peek) {
+                    r->tok.funct = true;
+                    return parse_args(r, (uint32_t)VAL(a_curly));
+                }
                 return a_curly;
             }
             advance(r);
