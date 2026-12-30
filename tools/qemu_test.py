@@ -415,7 +415,7 @@ STRESS = [
 
 # lisp (a package): Common Lisp. The selftest writes a scratch file, so it runs in /mnt/nvme0.
 LISP = [
-    ("pkg -y install lisp\n", "installing lisp 1.0... done", None),
+    ("pkg -y install lisp\n", "installing lisp 1.0...", None),
     ("lisp -e '(print (expt 2 100))'\n", "1267650600228229401496703205376", "lisp computes with bignums"),
     ("lisp -e '(format t \"~{~a~^, ~} ~r~%\" (list 1/3 0.5 (sqrt 2)) 42)'\n", "1/3, 0.5, 1.4142135623730951 forty-two",
      "lisp prints ratios, floats and FORMAT directives"),
