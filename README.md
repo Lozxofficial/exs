@@ -104,6 +104,7 @@ The base system in `/bin` has:
 - **Text:** `head`, `tail`, `tac`, `wc`, `sort`, `uniq`, `tr`, `cut`, `nl`,
   `rev`, `tee`, `diff`, `cmp`, `sha256sum`, `base64`
 - **Editing:** `nano`
+- **Development:** `as` (x86-64 assembler)
 - **Shell helpers:** `echo`, `printf`, `seq`, `yes`, `expr`, `test`,
   `xargs`, `which`, `env`, `sleep`, `clear`, `true`, `false`
 - **System:** `ps`, `kill`, `free`, `uptime`, `uname`, `date`, `hostname`,
@@ -348,6 +349,27 @@ Without one, Build runs `build.sh` and Run runs `run.sh`, else the file in the
 editor: a shell script with `sh`, a `.js` with `js`, a `.class`, `.java` (its compiled class) or
 `.jar` with `java`, and a program as it is. exs has no C compiler yet, so C
 code is edited here and built elsewhere.
+
+Assembly files (`.s`, `.S`, `.asm`) are highlighted too, and with no build
+command Build assembles the open file with `as -x` and Run also starts it.
+
+### Assembly: as
+
+`as` is an x86-64 assembler that reads GNU `as` syntax: AT&T by default and
+Intel after `.intel_syntax noprefix`. It writes ELF64 relocatable `.o` files
+that match what GNU `as` makes for the same source, or with `-x` a static
+program that starts at `_start`:
+
+```
+as hello.s                 # hello.o
+as -x hello.s -o hello     # a program
+./hello
+```
+
+exs uses Linux system call numbers, so assembly programs call `syscall`
+directly (`write` is 1, `exit` is 60). Examples are in `/share/examples/asm`.
+
+![The IDE running an assembly program](docs/screenshots/ide-asm.png)
 
 | Keys | |
 |---|---|
@@ -669,7 +691,7 @@ Tests:
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
 | `make test-arm` | the boot test on 64-bit ARM (see below) |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `js`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `js`, `assembler`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
@@ -679,6 +701,7 @@ Tests:
 | `make test-native` | a boot without the developer tools, as on a real PC |
 | `make test-config` | the configuration generator, and a boot with a static address |
 | `make test-server` | the package server, without QEMU |
+| `make as-test` | the assembler against GNU `as` on test files and on every C file of exs compiled by clang |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
 | `make win-test` | Windows test programs on a host build of `exwin` |
 | `make sable-test` | the `tests/sable` programs on `sable`, against their expected output |
@@ -808,6 +831,7 @@ program, and writes `build/verify/report/index.html`.
 | `kernel/net/` | e1000, virtio-net, RTL8139 and RTL8169 drivers, Ethernet, ARP, IPv4, loopback, ICMP and ping sockets, UDP, TCP, DHCP |
 | `libc/` | the C library |
 | `user/bin/` | base commands, one `.c` file each |
+| `user/as/` | the x86-64 assembler `as` |
 | `user/pkg/` | the package manager |
 | `packages/` | packages built into the repository |
 | `ui/` | the exsui toolkit, drawing, the window protocol, fonts |
