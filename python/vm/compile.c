@@ -636,7 +636,7 @@ static int stack_effect(int op, int arg, int jump) {
     case CALL: return -arg;
     case CALL_KW: return -arg - 1;
     case CALL_EX: return -1 - (arg & 1);
-    case MAKE_FUNCTION: return -1 - ((arg & 1) != 0) - ((arg & 2) != 0) - ((arg & 8) != 0);
+    case MAKE_FUNCTION: return -1 - ((arg & 1) != 0) - ((arg & 2) != 0) - ((arg & 4) != 0) - ((arg & 8) != 0);
     case RETURN_VALUE: return -1;
     case YIELD_VALUE: return 0;
     case YIELD_FROM: return -1;
@@ -1122,6 +1122,26 @@ static void function_code(Node *n, Scope *f, Obj *name, Args *args, NodeList *bo
     if (nkwdef) {
         emit(BUILD_MAP, nkwdef);
         flags |= MF_KWDEFAULTS;
+    }
+    if (!lambda_body) {
+        int nann = 0;
+        NodeList *lists[2] = {&args->args, &args->kwonly};
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; i < lists[k]->n; i++)
+                if (lists[k]->xs[i]->b) {
+                    load_const(lists[k]->xs[i]->v);
+                    expr(lists[k]->xs[i]->b);
+                    nann++;
+                }
+        if (n->kind == S_FUNCDEF && n->c) {
+            load_const(intern("return"));
+            expr(n->c);
+            nann++;
+        }
+        if (nann) {
+            emit(BUILD_MAP, nann);
+            flags |= MF_ANNOTATIONS;
+        }
     }
     Obj *qual = qualname_for(name);
     unit_push(f, qual, n->line);

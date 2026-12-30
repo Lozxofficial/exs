@@ -19,6 +19,15 @@ extern int list_extend(Obj *l, Obj *it);
 extern Obj *builtin_iter(Obj *o);
 extern Obj *source_cache;
 
+static int sub_has(Obj *o, Obj *name) {
+    for (int64_t i = 0; i < T(TYPE(o)->mro)->n; i++) {
+        Type *b = TY(T(TYPE(o)->mro)->items[i]);
+        if (b->builtin) break;
+        if (dict_get(b->dict, name)) return 1;
+    }
+    return 0;
+}
+
 static int nkw(Obj *kw) { return kw ? (int)T(kw)->n : 0; }
 
 // --- numbers from strings ---
@@ -32,7 +41,15 @@ static Obj *strip_ws(const char *s, int64_t n, int64_t *a, int64_t *b) {
 }
 
 static Obj *int_from_obj(Obj *x) {
-    if (IS(x, int)) return x;
+    if (IS_EXACT(x, int)) return x;
+    if (IS(x, int) && !is_subinst(x)) return x;
+    if (IS(x, int)) {
+        int found;
+        Obj *r = call_special(x, N(__int__), 0, NULL, &found);
+        if (!found) r = x;
+        if (!r || IS_EXACT(r, int)) return r;
+        return I(r)->big ? int_binop(r, new_int(0), OP_ADD) : new_int(I(r)->v);
+    }
     if (IS(x, bool)) return new_int(x == True);
     if (IS(x, float)) {
         double v = ((FloatObj *)x)->v;
@@ -106,7 +123,8 @@ static Obj *float_from_str(const char *s, int64_t n, Obj *orig) {
 }
 
 Obj *float_from_obj(Obj *x) {
-    if (IS(x, float)) return x;
+    if (IS_EXACT(x, float)) return x;
+    if (IS(x, float) && !(is_subinst(x) && sub_has(x, N(__float__)))) return new_float(((FloatObj *)x)->v);
     if (is_int(x)) {
         int of = 0;
         double d = int_to_double(IS(x, bool) ? new_int(x == True) : x, &of);
@@ -298,7 +316,7 @@ Obj *make_builtin_obj(Type *t, int argc, Obj **argv, Obj *kw) {
         NOKW("tuple");
         ARGS("tuple", 0, 1);
         if (!argc) return new_tuple(0);
-        if (IS(argv[0], tuple)) return argv[0];
+        if (IS_EXACT(argv[0], tuple)) return argv[0];
         return seq_to_tuple(argv[0]);
     }
     if (t == &list_type) {
@@ -309,7 +327,7 @@ Obj *make_builtin_obj(Type *t, int argc, Obj **argv, Obj *kw) {
     if (t == &set_type || t == &frozenset_type) {
         NOKW(tn);
         ARGS(tn, 0, 1);
-        if (t == &frozenset_type && argc && IS(argv[0], frozenset)) return argv[0];
+        if (t == &frozenset_type && argc && IS_EXACT(argv[0], frozenset)) return argv[0];
         return fill_from(new_set(t == &frozenset_type), argc ? argv[0] : NULL, 1);
     }
     if (t == &dict_type) {
@@ -375,6 +393,8 @@ Obj *make_builtin_obj(Type *t, int argc, Obj **argv, Obj *kw) {
     if (t == &object_type) return new_instance(t);
     return raise(TypeError, "cannot create '%s' instances", tn);
 }
+
+static void add_dunders(void);
 
 // --- output ---
 
@@ -1335,4 +1355,215 @@ void builtins_init(void) {
         {"quit", b_exit}, {"breakpoint", b_breakpoint},
     };
     for (size_t i = 0; i < sizeof fns / sizeof *fns; i++) add_func(b, fns[i].name, fns[i].fn);
+    add_dunders();
+}
+
+// --- subclasses of built-in types ---
+
+extern Obj *builtin_compare(Obj *a, Obj *b, int op);
+extern Obj *builtin_binop(Obj *a, Obj *b, int op);
+extern Obj *builtin_getitem(Obj *o, Obj *k);
+extern int builtin_setitem(Obj *o, Obj *k, Obj *v);
+extern int builtin_delitem(Obj *o, Obj *k);
+extern int builtin_contains(Obj *o, Obj *k);
+extern Obj *builtin_repr(Obj *o);
+extern int64_t hash_layout(Obj *o, int *err);
+
+static Type *builtin_base(Type *t) {
+    for (int64_t i = 0; i < T(t->mro)->n; i++) {
+        Type *b = TY(T(t->mro)->items[i]);
+        if (b->builtin && b->layout == t->layout) return b;
+    }
+    return &object_type;
+}
+
+static int64_t layout_size(Obj *o) {
+    if (o->size) return o->size;
+    switch (LAYOUT(o)) {
+    case L_INT: return sizeof(IntObj);
+    case L_FLOAT: return sizeof(FloatObj);
+    case L_STR: return sizeof(StrObj) + S(o)->len + 1;
+    case L_BYTES: return sizeof(BytesObj) + ((BytesObj *)o)->len + 1;
+    case L_TUPLE: return sizeof(TupleObj) + T(o)->n * sizeof(Obj *);
+    default: return sizeof(InstanceObj);
+    }
+}
+
+// a copy of a built-in object as an instance of the subclass t; buffers move to the copy
+static Obj *as_subclass(Obj *v, Type *t) {
+    int64_t size = layout_size(v);
+    Obj *o = gc_alloc(t, ((size + 7) & ~7) + sizeof(Obj *));
+    uint32_t mark = o->mark;
+    Obj *next = o->gcnext;
+    memcpy((char *)o + sizeof(Obj), (char *)v + sizeof(Obj), size - sizeof(Obj));
+    o->mark = mark;
+    o->gcnext = next;
+    *slot_dict(o) = NULL;
+    switch (LAYOUT(v)) {
+    case L_INT: I(v)->big = NULL; break;
+    case L_LIST: L(v)->items = NULL; L(v)->n = L(v)->cap = 0; break;
+    case L_DICT: D(v)->e = NULL; D(v)->ix = NULL; D(v)->n = D(v)->live = D(v)->cap = D(v)->isize = 0; break;
+    case L_SETOBJ: case L_FROZENSET: SET(v)->t = NULL; SET(v)->used = SET(v)->fill = 0; SET(v)->mask = -1; break;
+    case L_BYTEARRAY: ((ByteArrayObj *)v)->s = NULL; ((ByteArrayObj *)v)->len = 0; break;
+    }
+    if (IS(o, str)) S(o)->hash = -1;
+    return o;
+}
+
+// cls.__new__(cls, ...) for a class derived from a built-in type
+Obj *builtin_new(Type *t, int argc, Obj **argv, Obj *kwnames) {
+    Type *base = builtin_base(t);
+    Obj *v;
+    switch (base->layout) {
+    case L_LIST: v = new_list(0); break;
+    case L_DICT: v = new_dict(); break;
+    case L_SETOBJ: v = new_set(0); break;
+    case L_BYTEARRAY: v = new_bytearray("", 0); break;
+    default: {
+        // immutable: the value comes from the arguments; ignore keywords the subclass takes
+        v = make_builtin_obj(base, argc, argv, base == &int_type || base == &str_type ? kwnames : NULL);
+        if (!v) return NULL;
+    }
+    }
+    if (t == base) return v;
+    return as_subclass(v, t);
+}
+
+// list.__init__ and the like: fill a mutable object from the arguments
+int builtin_init(Obj *o, int argc, Obj **argv, Obj *kwnames) {
+    int nkw = kwnames ? (int)T(kwnames)->n : 0;
+    switch (LAYOUT(o)) {
+    case L_LIST:
+        if (argc > 1) return raise_i(TypeError, "list expected at most 1 argument, got %d", argc);
+        L(o)->n = 0;
+        return argc ? list_extend(o, argv[0]) : 0;
+    case L_DICT:
+        if (argc > 1) return raise_i(TypeError, "dict expected at most 1 argument, got %d", argc);
+        if (argc && dict_update(o, argv[0])) return -1;
+        for (int i = 0; i < nkw; i++)
+            if (dict_set(o, T(kwnames)->items[i], argv[argc + i])) return -1;
+        return 0;
+    case L_SETOBJ:
+        if (argc > 1) return raise_i(TypeError, "set expected at most 1 argument, got %d", argc);
+        return argc && !fill_from(o, argv[0], 1) ? -1 : 0;
+    case L_BYTEARRAY:
+        if (argc) {
+            Obj *b = bytes_from(argv[0], argc > 1 ? argv[1] : NULL, 1);
+            if (!b) return -1;
+            ByteArrayObj *d = (ByteArrayObj *)o, *s = (ByteArrayObj *)b;
+            free(d->s);
+            d->s = s->s;
+            d->len = s->len;
+            d->cap = s->cap;
+            s->s = NULL;
+            s->len = 0;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+#define W(name) static Obj *name(Obj *self, int argc, Obj **argv, Obj *kw)
+W(w_new) {
+    if (argc < 1 || !is_type(argv[0])) return raise(TypeError, "__new__(X): X is not a type object");
+    Type *t = TY(argv[0]);
+    if (t->builtin) return make_builtin_obj(t, argc - 1, argv + 1, kw);
+    return builtin_new(t, argc - 1, argv + 1, kw);
+}
+W(w_init) { return builtin_init(self, argc, argv, kw) ? NULL : None; }
+W(w_getitem) { ARGS("__getitem__", 1, 1); return builtin_getitem(self, argv[0]); }
+W(w_setitem) { ARGS("__setitem__", 2, 2); return builtin_setitem(self, argv[0], argv[1]) ? NULL : None; }
+W(w_delitem) { ARGS("__delitem__", 1, 1); return builtin_delitem(self, argv[0]) ? NULL : None; }
+W(w_contains) {
+    ARGS("__contains__", 1, 1);
+    int r = builtin_contains(self, argv[0]);
+    return r < 0 ? NULL : py_bool(r);
+}
+W(w_iter) { return builtin_iter(self); }
+W(w_repr) { return builtin_repr(self); }
+W(w_str) { return IS(self, str) ? new_str(S(self)->s, S(self)->len) : IS(self, float) ? float_repr(((FloatObj *)self)->v) : builtin_repr(self); }
+W(w_len) {
+    switch (LAYOUT(self)) {
+    case L_STR: return new_int(S(self)->clen);
+    case L_BYTES: return new_int(((BytesObj *)self)->len);
+    case L_BYTEARRAY: return new_int(((ByteArrayObj *)self)->len);
+    case L_TUPLE: return new_int(T(self)->n);
+    case L_LIST: return new_int(L(self)->n);
+    case L_DICT: return new_int(D(self)->live);
+    case L_SETOBJ: case L_FROZENSET: return new_int(SET(self)->used);
+    }
+    return raise(TypeError, "object has no len()");
+}
+W(w_hash) {
+    int err = 0;
+    int64_t h = hash_layout(self, &err);
+    return err ? NULL : new_int(h);
+}
+W(w_bool) {
+    if (is_int(self)) return py_bool(int_sign(self) != 0);
+    if (IS(self, float)) return py_bool(((FloatObj *)self)->v != 0);
+    Obj *n = w_len(self, 0, NULL, NULL);
+    return n ? py_bool(I(n)->v != 0) : NULL;
+}
+#define CMPW(name, op) W(name) { ARGS(#name, 1, 1); return builtin_compare(self, argv[0], op); }
+CMPW(w_lt, CMP_LT) CMPW(w_le, CMP_LE) CMPW(w_eq, CMP_EQ) CMPW(w_ne, CMP_NE) CMPW(w_gt, CMP_GT) CMPW(w_ge, CMP_GE)
+#define BINW(name, rname, op) \
+    W(name) { ARGS(#name, 1, 1); return builtin_binop(self, argv[0], op); } \
+    W(rname) { ARGS(#rname, 1, 1); return builtin_binop(argv[0], self, op); }
+BINW(w_add, w_radd, OP_ADD) BINW(w_sub, w_rsub, OP_SUB) BINW(w_mul, w_rmul, OP_MUL)
+BINW(w_truediv, w_rtruediv, OP_TRUEDIV) BINW(w_floordiv, w_rfloordiv, OP_FLOORDIV) BINW(w_mod, w_rmod, OP_MOD)
+BINW(w_pow, w_rpow, OP_POW) BINW(w_lshift, w_rlshift, OP_LSHIFT) BINW(w_rshift, w_rrshift, OP_RSHIFT)
+BINW(w_and, w_rand, OP_AND) BINW(w_xor, w_rxor, OP_XOR) BINW(w_or, w_ror, OP_OR)
+W(w_neg) { return IS(self, float) ? new_float(-((FloatObj *)self)->v) : int_neg(IS(self, bool) ? new_int(self == True) : self); }
+W(w_int) { return IS(self, float) ? int_from_obj(self) : new_int(0) == NULL ? NULL : (I(self)->big ? int_binop(self, new_int(0), OP_ADD) : new_int(I(self)->v)); }
+W(w_float) { return float_from_obj(IS(self, float) ? new_float(((FloatObj *)self)->v) : self); }
+W(w_format) {
+    ARGS("__format__", 1, 1);
+    extern Obj *format_builtin(Obj *o, Obj *spec);
+    return format_builtin(self, argv[0]);
+}
+
+static void add_dunders(void) {
+    Type *types[] = {&int_type, &float_type, &str_type, &bytes_type, &tuple_type, &list_type, &dict_type,
+                     &set_type, &frozenset_type, &bytearray_type};
+    for (size_t i = 0; i < sizeof types / sizeof *types; i++) {
+        Type *t = types[i];
+        int l = t->layout;
+        dict_set_str(t->dict, "__new__", new_builtin("__new__", w_new, NULL, 0));
+        add_method(t, "__repr__", w_repr);
+        add_method(t, "__str__", w_str);
+        add_method(t, "__hash__", w_hash);
+        add_method(t, "__format__", w_format);
+        add_method(t, "__eq__", w_eq); add_method(t, "__ne__", w_ne); add_method(t, "__lt__", w_lt);
+        add_method(t, "__le__", w_le); add_method(t, "__gt__", w_gt); add_method(t, "__ge__", w_ge);
+        if (l == L_LIST || l == L_DICT || l == L_SETOBJ || l == L_BYTEARRAY) add_method(t, "__init__", w_init);
+        if (l != L_INT && l != L_FLOAT) {
+            add_method(t, "__len__", w_len);
+            add_method(t, "__contains__", w_contains);
+            add_method(t, "__iter__", w_iter);
+        }
+        if (l != L_INT && l != L_FLOAT && l != L_SETOBJ && l != L_FROZENSET) add_method(t, "__getitem__", w_getitem);
+        if (l == L_LIST || l == L_DICT || l == L_BYTEARRAY) {
+            add_method(t, "__setitem__", w_setitem);
+            add_method(t, "__delitem__", w_delitem);
+        }
+        add_method(t, "__add__", w_add); add_method(t, "__radd__", w_radd);
+        add_method(t, "__mul__", w_mul); add_method(t, "__rmul__", w_rmul);
+        add_method(t, "__mod__", w_mod); add_method(t, "__rmod__", w_rmod);
+        add_method(t, "__or__", w_or); add_method(t, "__ror__", w_ror);
+        add_method(t, "__and__", w_and); add_method(t, "__rand__", w_rand);
+        add_method(t, "__sub__", w_sub); add_method(t, "__rsub__", w_rsub);
+        add_method(t, "__xor__", w_xor); add_method(t, "__rxor__", w_rxor);
+        if (l == L_INT || l == L_FLOAT) {
+            add_method(t, "__truediv__", w_truediv); add_method(t, "__rtruediv__", w_rtruediv);
+            add_method(t, "__floordiv__", w_floordiv); add_method(t, "__rfloordiv__", w_rfloordiv);
+            add_method(t, "__pow__", w_pow); add_method(t, "__rpow__", w_rpow);
+            add_method(t, "__neg__", w_neg); add_method(t, "__bool__", w_bool);
+            add_method(t, "__int__", w_int); add_method(t, "__float__", w_float);
+        }
+        if (l == L_INT) {
+            add_method(t, "__lshift__", w_lshift); add_method(t, "__rlshift__", w_rlshift);
+            add_method(t, "__rshift__", w_rshift); add_method(t, "__rrshift__", w_rrshift);
+        }
+    }
 }

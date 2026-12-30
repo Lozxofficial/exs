@@ -970,9 +970,13 @@ Obj *new_type(Obj *name, Obj *bases, Obj *dict) {
         Obj *b = T(bases)->items[i];
         if (!is_type(b)) return raise(TypeError, "bases must be types");
         if (TY(b)->final) return raise(TypeError, "type '%s' is not an acceptable base type", S(TY(b)->name)->s);
-        if (TY(b)->layout != L_INSTANCE && TY(b)->layout != L_TYPE)
-            return raise(TypeError, "exs Python can't make subclasses of the built-in type '%s' yet", S(TY(b)->name)->s);
-        if (TY(b)->layout == L_TYPE) layout = L_TYPE;
+        int bl = TY(b)->layout;
+        if (bl == L_INSTANCE) continue;
+        if (bl != L_TYPE && bl != L_INT && bl != L_FLOAT && bl != L_STR && bl != L_BYTES && bl != L_TUPLE &&
+            bl != L_LIST && bl != L_DICT && bl != L_SETOBJ && bl != L_FROZENSET && bl != L_BYTEARRAY)
+            return raise(TypeError, "type '%s' is not an acceptable base type", S(TY(b)->name)->s);
+        if (layout != L_INSTANCE && layout != bl) return raise(TypeError, "multiple bases have instance lay-out conflict");
+        layout = bl;
     }
     Type *t = gc_alloc(&type_type, sizeof(Type));
     t->name = name;
@@ -1053,6 +1057,46 @@ int class_created(Type *t, Obj *kwargs) {
 extern Obj *make_builtin_obj(Type *t, int argc, Obj **argv, Obj *kwnames);   // builtins.c
 
 static Obj *object_new_fn, *object_init_fn;
+extern Obj *builtin_new(Type *t, int argc, Obj **argv, Obj *kwnames);   // builtins.c
+extern int builtin_init(Obj *o, int argc, Obj **argv, Obj *kwnames);
+
+// the user-written class above a class's built-in base, holding name, or NULL
+static Obj *user_lookup(Type *t, Obj *name) {
+    for (int64_t i = 0; i < T(t->mro)->n; i++) {
+        Type *b = TY(T(t->mro)->items[i]);
+        if (b->builtin) break;
+        Obj *v = dict_get(b->dict, name);
+        if (v) return v;
+    }
+    return NULL;
+}
+
+// calling a class derived from a built-in type (class Counter(dict))
+static Obj *subclass_call(Type *t, int argc, Obj **argv, Obj *kwnames) {
+    int nkw = kwnames ? (int)T(kwnames)->n : 0;
+    Obj **args = xmalloc((argc + nkw + 1) * sizeof(Obj *));
+    args[0] = (Obj *)t;
+    if (argc + nkw) memcpy(args + 1, argv, (argc + nkw) * sizeof(Obj *));
+    Obj *newf = user_lookup(t, N(__new__));
+    Obj *obj;
+    if (newf) {
+        if (IS(newf, staticmethod)) newf = ((WrapObj *)newf)->f;
+        obj = call(newf, argc + 1, args, kwnames);
+    } else obj = builtin_new(t, argc, argv, kwnames);
+    if (!obj || !isinstance(obj, t)) {
+        free(args);
+        return obj;
+    }
+    Obj *init = user_lookup(t, N(__init__));
+    Obj *r = None;
+    if (init) {
+        args[0] = obj;
+        r = call(init, argc + 1, args, kwnames);
+        if (r && r != None) r = raise(TypeError, "__init__() should return None, not '%s'", type_name(r));
+    } else if (builtin_init(obj, argc, argv, kwnames)) r = NULL;
+    free(args);
+    return r ? obj : NULL;
+}
 
 // calling a subclass of type: M(name, bases, ns) makes a class whose type is M
 static Obj *call_metaclass(Type *t, int argc, Obj **argv, Obj *kwnames) {
@@ -1061,7 +1105,7 @@ static Obj *call_metaclass(Type *t, int argc, Obj **argv, Obj *kwnames) {
     if (argc != 3) return raise(TypeError, "type() takes 1 or 3 arguments");
     Obj **args = xmalloc((argc + nkw + 1) * sizeof(Obj *));
     args[0] = (Obj *)t;
-    memcpy(args + 1, argv, (argc + nkw) * sizeof(Obj *));
+    if (argc + nkw) memcpy(args + 1, argv, (argc + nkw) * sizeof(Obj *));
     Obj *newf = type_lookup(t, N(__new__));
     if (newf && IS(newf, staticmethod)) newf = ((WrapObj *)newf)->f;
     Obj *cls;
@@ -1102,7 +1146,8 @@ Obj *type_call(Type *t, int argc, Obj **argv, Obj *kwnames) {
     }
     if (t->layout != L_INSTANCE) {
         if (t->layout == L_TYPE) return call_metaclass(t, argc, argv, kwnames);
-        return make_builtin_obj(t, argc, argv, kwnames);
+        if (t->builtin) return make_builtin_obj(t, argc, argv, kwnames);
+        return subclass_call(t, argc, argv, kwnames);
     }
     if (t->builtin && t->dict && dict_get(t->dict, intern("__abstract__")))
         return raise(TypeError, "cannot instantiate %s", S(t->name)->s);
@@ -1114,7 +1159,7 @@ Obj *type_call(Type *t, int argc, Obj **argv, Obj *kwnames) {
         int nkw = kwnames ? (int)T(kwnames)->n : 0;
         Obj **args = xmalloc((argc + nkw + 1) * sizeof(Obj *));
         args[0] = (Obj *)t;
-        memcpy(args + 1, argv, (argc + nkw) * sizeof(Obj *));
+        if (argc + nkw) memcpy(args + 1, argv, (argc + nkw) * sizeof(Obj *));
         obj = call(newf, argc + 1, args, kwnames);
         free(args);
         if (!obj) return NULL;
@@ -1150,7 +1195,7 @@ Obj *type_call(Type *t, int argc, Obj **argv, Obj *kwnames) {
         Obj *small[8];
         Obj **args = argc + nkw + 1 <= 8 ? small : xmalloc((argc + nkw + 1) * sizeof(Obj *));
         args[0] = obj;
-        memcpy(args + 1, argv, (argc + nkw) * sizeof(Obj *));
+        if (argc + nkw) memcpy(args + 1, argv, (argc + nkw) * sizeof(Obj *));
         r = call_function(init, argc + 1, args, kwnames, NULL);
         if (args != small) free(args);
     } else if (IS(init, builtin)) {
@@ -1172,7 +1217,7 @@ static Obj *object_init(Obj *self, int argc, Obj **argv, Obj *kw) { return None;
 static Obj *object_new(Obj *self, int argc, Obj **argv, Obj *kw) {
     if (argc < 1 || !is_type(argv[0])) return raise(TypeError, "object.__new__(X): X is not a type object");
     Type *t = TY(argv[0]);
-    if (t->layout != L_INSTANCE) return make_builtin_obj(t, argc - 1, argv + 1, kw);
+    if (t->layout != L_INSTANCE) return t->builtin ? make_builtin_obj(t, argc - 1, argv + 1, kw) : builtin_new(t, argc - 1, argv + 1, kw);
     return new_instance(t);
 }
 

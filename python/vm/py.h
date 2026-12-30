@@ -244,7 +244,15 @@ extern Type *BaseException, *Exception, *StopIteration, *ArithmeticError, *ZeroD
 
 #define TYPE(o) (((Obj *)(o))->type)
 #define LAYOUT(o) (TYPE(o)->layout)
-#define IS(o, t) (TYPE(o) == &t##_type)
+#define IS(o, t) (LAYOUT(o) == t##_type.layout)   // also instances of subclasses
+#define IS_EXACT(o, t) (TYPE(o) == &t##_type)
+// an instance of a user class derived from a built-in type (class D(dict)):
+// the built-in object with a pointer to its attribute dict at its end
+static inline int is_subinst(Obj *o) {
+    Type *t = o->type;
+    return !t->builtin && t->layout != L_INSTANCE && t->layout != L_TYPE;
+}
+static inline Obj **slot_dict(Obj *o) { return (Obj **)((char *)o + o->size - sizeof(Obj *)); }
 static inline int is_int(Obj *o) { return o->type->layout == L_INT || o->type->layout == L_BOOL; }
 static inline int is_str(Obj *o) { return o->type->layout == L_STR; }
 static inline int is_type(Obj *o) { return o->type->layout == L_TYPE; }

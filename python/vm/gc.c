@@ -109,6 +109,7 @@ void mark_frame(Frame *f) {
 
 static void mark_children(Obj *o) {
     mark_obj((Obj *)o->type);
+    if (is_subinst(o)) mark_obj(*slot_dict(o));
     switch (o->type->layout) {
     case L_TYPE: {
         Type *t = (Type *)o;

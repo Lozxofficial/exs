@@ -395,9 +395,11 @@ static Obj *format_str(Obj *v, Spec *sp) {
     return pad(sp, "", "", s->s, len, '<');
 }
 
+Obj *format_builtin(Obj *o, Obj *spec);
+
 Obj *format_obj(Obj *o, Obj *spec) {
     if (!IS(spec, str)) return raise(TypeError, "format spec must be a str");
-    if (LAYOUT(o) == L_INSTANCE) {
+    if (LAYOUT(o) == L_INSTANCE || is_subinst(o)) {
         int found;
         Obj *r = call_special(o, N(__format__), 1, &spec, &found);
         if (found) {
@@ -405,6 +407,10 @@ Obj *format_obj(Obj *o, Obj *spec) {
             return r;
         }
     }
+    return format_builtin(o, spec);
+}
+
+Obj *format_builtin(Obj *o, Obj *spec) {
     if (!S(spec)->len) return str(o);
     Spec sp;
     if (parse_spec(spec, &sp)) return NULL;

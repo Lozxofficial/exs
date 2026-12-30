@@ -1023,9 +1023,12 @@ static Obj *run(Frame *f, int throwing) {
             Obj *qualname = POP();
             Code *code = (Code *)POP();
             Obj *closure = (arg & MF_CLOSURE) ? POP() : NULL;
+            Obj *ann = (arg & MF_ANNOTATIONS) ? POP() : NULL;
             Obj *kwdefaults = (arg & MF_KWDEFAULTS) ? POP() : NULL;
             Obj *defaults = (arg & MF_DEFAULTS) ? POP() : NULL;
-            PUSH(make_function(f, arg, code, qualname, closure, kwdefaults, defaults));
+            Obj *fn = make_function(f, arg, code, qualname, closure, kwdefaults, defaults);
+            F(fn)->annotations = ann;
+            PUSH(fn);
             break;
         }
         case RETURN_VALUE:

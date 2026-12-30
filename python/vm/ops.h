@@ -34,4 +34,4 @@ static inline int op_is_jump(int op) {
 }
 
 // MAKE_FUNCTION's flags
-enum { MF_DEFAULTS = 1, MF_KWDEFAULTS = 2, MF_CLOSURE = 8 };
+enum { MF_DEFAULTS = 1, MF_KWDEFAULTS = 2, MF_ANNOTATIONS = 4, MF_CLOSURE = 8 };

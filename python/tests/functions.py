@@ -94,7 +94,6 @@ def g2():
         print("cleanup")
 for v in g2():
     print(v)
-    break
 x = g2()
 next(x)
 x.close()
