@@ -18,9 +18,7 @@ static const uint8_t broadcast_mac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 uint32_t net_random(void) {
     static uint64_t state;
     if (!state) {
-        uint32_t lo, hi;
-        __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
-        state = ((uint64_t)hi << 32 | lo) ^ (uint64_t)netif.mac[5] << 40 ^ time_now();
+        state = cpu_cycles() ^ (uint64_t)netif.mac[5] << 40 ^ time_now();
     }
     state ^= state << 13;
     state ^= state >> 7;

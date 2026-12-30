@@ -2,6 +2,7 @@
 #include "kernel.h"
 #include "arch.h"
 #include "arch/cpu.h"
+#include "proc/sched.h"
 
 extern void syscall_entry(void);
 
@@ -34,3 +35,27 @@ void cpu_init(void) {
 }
 
 void fpu_init_state(uint8_t *area) { memcpy(area, clean_fpu, sizeof(clean_fpu)); }
+
+void arch_thread_switch(struct thread *prev, struct thread *next) {
+    tss_set_kernel_stack(next->kstack_top);
+    if (next->proc) {
+        wrmsr(MSR_FS_BASE, next->fs_base);
+        wrmsr(MSR_KERNEL_GS_BASE, next->gs_base); // swapped in on the way back to user mode
+    }
+    fpu_save(prev->fpu);
+    fpu_restore(next->fpu);
+}
+
+uint64_t arch_user_tls(void) {
+    struct thread *t = this_cpu()->current;
+    return t->fs_base;
+}
+
+void arch_reset_user_state(struct thread *t) {
+    t->fs_base = 0;
+    wrmsr(MSR_FS_BASE, 0);
+    t->gs_base = 0;
+    wrmsr(MSR_KERNEL_GS_BASE, 0); // the user's GS while we are in the kernel
+    fpu_init_state(t->fpu);
+    fpu_restore(t->fpu);
+}

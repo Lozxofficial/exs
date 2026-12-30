@@ -119,7 +119,7 @@ int pthread_create(pthread_t *out, const pthread_attr_t *attr, void *(*fn)(void 
     t->multiple_threads = 1;
     __self()->multiple_threads = 1;
     __libc_single_threaded = 0;
-    int r = __clone(start_thread, (char *)mem + stack, CLONE_THREAD_FLAGS, t, &t->tid, t, &t->tid);
+    int r = __clone(start_thread, (char *)mem + stack, CLONE_THREAD_FLAGS, t, &t->tid, __thread_pointer(t), &t->tid);
     if (r < 0) {
         munmap(mem, size);
         return -r;

@@ -3,24 +3,13 @@
 #pragma once
 #include "dev/pci.h"
 
-static inline void nic_out8(uint16_t port, uint8_t v) { __asm__ volatile("outb %0, %1" ::"a"(v), "Nd"(port)); }
-static inline void nic_out16(uint16_t port, uint16_t v) { __asm__ volatile("outw %0, %1" ::"a"(v), "Nd"(port)); }
-static inline void nic_out32(uint16_t port, uint32_t v) { __asm__ volatile("outl %0, %1" ::"a"(v), "Nd"(port)); }
-static inline uint8_t nic_in8(uint16_t port) {
-    uint8_t v;
-    __asm__ volatile("inb %1, %0" : "=a"(v) : "Nd"(port));
-    return v;
-}
-static inline uint16_t nic_in16(uint16_t port) {
-    uint16_t v;
-    __asm__ volatile("inw %1, %0" : "=a"(v) : "Nd"(port));
-    return v;
-}
-static inline uint32_t nic_in32(uint16_t port) {
-    uint32_t v;
-    __asm__ volatile("inl %1, %0" : "=a"(v) : "Nd"(port));
-    return v;
-}
+// (arch.h: I/O ports on PCs, the PCI I/O window on ARM)
+static inline void nic_out8(uint16_t port, uint8_t v) { outb(port, v); }
+static inline void nic_out16(uint16_t port, uint16_t v) { outw(port, v); }
+static inline void nic_out32(uint16_t port, uint32_t v) { outl(port, v); }
+static inline uint8_t nic_in8(uint16_t port) { return inb(port); }
+static inline uint16_t nic_in16(uint16_t port) { return inw(port); }
+static inline uint32_t nic_in32(uint16_t port) { return inl(port); }
 
 // The port base of the first I/O-space BAR, 0 if the card has none.
 static inline uint16_t nic_io_bar(struct pci_dev *d) {

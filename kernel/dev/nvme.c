@@ -1,5 +1,6 @@
 // NVMe disk driver: one admin queue pair and one I/O queue pair, polled.
 #include "kernel.h"
+#include "arch.h"
 #include "dev/block.h"
 #include "dev/pci.h"
 #include "lib/errno.h"
@@ -89,7 +90,7 @@ static int submit(struct nvme *n, struct queue *q, struct sqe *cmd, uint32_t *re
             return status ? -EIO : 0;
         }
         if (spins > 200000000) return -EIO;
-        __asm__ volatile("pause");
+        cpu_relax();
     }
 }
 
@@ -145,7 +146,7 @@ static int nvme_flush(struct blockdev *bd, int stop) {
     if (stop != BLOCK_SYNC) {
         wr32(n, REG_CC, (rd32(n, REG_CC) & ~(3u << 14)) | (1u << 14)); // SHN = normal shutdown
         uint64_t s = 0;
-        while (((rd32(n, REG_CSTS) >> 2) & 3) != 2 && s++ < 400000000) __asm__ volatile("pause"); // SHST = complete
+        while (((rd32(n, REG_CSTS) >> 2) & 3) != 2 && s++ < 400000000) cpu_relax(); // SHST = complete
     }
     spin_unlock(&n->lock, f);
     return err;
