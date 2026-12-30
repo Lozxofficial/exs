@@ -20,6 +20,7 @@
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
 #                 JVM and on the JDK, and compare what they print (programs for
 #                 Java 8 to 25; Java8.java is also compiled for every release)
+#   make sable-test run tests/sable/*.sas on sable (packages/sable) on the host, compare with .out files
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
 #   make docker   the package server as a Docker image (Dockerfile); make docker-run starts it
 #   make ARCH=aarch64 ...  the same for 64-bit ARM (build/aarch64): all, run, run-nographic,
@@ -210,7 +211,7 @@ TEST_USB_FLAGS := $(if $(X86),-machine q35,i8042=off -device qemu-xhci,id=xhci -
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline
+.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline as-test
 .SECONDARY:
 
 # (libc/src/*.S are the PC's; libc/src/aarch64 has ARM's, and the math the x87 does on a PC)
@@ -220,7 +221,10 @@ LIBC_SRCS     := $(LIBC_SRCS_$(ARCH))
 LIBC_OBJS     := $(patsubst %,$(BUILD)/%.o,$(basename $(LIBC_SRCS)))
 LIBC          := $(BUILD)/sysroot/lib/libc.a
 CRT0          := $(BUILD)/sysroot/lib/crt0.o
-USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/bin/*.c)) $(BUILD)/rootfs/bin/pkg
+USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/bin/*.c)) $(BUILD)/rootfs/bin/pkg \
+                 $(BUILD)/rootfs/bin/as
+# as, the assembler (user/as): a library the compilers share, and a command
+AS_OBJS       := $(patsubst user/as/%.c,$(BUILD)/user/as/%.o,$(wildcard user/as/*.c))
 PKG_OBJS      := $(patsubst user/pkg/%.c,$(BUILD)/user/pkg/%.o,$(wildcard user/pkg/*.c))
 # everything but pkg's main: what Package Maker shares with it
 PKG_LIB_OBJS  := $(filter-out %/main.o,$(PKG_OBJS))
@@ -349,6 +353,25 @@ $(BUILD)/user/pkg/%.o: user/pkg/%.c user/pkg/pkg.h
 $(BUILD)/rootfs/bin/pkg: $(PKG_OBJS) $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(PKG_OBJS) $(LIBC)
+
+$(BUILD)/user/as/%.o: user/as/%.c user/as/as.h user/as/as_int.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/rootfs/bin/as: $(AS_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(AS_OBJS) $(LIBC)
+
+# The assembler built for the host, and as-test: it must make the same
+# objects as GNU as, from tests/as/*.s and from clang's assembly for every C
+# file in exs (needs GNU as, binutils)
+HOST_AS := $(BUILD)/host/as
+$(HOST_AS): $(wildcard user/as/*.c user/as/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g $(WARN) -o $@ $(wildcard user/as/*.c)
+
+as-test: $(HOST_AS)
+	python3 tools/test_as.py --as $(HOST_AS) --clang
 
 # --- the desktop ---
 
@@ -824,3 +847,13 @@ test-iso: iso $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk
 
 clean:
 	rm -rf $(BUILD)
+
+# sable, the statistical data language (packages/sable): exs programs are static
+# Linux binaries, so the package's own binary runs the test programs on the host
+.PHONY: sable-test
+sable-test: $(BUILD)/pkgbin/sable/src/sable
+	@mkdir -p $(BUILD)/sable-test/lib
+	@for t in tests/sable/*.sas; do \
+		(cd $(BUILD)/sable-test && $(CURDIR)/$(BUILD)/pkgbin/sable/src/sable -q $(CURDIR)/$$t 2>&1) | \
+			diff -u $${t%.sas}.out - || { echo "sable-test: $$t differs"; exit 1; }; \
+	done; echo "sable-test: $(words $(wildcard tests/sable/*.sas)) programs passed"

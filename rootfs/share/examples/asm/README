@@ -1,0 +1,8 @@
+Assembly examples for exs's assembler, as.
+
+  as -x hello.s && ./hello     # AT&T syntax
+  as -x fib.s && ./fib         # Intel syntax (.intel_syntax noprefix)
+
+`as file.s` makes an object file (file.o) for a linker instead. Copy these
+to your home folder first if you want to change them. Opened in the IDE,
+Build (Ctrl+B) assembles the open .s file and Run (F5) runs it.

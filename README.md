@@ -104,6 +104,7 @@ The base system in `/bin` has:
 - **Text:** `head`, `tail`, `tac`, `wc`, `sort`, `uniq`, `tr`, `cut`, `nl`,
   `rev`, `tee`, `diff`, `cmp`, `sha256sum`, `base64`
 - **Editing:** `nano`
+- **Development:** `as` (x86-64 assembler)
 - **Shell helpers:** `echo`, `printf`, `seq`, `yes`, `expr`, `test`,
   `xargs`, `which`, `env`, `sleep`, `clear`, `true`, `false`
 - **System:** `ps`, `kill`, `free`, `uptime`, `uname`, `date`, `hostname`,
@@ -349,6 +350,27 @@ editor: a shell script with `sh`, a `.class`, `.java` (its compiled class) or
 `.jar` with `java`, and a program as it is. exs has no C compiler yet, so C
 code is edited here and built elsewhere.
 
+Assembly files (`.s`, `.S`, `.asm`) are highlighted too, and with no build
+command Build assembles the open file with `as -x` and Run also starts it.
+
+### Assembly: as
+
+`as` is an x86-64 assembler that reads GNU `as` syntax: AT&T by default and
+Intel after `.intel_syntax noprefix`. It writes ELF64 relocatable `.o` files
+that match what GNU `as` makes for the same source, or with `-x` a static
+program that starts at `_start`:
+
+```
+as hello.s                 # hello.o
+as -x hello.s -o hello     # a program
+./hello
+```
+
+exs uses Linux system call numbers, so assembly programs call `syscall`
+directly (`write` is 1, `exit` is 60). Examples are in `/share/examples/asm`.
+
+![The IDE running an assembly program](docs/screenshots/ide-asm.png)
+
 | Keys | |
 |---|---|
 | Ctrl+S, Ctrl+Shift+S | save, save all |
@@ -448,6 +470,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
 | `sql` | a SQL database kept in a file (see below) |
+| `sable` | a statistical data language: runs programs in the SAS language (see below) |
 | `scheme` | Scheme (R7RS-small), compiled to bytecode (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
@@ -601,6 +624,30 @@ blocks, Java 25's compact source files and `IO`, `java.util`, `regex`,
 on methods and fields, no networking, `java.time`, AWT or Swing, and it is
 interpreted, so slower than the JDK.
 
+### Data analysis: `sable`
+
+`pkg install sable` brings an interpreter for programs written in the SAS
+language, written from scratch for exs (`packages/sable/`; not affiliated with
+SAS Institute). The listing goes to stdout and the log to stderr:
+
+```sh
+sable /usr/share/sable/examples/class.sas   # a DATA step, PROC SORT, PRINT, MEANS, FREQ
+sable -q report.sas                         # -q leaves the NOTE: lines out
+echo 'data _null_; x = 6*7; put x=; run;' | sable
+```
+
+It covers DATA steps (DATALINES and INFILE with DLM/DSD, list, column and
+formatted INPUT, SET, MERGE, BY with FIRST./LAST., IF/ELSE, DO loops, SELECT,
+arrays, RETAIN, sum statements, OUTPUT, PUT, KEEP/DROP/RENAME, data set
+options), about 90 functions (SUBSTR, SCAN, CATX, PUT, INPUT, LAG, MDY, INTNX
+and more), formats (w.d, DOLLAR, COMMA, PERCENT, DATE9., MMDDYY10. ...), %LET,
+%MACRO with parameters, CALL SYMPUTX, and PROC PRINT, SORT, MEANS, SUMMARY,
+FREQ (with crosstabs and chi-square), CONTENTS, DATASETS, IMPORT, EXPORT (CSV),
+TRANSPOSE and SQL (joins, GROUP BY, HAVING, ORDER BY, CASE, INTO :macro).
+`LIBNAME name 'dir'` keeps data sets in that folder. Not there yet: %IF/%DO
+inside macros, ODS, graphs, and the statistics procedures such as REG and GLM.
+The IDE runs a `.sas` file with sable.
+
 ### Kotlin apps
 
 Kotlin programs are built with Kotlin/Native for `linux_x64` and linked
@@ -648,7 +695,7 @@ Tests:
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
 | `make test-arm` | the boot test on 64-bit ARM (see below) |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `scheme`, `disk_clone`, `lsblk`, `nano`, `ide`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `scheme`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
@@ -658,8 +705,10 @@ Tests:
 | `make test-native` | a boot without the developer tools, as on a real PC |
 | `make test-config` | the configuration generator, and a boot with a static address |
 | `make test-server` | the package server, without QEMU |
+| `make as-test` | the assembler against GNU `as` on test files and on every C file of exs compiled by clang |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
 | `make win-test` | Windows test programs on a host build of `exwin` |
+| `make sable-test` | the `tests/sable` programs on `sable`, against their expected output |
 | `make scheme-test` | the `scheme` package's checks (tests/scheme), run on the host |
 | `make verify-unit` | host unit tests of libc, pkg and kernel code |
 
@@ -787,6 +836,7 @@ program, and writes `build/verify/report/index.html`.
 | `kernel/net/` | e1000, virtio-net, RTL8139 and RTL8169 drivers, Ethernet, ARP, IPv4, loopback, ICMP and ping sockets, UDP, TCP, DHCP |
 | `libc/` | the C library |
 | `user/bin/` | base commands, one `.c` file each |
+| `user/as/` | the x86-64 assembler `as` |
 | `user/pkg/` | the package manager |
 | `packages/` | packages built into the repository |
 | `ui/` | the exsui toolkit, drawing, the window protocol, fonts |
