@@ -446,6 +446,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `stress` | burn in the hardware: CPU work with known answers, memory patterns, disk reads (read only), an optional scratch-file write test, CPU temperature, and a pass/fail summary |
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
+| `web` | the Web Viewer (`htmlview`) for web pages and HTML files, and `html2text` for the console (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -459,6 +460,25 @@ stress -D nvme0 -w /mnt/nvme0p1               # read one disk, write a scratch f
 ```
 
 ![exfetch in the desktop's terminal](docs/screenshots/exfetch.png)
+
+### Web pages: `web`
+
+The `web` package (`pkg install web`) shows HTML with exs's own engine
+(`web/html`): an HTML5-style parser, CSS styling (the engine in
+`ui/src/css.c`, or a stand-in with the default look until it's there), and a
+layout of blocks, line boxes, lists, tables, floats, flex boxes, positioned
+boxes, pictures and form controls. There is no JavaScript.
+
+- **Web Viewer** (`htmlview [file-or-url]`, in the launcher under Internet)
+  opens files, `file://` and `http://` pages (no https yet: there is no TLS),
+  pictures and text. Links, `#anchors`, Back/Forward (Alt+Left/Right), Reload
+  (F5), the address bar (Ctrl+L) and the page source (Ctrl+U) work.
+- `html2text [-w columns] [file-or-url]` prints a page as text: underlined
+  headings, bullets, tables as columns and numbered links (stdin without a file).
+- `make web-render` builds `build/host/web-render page.html out.ppm [width]`,
+  the same code on the host, for checking layout without booting exs.
+
+![The Web Viewer showing its demo page](docs/screenshots/web-viewer.png)
 
 ### Configuration
 
@@ -579,7 +599,7 @@ Tests:
 | Command | What it tests |
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `disk_clone`, `lsblk`, `nano`, `ide`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `disk_clone`, `lsblk`, `nano`, `ide`, `web`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
@@ -690,6 +710,7 @@ program, and writes `build/verify/report/index.html`.
 | `desktop/apps/` | the built-in apps |
 | `desktop/bin/` | desktop commands (`wallpaper`) |
 | `compat/` | `win/` is exwin, `linux/` is exlinux |
+| `web/` | the HTML parser, layout and painting, the Web Viewer and html2text (`web/html`) |
 | `java/` | the JVM (`vm/`), class library (`lib/`) and tests |
 | `kotlin/` | Kotlin bindings, Gradle plugin and samples |
 | `rootfs/` | files copied into the initrd; `apps/.list` lists the built-in apps |
