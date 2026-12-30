@@ -3442,6 +3442,13 @@ int vm_run_main(VM *vm, Func *main) {
         decref(fr.ret);
     vm->exiting = false;
     run_shutdown(vm);
+    // global variables go away last-defined first, running destructors
+    for (int i = main->nlocals; i-- > 0;) {
+        Value v = locals[i];
+        locals[i] = v_undef();
+        decref(v);
+        if (vm->exception.t != T_UNDEF) report_uncaught(vm);
+    }
     while (vm->nob) {
         OutBuf b = vm->ob[--vm->nob];
         out_write(vm, b.s, b.len);
