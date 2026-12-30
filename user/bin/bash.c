@@ -388,6 +388,7 @@ static void arr_set(Var *v, long idx, const char *val);
 static void assoc_set(Var *v, const char *key, const char *val);
 
 static void var_special_set(const char *name, const char *val);
+static void hash_clear(void);
 
 // Sets a scalar (or element 0 of an indexed array). append is +=.
 static bool var_set_full(const char *name, const char *val, bool append) {
@@ -495,7 +496,7 @@ static bool var_unset(const char *name) {
     } else {
         v->flags &= ~(V_ARRAY | V_ASSOC | V_INTEGER);
     }
-    if (!strcmp(name, "PATH") || !strcmp(name, "IFS")) var_special_set(name, 0);
+    if (!strcmp(name, "PATH")) hash_clear();
     return true;
 }
 
@@ -632,21 +633,23 @@ static void pos_set(char **v, int n) {
 
 // --- special variables
 
-static char *ifs_chars;     // current $IFS (NULL means unset: default)
 static unsigned rand_state; // $RANDOM
 
 static void var_special_set(const char *name, const char *val) {
-    if (!strcmp(name, "IFS")) {
-        free(ifs_chars);
-        ifs_chars = val ? xstrdup(val) : 0;
-    } else if (!strcmp(name, "RANDOM") && val) {
+    if (!strcmp(name, "PATH")) hash_clear();
+    if (!strcmp(name, "RANDOM") && val) {
         rand_state = (unsigned)atol(val);
     } else if (!strcmp(name, "SECONDS") && val) {
         start_time = time(0) - atol(val);
     }
 }
 
-static const char *ifs(void) { return ifs_chars ? ifs_chars : " \t\n"; }
+static const char *var_get(const char *name);
+// $IFS, looked up each time: a temporary IFS=... must not stick.
+static const char *ifs(void) {
+    const char *v = var_get("IFS");
+    return v ? v : " \t\n";
+}
 
 // Returns a scalar value, or NULL when unset. buf holds dynamic values.
 static const char *var_get_buf(const char *name, char *buf, size_t size) {
@@ -1575,6 +1578,22 @@ static char *read_word(Parser *p) {
                 continue;
             }
             break;
+        }
+        if (c == '[' && i > start && name_len(p->s + start) == i - start) {
+            // name[subscript]= may have blanks in the subscript
+            int j = i, depth = 0;
+            for (; p->s[j] && p->s[j] != '\n'; j++) {
+                if (p->s[j] == '[') depth++;
+                else if (p->s[j] == ']' && --depth == 0) break;
+                else if (p->s[j] == '\\' && p->s[j + 1]) j++;
+                else if (p->s[j] == '\'' || p->s[j] == '"') {
+                    j = p->s[j] == '"' ? skip_dq(p, j) - 1 : skip_sq(p, j) - 1;
+                } else if (p->s[j] == '$') j = skip_dollar(p, j, false) - 1;
+            }
+            if (p->s[j] == ']' && (p->s[j + 1] == '=' || (p->s[j + 1] == '+' && p->s[j + 2] == '='))) {
+                i = j + 1;
+                continue;
+            }
         }
         if (c == '\\') {
             if (!p->s[i + 1]) {
@@ -3286,7 +3305,7 @@ static bool param_get(const char *name, const char *sub, PVal *pv) {
         return true;
     }
     if (var && (var->flags & V_ASSOC)) {
-        char *key = expand_str_ctx(sub, strlen(sub), CX_DQ);
+        char *key = expand_str_ctx(sub, strlen(sub), CX_NOTILDE);
         if (!key) return false;
         const char *v = assoc_get(var, key);
         free(key);
@@ -3330,8 +3349,8 @@ static bool param_get(const char *name, const char *sub, PVal *pv) {
 }
 
 static char join_char(void) {
-    const char *s = ifs();
-    if (!ifs_chars) return ' ';
+    const char *s = var_get("IFS");
+    if (!s) return ' ';
     return s[0];
 }
 
@@ -3455,7 +3474,8 @@ static char *case_convert(const char *v, const char *pat, bool upper, bool all) 
 // glob characters so that they match literally.
 static char *expand_operand(const char *w, int len, int ctx, bool pattern) {
     XB x = {0};
-    int sub = (ctx & CX_DQ) ? (CX_DQ | CX_NOTILDE | CX_INBRACE) : 0;
+    // a pattern inside "${v#pat}" is still a pattern; other operands keep the quotes
+    int sub = (ctx & CX_DQ) && !pattern ? (CX_DQ | CX_NOTILDE | CX_INBRACE) : 0;
     if (!expand_raw(&x, w, len, sub)) {
         xb_free(&x);
         return 0;
@@ -3880,7 +3900,17 @@ static bool expand_brace(XB *x, const char *c, int len, int ctx) {
             char *r = 0;
             const char *v = pv.vals.v[j];
             switch (o1) {
-            case 'Q': r = quote_value(v); break;
+            case 'Q': {
+                Str b = {0};
+                sb_putc(&b, '\'');
+                for (const char *q = v; *q; q++) {
+                    if (*q == '\'') sb_puts(&b, "'\\''");
+                    else sb_putc(&b, *q);
+                }
+                sb_putc(&b, '\'');
+                r = sb_take(&b);
+                break;
+            }
             case 'U': r = case_convert(v, "", true, true); break;
             case 'L': r = case_convert(v, "", false, true); break;
             case 'u': r = case_convert(v, "", true, false); break;
@@ -4227,7 +4257,7 @@ static void finish_fields(XB *x, bool split, bool glob, List *out) {
                     have = true;
                     FINISH();
                 }
-                just_ended = true;
+                just_ended = false;
                 // skip IFS whitespace after it
                 while (k + 1 < x->n && (x->f[k + 1] & F_SPLIT) && strchr(" \t\n", x->s[k + 1]) &&
                        strchr(sep, x->s[k + 1]))
@@ -4903,6 +4933,8 @@ static void split_array_literal(const char *inner, List *out) {
 
 // Performs one assignment word (name=value, name+=value, name[i]=value,
 // name=(...)). flags: attributes to add (declare); local: in this scope.
+static bool assign_literal; // do_assign: the value is already expanded
+
 static bool do_assign(const char *word, int flags, bool local) {
     int k = name_len(word);
     char name[256];
@@ -4965,7 +4997,7 @@ static bool do_assign(const char *word, int flags, bool local) {
                     char *ks = xstrndup(w + 1, q - w - 1);
                     bool app2 = q[1] == '+';
                     const char *vs = q + (app2 ? 3 : 2);
-                    char *key = expand_str_ctx(ks, strlen(ks), CX_DQ);
+                    char *key = expand_str_ctx(ks, strlen(ks), CX_NOTILDE);
                     char *val = expand_str_ctx(vs, strlen(vs), CX_ASSIGN);
                     free(ks);
                     if (key && val) {
@@ -5025,7 +5057,7 @@ static bool do_assign(const char *word, int flags, bool local) {
         if (flags & V_READONLY) v->flags |= V_READONLY;
         return !exp_error;
     }
-    char *val = expand_str_ctx(p, vl, CX_ASSIGN);
+    char *val = assign_literal ? xstrdup(p) : expand_str_ctx(p, vl, CX_ASSIGN);
     if (!val) {
         free(sub);
         return false;
@@ -5033,7 +5065,7 @@ static bool do_assign(const char *word, int flags, bool local) {
     bool ok = true;
     if (sub) {
         if (v->flags & V_ASSOC) {
-            char *key = expand_str_ctx(sub, strlen(sub), CX_DQ);
+            char *key = expand_str_ctx(sub, strlen(sub), CX_NOTILDE);
             if (append && assoc_get(v, key)) {
                 Str b = {0};
                 sb_puts(&b, assoc_get(v, key));
@@ -5293,12 +5325,17 @@ static int run(Node *n) {
     }
     int st = 0;
     switch (n->type) {
-    case N_SIMPLE:
+    case N_SIMPLE: {
         st = run_simple(n, false);
         last_status = st;
+        char tmp[16];
+        snprintf(tmp, sizeof(tmp), "%d", st);
+        char *one = tmp;
+        arr_assign_list("PIPESTATUS", &one, 1);
         if (st) run_err_trap(st);
         check_errexit(st);
         break;
+    }
     case N_PIPE:
         st = run_pipeline(n);
         last_status = st;
@@ -5506,12 +5543,50 @@ static int run_builtin_with(const Builtin *b, List *argv) {
     return st;
 }
 
+// Words of a command. The assignment arguments of declare, local, export,
+// readonly and typeset are not split or globbed; array values stay raw
+// (marked with \x01) for do_assign to expand.
+static bool expand_command_words(Node *n, List *argv) {
+    static const char *decl[] = {"declare", "local", "export", "readonly", "typeset", 0};
+    bool is_decl = false;
+    if (n->words.n > 1)
+        for (int k = 0; decl[k]; k++)
+            if (!strcmp(n->words.v[0], decl[k])) is_decl = true;
+    if (!is_decl) return expand_words(n->words.v, n->words.n, argv);
+    list_add(argv, xstrdup(n->words.v[0]));
+    for (int k = 1; k < n->words.n; k++) {
+        const char *w = n->words.v[k];
+        if (!is_assignment_word(w)) {
+            if (!expand_words((char **)&n->words.v[k], 1, argv)) return false;
+            continue;
+        }
+        const char *eq = strchr(w, '=');
+        const char *val = eq + 1;
+        size_t vl = strlen(val);
+        if (vl >= 2 && val[0] == '(' && val[vl - 1] == ')') {
+            Str b = {0};
+            sb_putc(&b, '\x01');
+            sb_puts(&b, w);
+            list_add(argv, sb_take(&b));
+            continue;
+        }
+        char *e = expand_str_ctx(val, vl, CX_ASSIGN);
+        if (!e) return false;
+        Str b = {0};
+        sb_putn(&b, w, eq + 1 - w);
+        sb_puts(&b, e);
+        free(e);
+        list_add(argv, sb_take(&b));
+    }
+    return true;
+}
+
 // in_child: this is a forked child that may exec directly.
 static int run_simple(Node *n, bool in_child) {
     lineno = n->line;
     exp_error = exp_fatal = false;
     List argv = {0};
-    if (!expand_words(n->words.v, n->words.n, &argv) || exp_error) {
+    if (!expand_command_words(n, &argv) || exp_error) {
         list_free(&argv);
         if (exp_fatal && !interactive) do_exit(1);
         exp_error = exp_fatal = false;
@@ -5615,10 +5690,6 @@ static int run_simple(Node *n, bool in_child) {
     st = wait_status(pid);
     if (interactive) signal(SIGINT, SIG_IGN);
     if (st > 128 && st - 128 == SIGINT && interactive) fputc('\n', stderr);
-    char tmp[16];
-    snprintf(tmp, sizeof(tmp), "%d", st);
-    char *one = tmp;
-    arr_assign_list("PIPESTATUS", &one, 1);
     list_free(&argv);
     return st;
 }
@@ -6004,7 +6075,7 @@ static bool assign_ref(const char *ref, const char *val) {
         return false;
     }
     if (v->flags & V_ASSOC) {
-        char *k = expand_str_ctx(sub, strlen(sub), CX_DQ);
+        char *k = expand_str_ctx(sub, strlen(sub), CX_NOTILDE);
         assoc_set(v, k ? k : "", val);
         free(k);
     } else {
@@ -6110,7 +6181,7 @@ static int bi_printf(int argc, char **argv) {
                 } else
                     while (isdigit((unsigned char)*p) && sl < 50) spec[sl++] = *p++;
             }
-            while (*p == 'l' || *p == 'h' || *p == 'L' || *p == 'q' || *p == 'j' || *p == 'z' || *p == 't') p++;
+            while (*p == 'l' || *p == 'h' || *p == 'L' || *p == 'j' || *p == 'z' || *p == 't') p++;
             char conv = *p;
             const char *arg = ai < nargs ? args[ai] : 0;
             if (conv == '(') {
@@ -6652,10 +6723,10 @@ static int declare_common(int argc, char **argv, int set_flags, bool force_local
             } else print_decl(v);
             continue;
         }
-        int nl = name_len(a);
+        int nl = name_len(a + (a[0] == '\x01'));
         char name[256];
-        snprintf(name, sizeof(name), "%.*s", nl, a);
-        const char *rest = a + nl;
+        snprintf(name, sizeof(name), "%.*s", nl, a + (a[0] == '\x01'));
+        const char *rest = a + (a[0] == '\x01') + nl;
         if (!nl || (*rest && *rest != '=' && *rest != '[' && strncmp(rest, "+=", 2))) {
             bi_err(argv[0], "`%s': not a valid identifier", a);
             st = 1;
@@ -6696,7 +6767,11 @@ static int declare_common(int argc, char **argv, int set_flags, bool force_local
         if (add & V_UPPER) v->flags &= ~V_LOWER;
         v->flags &= ~(del & ~(V_ARRAY | V_ASSOC));
         if (*rest) {
+            bool raw = a[0] == '\x01';
+            if (raw) a++;
+            assign_literal = !raw;
             if (!do_assign(a, 0, local)) st = 1;
+            assign_literal = false;
             // do_assign looks the name up again: make sure it hit this one
         } else if (local && is_name(name) && !v->val && !(v->flags & (V_ARRAY | V_ASSOC)) && 0) {
         }
@@ -6763,7 +6838,7 @@ static int bi_unset(int argc, char **argv) {
                     st = 1;
                 } else if (!strcmp(sub, "@") || !strcmp(sub, "*")) var_unset(name);
                 else if (v->flags & V_ASSOC) {
-                    char *k = expand_str_ctx(sub, strlen(sub), CX_DQ);
+                    char *k = expand_str_ctx(sub, strlen(sub), CX_NOTILDE);
                     assoc_unset(v, k ? k : "");
                     free(k);
                 } else {
