@@ -193,7 +193,7 @@ void hashmap_delete2(HashMap *map, const char *key, int keylen) {
 
 // --- the driver ---
 
-static StringArray opt_D, opt_U, opt_l, opt_L, inputs;
+static StringArray opt_D, opt_U, opt_L, inputs;
 static char *opt_o;
 static bool opt_c, opt_S, opt_E, opt_v, opt_nostdlib, opt_nostdinc;
 static char *opt_x;
@@ -428,6 +428,10 @@ int main(int argc, char **argv) {
         if (!strncmp(in, "-l", 2)) {
             if (!link) continue;
             char *lib = find_lib(in + 2);
+            // the math, thread and dl functions are all in libc
+            if (!lib && (!strcmp(in + 2, "m") || !strcmp(in + 2, "c") || !strcmp(in + 2, "pthread") ||
+                         !strcmp(in + 2, "dl") || !strcmp(in + 2, "rt")))
+                continue;
             if (!lib) error("cannot find -l%s", in + 2);
             add_archive(ld, lib);
             continue;
