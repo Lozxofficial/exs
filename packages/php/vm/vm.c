@@ -108,7 +108,7 @@ void php_fatal(VM *vm, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
-    out_printf(vm, "PHP Fatal error:  %s in %s on line %d\n", msg, cur_file(vm), cur_line(vm));
+    out_printf(vm, "\nFatal error: %s in %s on line %d\n", msg, cur_file(vm), cur_line(vm));
     out_flush(vm);
     exit(255);
 }
@@ -328,6 +328,104 @@ bool class_init(VM *vm, Class *c) {
     return true;
 }
 
+// --- stack traces -------------------------------------------------------------------------------
+
+static void trace_arg(Buf *b, Value v) {
+    v = deref(v);
+    switch (v.t) {
+    case T_UNDEF:
+    case T_NULL: buf_puts(b, "NULL"); break;
+    case T_BOOL: buf_puts(b, v.b ? "true" : "false"); break;
+    case T_INT: buf_printf(b, "%lld", (long long)v.i); break;
+    case T_FLOAT: {
+        size_t at = b->len;
+        fmt_double(b, v.d, -1);
+        if (!memchr(b->s + at, '.', b->len - at) && !memchr(b->s + at, 'E', b->len - at) && isfinite(v.d)) buf_puts(b, ".0");
+        break;
+    }
+    case T_STR:
+        buf_putc(b, '\'');
+        buf_put(b, v.s->data, v.s->len > 15 ? 15 : v.s->len);
+        buf_puts(b, v.s->len > 15 ? "...'" : "'");
+        break;
+    case T_ARR: buf_puts(b, "Array"); break;
+    case T_OBJ: buf_printf(b, "Object(%s)", v.o->cls->name->data); break;
+    case T_RES: buf_printf(b, "Resource id #%d", v.res->id); break;
+    default: buf_puts(b, "NULL");
+    }
+}
+
+// the call stack as getTraceAsString() shows it
+static Str *build_trace(VM *vm) {
+    Buf b = {0};
+    int n = 0;
+    for (Frame *f = vm->frame; f && f != vm->main_frame; f = f->prev) {
+        Frame *caller = f->prev;
+        while (caller && caller->fn->native && caller != vm->main_frame) {
+            // called back from a built-in function
+            break;
+        }
+        buf_printf(&b, "#%d ", n++);
+        if (!caller || caller->fn->native) buf_puts(&b, "[internal function]: ");
+        else {
+            int line = caller->fn->lines && caller->pc >= 0 && caller->pc < caller->fn->ncode ? caller->fn->lines[caller->pc] : 0;
+            buf_printf(&b, "%s(%d): ", caller->fn->file ? caller->fn->file : vm->script, line);
+        }
+        Func *fn = f->fn;
+        if (!strcmp(fn->name->data, "{main}")) {
+            buf_puts(&b, "include()\n");
+            continue;
+        }
+        if ((fn->flags & F_CLOSURE) && fn->scope)
+            buf_printf(&b, "%s%s{closure}", fn->scope->name->data, f->this_v.t == T_OBJ ? "->" : "::");
+        else if (fn->flags & F_CLOSURE) buf_puts(&b, "{closure}");
+        else if (fn->scope) buf_printf(&b, "%s%s%s", fn->scope->name->data, (fn->flags & F_STATIC) ? "::" : "->", fn->name->data);
+        else buf_puts(&b, fn->name->data);
+        buf_putc(&b, '(');
+        int shown = 0;
+        if (fn->native) {
+            for (int i = 0; i < f->argc; i++, shown++) {
+                if (shown) buf_puts(&b, ", ");
+                trace_arg(&b, f->locals[i]);
+            }
+        } else {
+            int np = fn->nparams - ((fn->flags & F_VARIADIC) ? 1 : 0);
+            for (int i = 0; i < f->argc && i < np; i++, shown++) {
+                if (shown) buf_puts(&b, ", ");
+                trace_arg(&b, f->locals[i]);
+            }
+            for (int i = 0; i < f->nextra; i++, shown++) {
+                if (shown) buf_puts(&b, ", ");
+                trace_arg(&b, f->extra[i]);
+            }
+            if ((fn->flags & F_VARIADIC) && f->locals[fn->nparams - 1].t == T_ARR) {
+                Arr *rest = f->locals[fn->nparams - 1].a;
+                ARR_FOREACH(rest, i, bk) {
+                    if (shown++) buf_puts(&b, ", ");
+                    trace_arg(&b, bk->v);
+                }
+            }
+        }
+        buf_puts(&b, ")\n");
+    }
+    buf_printf(&b, "#%d {main}", n);
+    return buf_str(&b);
+}
+
+void throwable_free(Obj *o) {
+    if (o->native) decref(v_str((Str *)o->native));
+    o->native = NULL;
+}
+
+Str *throwable_trace(Obj *o) {
+    if (o->native) {
+        ((Str *)o->native)->rc++;
+        return o->native;
+    }
+    return str_c("#0 {main}");
+}
+
+
 static uint32_t obj_id_new(VM *vm) {
     if (vm->nfree_ids) return vm->free_ids[--vm->nfree_ids];
     return ++vm->next_obj_id;
@@ -348,6 +446,7 @@ Obj *obj_new(VM *vm, Class *c) {
         o->props = n;
         arr_set_cs(n, "file", v_str(str_c(cur_file(vm))));
         arr_set_cs(n, "line", v_int(cur_line(vm)));
+        if (!o->native) o->native = build_trace(vm);
     }
     return o;
 }
@@ -3290,8 +3389,10 @@ void report_uncaught(VM *vm) {
     Str *ms = msg ? to_str(*msg) : str_c("");
     Str *fs = file ? to_str(*file) : str_c(vm->script);
     int64_t ln = line ? to_int(*line) : 0;
-    out_printf(vm, "PHP Fatal error:  Uncaught %s: %s in %s:%lld\nStack trace:\n#0 {main}\n  thrown in %s on line %lld\n",
-               o->cls->name->data, ms->data, fs->data, (long long)ln, fs->data, (long long)ln);
+    Str *tr = throwable_trace(o);
+    out_printf(vm, "\nFatal error: Uncaught %s: %s in %s:%lld\nStack trace:\n%s\n  thrown in %s on line %lld\n",
+               o->cls->name->data, ms->data, fs->data, (long long)ln, tr->data, fs->data, (long long)ln);
+    decref(v_str(tr));
     decref(v_str(ms));
     decref(v_str(fs));
     decref(e);

@@ -91,7 +91,8 @@ static int run_php(int argc, char **argv) {
             printf("Could not open input file: %s\n", file);
             return 1;
         }
-        name = strcmp(file, "-") ? file : "Standard input code";
+        static char full[4096];
+        name = strcmp(file, "-") ? (realpath(file, full) ? full : file) : "Standard input code";
     }
     VM *vm = vm_new();
     load_prelude(vm);

@@ -26,7 +26,7 @@ __attribute__((noreturn)) static void perr(Parser *P, const char *fmt, ...) {
     char msg[200];
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
-    snprintf(P->err, sizeof(P->err), "PHP Parse error:  %s in %s on line %d", msg, P->file,
+    snprintf(P->err, sizeof(P->err), "\nParse error: %s in %s on line %d", msg, P->file,
              P->t[P->pos < P->n ? P->pos : P->n - 1].line);
     longjmp(P->jb, 1);
 }
@@ -199,7 +199,7 @@ static Node *parse_sub_expr(Parser *P, const char *src, size_t n, int line) {
     L.line = line;
     L.in_php = true;
     if (!lex_all(&L)) {
-        snprintf(P->err, sizeof(P->err), "PHP Parse error:  %s in %s on line %d", L.err, P->file, line);
+        snprintf(P->err, sizeof(P->err), "\nParse error: %s in %s on line %d", L.err, P->file, line);
         longjmp(P->jb, 1);
     }
     Parser S = *P;
@@ -212,7 +212,7 @@ static Node *parse_sub_expr(Parser *P, const char *src, size_t n, int line) {
     }
     Node *e = parse_expr(&S);
     if (S.t[S.pos].t != TK_EOF) {
-        snprintf(P->err, sizeof(P->err), "PHP Parse error:  syntax error in string interpolation in %s on line %d",
+        snprintf(P->err, sizeof(P->err), "\nParse error: syntax error in string interpolation in %s on line %d",
                  P->file, line);
         longjmp(P->jb, 1);
     }
@@ -1671,7 +1671,7 @@ Node *parse_program(const char *src, size_t len, const char *file, char **err) {
     }
     if (!lex_all(&L)) {
         char *m = xmalloc(400);
-        snprintf(m, 400, "PHP Parse error:  %s in %s", L.err, file);
+        snprintf(m, 400, "\nParse error: %s in %s", L.err, file);
         *err = m;
         return NULL;
     }

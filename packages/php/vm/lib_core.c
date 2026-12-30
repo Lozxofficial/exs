@@ -758,11 +758,7 @@ NATIVE(f_trigger_error) {
     Str *m = arg_str(vm, argc, argv, 0);
     int64_t level = arg_int(argc, argv, 1, 1024);
     if (level == 256) {
-        out_printf(vm, "PHP Fatal error:  %s", m->data);
-        decref(v_str(m));
-        vm->exiting = true;
-        throw_error(vm, "Exception", "exit");
-        return v_null();
+        php_fatal(vm, "%s", m->data);
     }
     if (level == 512) php_warning(vm, "%s", m->data);
     else if (level == 8192 || level == 16384) php_deprecated(vm, "%s", m->data);
@@ -775,6 +771,13 @@ NATIVE(f_error_log) {
     fprintf(stderr, "%s\n", m->data);
     decref(v_str(m));
     return v_bool(true);
+}
+Str *throwable_trace(Obj *o);
+void throwable_free(Obj *o);
+NATIVE(f_exs_trace) {
+    Value v = ARG(0);
+    if (v.t != T_OBJ) return v_strc("#0 {main}");
+    return v_str(throwable_trace(v.o));
 }
 NATIVE(f_assert) { return v_bool(true); }
 NATIVE(f_memory_get_usage) { return v_int(2 * 1024 * 1024); }
@@ -886,8 +889,8 @@ static const char *prelude =
     "  public function getFile(): string { return $this->file; }\n"
     "  public function getLine(): int { return $this->line; }\n"
     "  public function getTrace(): array { return []; }\n"
-    "  public function getTraceAsString(): string { return '#0 {main}'; }\n"
-    "  public function __toString(): string { return get_class($this) . ': ' . $this->message . ' in ' . $this->file . ':' . $this->line . \"\\nStack trace:\\n#0 {main}\"; }\n"
+    "  public function getTraceAsString(): string { return __exs_trace($this); }\n"
+    "  public function __toString(): string { return get_class($this) . ': ' . $this->message . ' in ' . $this->file . ':' . $this->line . \"\\nStack trace:\\n\" . __exs_trace($this); }\n"
     "}\n"
     "class Error implements Throwable {\n"
     "  protected $message = ''; protected $code = 0; protected string $file = ''; protected int $line = 0; protected ?Throwable $previous = null;\n"
@@ -898,8 +901,8 @@ static const char *prelude =
     "  public function getFile(): string { return $this->file; }\n"
     "  public function getLine(): int { return $this->line; }\n"
     "  public function getTrace(): array { return []; }\n"
-    "  public function getTraceAsString(): string { return '#0 {main}'; }\n"
-    "  public function __toString(): string { return get_class($this) . ': ' . $this->message . ' in ' . $this->file . ':' . $this->line . \"\\nStack trace:\\n#0 {main}\"; }\n"
+    "  public function getTraceAsString(): string { return __exs_trace($this); }\n"
+    "  public function __toString(): string { return get_class($this) . ': ' . $this->message . ' in ' . $this->file . ':' . $this->line . \"\\nStack trace:\\n\" . __exs_trace($this); }\n"
     "}\n"
     "class ErrorException extends Exception {}\n"
     "class TypeError extends Error {}\n"
@@ -1055,7 +1058,7 @@ static const NativeDef core_defs[] = {
     {"restore_exception_handler", f_restore_error_handler}, {"error_reporting", f_error_reporting},
     {"ini_set", f_ini_set}, {"ini_get", f_ini_get}, {"set_time_limit", f_set_time_limit},
     {"trigger_error", f_trigger_error}, {"user_error", f_trigger_error}, {"error_log", f_error_log},
-    {"assert", f_assert}, {"memory_get_usage", f_memory_get_usage}, {"memory_get_peak_usage", f_memory_get_usage},
+    {"assert", f_assert}, {"__exs_trace", f_exs_trace}, {"memory_get_usage", f_memory_get_usage}, {"memory_get_peak_usage", f_memory_get_usage},
     {"gc_collect_cycles", f_gc_collect_cycles}, {"php_sapi_name", f_php_sapi_name}, {"phpversion", f_phpversion},
     {"php_uname", f_php_uname}, {"getenv", f_getenv}, {"putenv", f_putenv}, {"version_compare", f_version_compare},
     {"usleep", f_usleep}, {"sleep", f_sleep}, {"debug_print_backtrace", f_debug_print_backtrace},
@@ -1174,6 +1177,7 @@ void load_prelude(VM *vm) {
     g->free_native = gen_free;
     Class *ex = class_findc(vm, "Exception"), *er = class_findc(vm, "Error");
     ex->is_throwable = er->is_throwable = true;
+    ex->free_native = er->free_native = throwable_free;
     // throwable flags are inherited at link time: link the built-in subclasses now
     ARR_FOREACH(vm->classes, i, bk) class_init(vm, bk->v.p);
 }

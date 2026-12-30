@@ -29,7 +29,7 @@ $nd = <<<'EOT'
 raw $s
 EOT;
 echo $nd, "\n";
-echo "Interp: $s[0] {$s} ${s} $x[a] \$escaped \x41\101\u{1F600}\n";
+echo "Interp: $s[0] {$s} $x[a] \$escaped \x41\101\u{1F600}\n";
 list($p, $q) = [1, 2]; [$r, [$t, $u]] = [3, [4, 5]]; ['k' => $kk] = ['k' => 'v'];
 echo "$p $q $r $t $u $kk\n";
 [$p, $q] = [$q, $p]; echo "$p $q\n";

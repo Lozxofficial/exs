@@ -60,7 +60,7 @@ __attribute__((noreturn)) static void cerr(Comp *C, const char *fmt, ...) {
     Comp *root = C;
     while (root->parent) root = root->parent;
     char *m = xmalloc(400);
-    snprintf(m, 400, "PHP Fatal error:  %s in %s on line %d", msg, C->file, C->line);
+    snprintf(m, 400, "\nFatal error: %s in %s on line %d", msg, C->file, C->line);
     *root->jb[0] = *root->jb[0];
     root->err = m;
     longjmp(*root->jb, 1);
@@ -518,10 +518,17 @@ static void c_call(Comp *C, Node *n) {
         bool rest = false;
         Str *l = str_lower(name);
         Value *fv = arr_get_str(C->vm->functions, l);
-        if (fv) {
+        if (fv && ((Func *)fv->p)->native) {
             Func *f = fv->p;
             mask = f->byref_mask;
             rest = f->byref_rest;
+        } else if (fv) {
+            Func *f = fv->p;
+            for (int i = 0; i < f->nparams && i < 32; i++)
+                if (f->params[i].byref) {
+                    mask |= 1u << i;
+                    if (f->params[i].variadic) rest = true;
+                }
         } else if (g_func_decls && (fv = arr_get_str(g_func_decls, l))) {
             mask = decl_mask(fv->p, &rest);
         }
