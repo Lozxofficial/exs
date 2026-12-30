@@ -328,7 +328,7 @@ Mono text.
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
 in tabs with syntax highlighting for C, Java, JavaScript, Kotlin, Python, shell, XML,
-Makefiles, Markdown, JSON and config files, line numbers, bracket matching,
+Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
 
@@ -446,6 +446,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `stress` | burn in the hardware: CPU work with known answers, memory patterns, disk reads (read only), an optional scratch-file write test, CPU temperature, and a pass/fail summary |
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
+| `sql` | a SQL database kept in a file (see below) |
 | `js` | a JavaScript engine that runs Node-style programs (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
@@ -460,6 +461,42 @@ stress -D nvme0 -w /mnt/nvme0p1               # read one disk, write a scratch f
 ```
 
 ![exfetch in the desktop's terminal](docs/screenshots/exfetch.png)
+
+### SQL: `sql`
+
+`sql` (the `sql` package) is a SQL database written for exs. A database is
+one file: `sql shop.db` opens it (and makes it on the first change), and
+every statement that changes something is written back before the next one
+runs, so nothing is lost if the machine stops. Without a file, or with
+`:memory:`, the database only lives while `sql` runs.
+
+```sh
+sql shop.db                                   # type statements at the sql> prompt
+sql shop.db 'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, price REAL)'
+sql shop.db "INSERT INTO items (name, price) VALUES ('apple', 0.5), ('fig', 2)"
+sql -header shop.db 'SELECT name, price FROM items ORDER BY price DESC'
+sql shop.db < script.sql                      # run a file of statements
+```
+
+It speaks a large part of SQLite's SQL: `CREATE`/`DROP TABLE` and `INDEX`,
+`ALTER TABLE` (rename, add and drop columns), `INSERT` (also `OR REPLACE`,
+`OR IGNORE` and `INSERT ... SELECT`), `UPDATE`, `DELETE`, and `SELECT` with
+inner and left joins, subqueries (also correlated ones and `EXISTS`), `GROUP
+BY`/`HAVING`, `count`/`sum`/`avg`/`min`/`max`/`group_concat`, `DISTINCT`,
+`UNION`/`INTERSECT`/`EXCEPT`, `ORDER BY`, `LIMIT` and `OFFSET`. Values are
+NULL, integers, reals and text, with SQLite's column affinity; `PRIMARY KEY`,
+`UNIQUE`, `NOT NULL`, `DEFAULT` and `CHECK` are kept; `BEGIN`, `COMMIT` and
+`ROLLBACK` group changes. There are about 45 functions (text, math, `printf`,
+`date`/`datetime`/`strftime`).
+
+Each statement is compiled before it runs: expressions become bytecode for a
+small stack machine, and `EXPLAIN` shows the plan and the bytecode instead of
+running it. At the prompt, `.tables`, `.schema`, `.dump`, `.mode
+list|table|csv|line`, `.headers on`, `.open FILE` and `.read FILE` work as in
+`sqlite3`. In the IDE, Run (F5) on a `.sql` file runs it and shows the result
+as tables.
+
+![sql at its prompt on the text console](docs/screenshots/sql.png)
 
 ### Configuration
 
@@ -605,7 +642,7 @@ Tests:
 | Command | What it tests |
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `disk_clone`, `lsblk`, `nano`, `ide`, `js`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `js`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
