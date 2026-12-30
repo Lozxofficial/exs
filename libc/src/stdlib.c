@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "xfloat.h"
 
 extern const char *__progname;
 
@@ -80,8 +81,8 @@ long atol(const char *s) { return strtol(s, 0, 10); }
 long long atoll(const char *s) { return strtoll(s, 0, 10); }
 
 // Decimal (and inf/nan) to floating point, through long double so typical
-// inputs round correctly.
-long double strtold(const char *s, char **end) {
+// inputs round correctly (on ARM through double: see xfloat.h).
+xfloat __strtox(const char *s, char **end) {
     const char *p = s;
     while (isspace((unsigned char)*p)) p++;
     int neg = 0;
@@ -89,11 +90,11 @@ long double strtold(const char *s, char **end) {
     if (!strncasecmp(p, "inf", 3)) {
         p += strncasecmp(p, "infinity", 8) ? 3 : 8;
         if (end) *end = (char *)p;
-        return neg ? -__builtin_infl() : __builtin_infl();
+        return neg ? -XF_INF : XF_INF;
     }
     if (!strncasecmp(p, "nan", 3)) {
         if (end) *end = (char *)p + 3;
-        return __builtin_nanl("");
+        return XF_NAN;
     }
     unsigned long long mant = 0;
     int exp10 = 0, digits = 0, any = 0;
@@ -124,30 +125,32 @@ long double strtold(const char *s, char **end) {
         }
     }
     if (end) *end = (char *)p;
-    long double v = mant, scale = 1, base = 10;
+    xfloat v = mant, scale = 1, base = 10;
     int e = exp10 < 0 ? -exp10 : exp10;
     for (; e; e >>= 1, base *= base)
         if (e & 1) scale *= base;
     v = exp10 < 0 ? v / scale : v * scale;
-    if (v == __builtin_infl() || (v == 0 && mant)) errno = ERANGE;
+    if (v == XF_INF || (v == 0 && mant)) errno = ERANGE;
     return neg ? -v : v;
 }
 
+long double strtold(const char *s, char **end) { return __strtox(s, end); }
+
 // Out of range for the narrower type (but not for long double): ERANGE too.
-static void narrow_range(long double v, long double n) {
-    if ((n == __builtin_infl() || n == -__builtin_infl()) && v == v && v != n) errno = ERANGE;
+static void narrow_range(xfloat v, xfloat n) {
+    if ((n == XF_INF || n == -XF_INF) && v == v && v != n) errno = ERANGE;
     else if (n == 0 && v != 0) errno = ERANGE;
 }
 
 double strtod(const char *s, char **end) {
-    long double v = strtold(s, end);
+    xfloat v = __strtox(s, end);
     double d = (double)v;
     narrow_range(v, d);
     return d;
 }
 
 float strtof(const char *s, char **end) {
-    long double v = strtold(s, end);
+    xfloat v = __strtox(s, end);
     float f = (float)v;
     narrow_range(v, f);
     return f;
