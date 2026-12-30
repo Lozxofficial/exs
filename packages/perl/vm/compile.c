@@ -19,7 +19,7 @@ enum {
     OP_MATCHVAR, OP_PRINT, OP_SORT, OP_READLINE, OP_FH, OP_DEFINED_SUB, OP_EXISTS, OP_DELETE, OP_UNDEF_X,
     OP_RANGE, OP_LIST_REPEAT, OP_FILETEST, OP_BACKTICK, OP_BAREWORD, OP_BINDSUB, OP_GLOB_ASSIGN, OP_SPLIT,
     OP_SCALAR_LAST, OP_DIE_NOLOOP, OP_STRINGIFY, OP_CHOMP, OP_GOTO, OP_BLESS_DEFAULT, OP_SETPKG, OP_LOCAL_DYN,
-    OP_NUM_OPS
+    OP_PADFREE, OP_NUM_OPS
 };
 
 static const char *op_names[] = {
@@ -34,11 +34,11 @@ static const char *op_names[] = {
     "eval_call", "eval_str", "match", "qr", "subst_init", "subst_next", "trans", "matchvar", "print", "sort",
     "readline", "fh", "defined_sub", "exists", "delete", "undef_x", "range", "list_repeat", "filetest",
     "backtick", "bareword", "bindsub", "glob_assign", "split", "scalar_last", "die_noloop", "stringify",
-    "chomp", "goto", "bless_default", "setpkg", "local_dyn"};
+    "chomp", "goto", "bless_default", "setpkg", "local_dyn", "padfree"};
 
 // number of operands of each opcode
 static const uint8_t op_nargs[OP_NUM_OPS] = {
-    [OP_CONST] = 1, [OP_PAD] = 1, [OP_CAP] = 1, [OP_GVSV] = 1, [OP_GVAV] = 1, [OP_GVHV] = 1, [OP_INTRO] = 1,
+    [OP_NOP] = 1, [OP_PADFREE] = 1, [OP_CONST] = 1, [OP_PAD] = 1, [OP_CAP] = 1, [OP_GVSV] = 1, [OP_GVAV] = 1, [OP_GVHV] = 1, [OP_INTRO] = 1,
     [OP_STATIC] = 2, [OP_STATIC_ONCE] = 3, [OP_SASSIGN] = 1, [OP_SASSIGN2] = 1, [OP_AASSIGN] = 1, [OP_AELEM] = 1,
     [OP_HELEM] = 1, [OP_ASLICE] = 1, [OP_HSLICE] = 1, [OP_KVSLICE] = 1, [OP_LSLICE] = 1, [OP_RV2SV] = 1,
     [OP_RV2AV] = 1, [OP_RV2HV] = 1, [OP_ANONSUB] = 1, [OP_FUNCREF] = 1, [OP_BIN] = 1, [OP_ASSIGNOP] = 1,
@@ -1007,8 +1007,7 @@ static void compile_assign(FuncState *fs, Node *n, int ctx) {
         emit(fs, OP_DUP);
         int j;
         if (n->op == OPB_DORASSIGN) {
-            j = emit_jump(fs, OP_DOR);
-            emit(fs, OP_POP); // DOR left nothing: it keeps the value only when jumping
+            j = emit_jump(fs, OP_DOR); // pops the copy unless it jumps
         } else if (n->op == OPB_ORASSIGN)
             j = emit_jump(fs, OP_JMPT);
         else
@@ -1524,7 +1523,6 @@ static void compile_expr(FuncState *fs, Node *n, int ctx) {
         int nv = fs->nv;
         push_block(fs);
         int ph = emit1(fs, OP_NOP, 0);
-        emit(fs, OP_NOP);
         int st = -1;
         for (int i = 0; i < b->nk; i++) {
             Node *s = b->k[i];
@@ -1741,6 +1739,9 @@ static void compile_block(FuncState *fs, Node *b) {
         fs->p->code[ph + 1] = st;
         emit1(fs, OP_UNWIND, st);
     }
+    // the block's lexicals go away: objects in them are destroyed now
+    for (int i = nv; i < fs->nv; i++)
+        if (!fs->v[i].our && !fs->v[i].state && fs->v[i].slot >= 0) emit1(fs, OP_PADFREE, fs->v[i].slot);
     fs->nblocks--;
     fs->nv = nv;
 }

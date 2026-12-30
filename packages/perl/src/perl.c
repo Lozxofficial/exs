@@ -60,7 +60,7 @@ static void init(int argc, char **argv, int first_arg, const char *script) {
     sv_no->f |= F_IOK | F_RO;
     sv_undef_ro = sv_new();
     sv_undef_ro->f |= F_RO;
-    errsv = global_sv("main::@");
+    errgv = gv_fetchs("main::@");
     sv_set_pvn(errsv, "", 0);
     gv_stdin = gv_fetchs("main::STDIN");
     gv_stdout = gv_fetchs("main::STDOUT");

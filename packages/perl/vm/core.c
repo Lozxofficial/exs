@@ -405,6 +405,8 @@ static const char *sv_str(SV *s, size_t *len) {
     }
     char tmp[128];
     if (s->f & F_ROK) {
+        if (s->rv->kind == K_SV && s->rv->blessed && !strcmp(s->rv->blessed, "Regexp")) // qr//
+            return sv_str((SV *)s->rv, len);
         if (s->rv->blessed && has_overload(s)) {
             const char *r = overload_str(s, len);
             if (r) return r;

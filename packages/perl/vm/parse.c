@@ -429,6 +429,14 @@ static size_t var_extent(const char *s, size_t n, size_t i, int mode) {
     // s[i] is the sigil
     size_t j = i + 1;
     char sig = s[i];
+    if (sig == '$' && j + 1 < n && s[j] == '#' && (is_word_start(s[j + 1]) || s[j + 1] == '{' || s[j + 1] == '$')) {
+        // $#array, $#{expr}, $#$ref
+        j++;
+        while (j < n && s[j] == '$') j++;
+        if (j < n && s[j] == '{') return skip_brackets(s, n, j);
+        while (j < n && (is_word(s[j]) || (s[j] == ':' && j + 2 < n && s[j + 1] == ':' && is_word_start(s[j + 2])))) j += s[j] == ':' ? 2 : 1;
+        return j;
+    }
     while (j < n && s[j] == '$') j++; // $$x
     if (j < n && s[j] == '{') {
         size_t e = skip_brackets(s, n, j);
@@ -445,7 +453,9 @@ static size_t var_extent(const char *s, size_t n, size_t i, int mode) {
     } else if (sig == '$' && j < n && j == i + 1 && strchr("&`'+!@/\\,;.0_", s[j])) {
         if (mode == IM_REGEX && strchr("|)", s[j])) return 0;
         j++;
-        if (s[j - 1] != '_' ) return j;
+        if (s[j - 1] != '_' && !(s[j - 1] == '@' && j + 2 < n && s[j] == '-' && s[j + 1] == '>') &&
+            !(s[j - 1] == '+' && j < n && s[j] == '{'))
+            return j;
     } else if (sig == '@' && j < n && s[j] == '_' ) {
         j++;
     } else
@@ -797,6 +807,15 @@ static void parse_call_args(Parser *P, Node *call, bool *had_parens) {
 
 // the operand of a named unary operator: (EXPR), a term, or nothing
 static Node *parse_unary_arg(Parser *P) {
+    {
+        // shift // 'default': an operator, not an empty pattern
+        size_t q = P->have ? P->save_pos : P->L.pos;
+        while (q < P->L.len && (P->L.src[q] == ' ' || P->L.src[q] == '\t')) q++;
+        if (q + 1 < P->L.len && P->L.src[q] == '/' && P->L.src[q + 1] == '/') {
+            P->term = false;
+            return NULL;
+        }
+    }
     Tok *t = peek_term(P);
     if (is_op(t, "(")) {
         skip(P);
@@ -1157,6 +1176,32 @@ static Node *parse_postfix_ops(Parser *P, Node *n, bool subscripts_only) {
         bool is_sub_node = n->t == N_ELEM || n->t == N_HELEM || (n->t == N_DEREF_CALL) || (n->t == N_CALL && (n->flags & NF_PAREN)) || n->t == N_METHOD;
         if (is_op(t, "->")) {
             skip(P);
+            {
+                // postfix dereference ->@* ->%* ->$* ->&* ->$#*, read from the source
+                const char *src = P->L.src;
+                size_t q = P->L.pos;
+                if (!P->have && q + 1 < P->L.len && strchr("@%$&", src[q])) {
+                    bool arylen = src[q] == '$' && src[q + 1] == '#';
+                    size_t st = q + (arylen ? 2 : 1);
+                    if (st < P->L.len && src[st] == '*') {
+                        char sig = src[q];
+                        P->L.pos = st + 1;
+                        P->term = false;
+                        if (arylen) {
+                            Node *a = mk(N_ARYLEN, t->line);
+                            a->a = n;
+                            n = a;
+                        } else if (sig == '&') {
+                            Node *c = mk(N_DEREF_CALL, t->line);
+                            c->a = n;
+                            c->flags |= NF_AMP;
+                            n = c;
+                        } else
+                            n = deref(sig == '@' ? N_DEREF_AV : sig == '%' ? N_DEREF_HV : N_DEREF_SV, n, t->line);
+                        continue;
+                    }
+                }
+            }
             Tok *u = peek_term(P);
             if (is_op(u, "[")) {
                 skip(P);
@@ -1175,6 +1220,22 @@ static Node *parse_postfix_ops(Parser *P, Node *n, bool subscripts_only) {
                 c->a = n;
                 parse_call_args(P, c, NULL);
                 n = c;
+            } else if (u->t == T_CAST && u->op[0] == '$' && u->op[1] != '#') {
+                // $obj->${\ 'name'} or $obj->$$ref: a method named by an expression
+                int line = u->line;
+                Tok w = take(P);
+                tok_free(&w);
+                Node *m = mk(N_METHOD, line);
+                m->a = n;
+                Node *d = mk(N_DEREF_SV, line);
+                d->a = parse_cast_target(P);
+                m->b = d;
+                P->term = false;
+                if (is_op(peek_op(P), "(")) {
+                    P->term = true;
+                    parse_call_args(P, m, NULL);
+                }
+                n = m;
             } else if (u->t == T_CAST || u->t == T_AVAR || u->t == T_HVAR || (u->t == T_OP && (is_op(u, "@") || is_op(u, "%") || is_op(u, "$")))) {
                 // postfix dereference: ->@* ->%* ->$* ->$#*
                 Tok w = take(P);
@@ -1456,7 +1517,7 @@ static Node *parse_primary(Parser *P) {
             Node *i = parse_expr(P);
             expect(P, "]");
             P->term = false;
-            v->t = N_AVAR;
+            v->t = v->s && !strcmp(v->s, "_") ? N_ARGS : N_AVAR;
             return parse_postfix_ops(P, elem_of(v, i, line), true);
         }
         if (is_op(u, "{") ) {
@@ -2440,6 +2501,26 @@ static Node *implicit_defined(Node *c) {
     return c;
 }
 
+// `{` at the start of a statement: an anonymous hash if it starts like
+// one ({ word => ..., { 'str', ..., { $x => ...), else a block
+static bool brace_starts_hash(Parser *P) {
+    const char *s = P->L.src;
+    size_t n = P->L.len, q = P->L.pos;
+    while (q < n && isspace((unsigned char)s[q])) q++;
+    if (q >= n) return false;
+    if (s[q] == '\'' || s[q] == '"') {
+        char c = s[q++];
+        while (q < n && s[q] != c) q += s[q] == '\\' ? 2 : 1;
+        q++;
+    } else if (s[q] == '$' || is_word_start(s[q])) {
+        q++;
+        while (q < n && is_word(s[q])) q++;
+    } else
+        return false;
+    while (q < n && (s[q] == ' ' || s[q] == '\t')) q++;
+    return q < n && (s[q] == ',' || (s[q] == '=' && q + 1 < n && s[q + 1] == '>'));
+}
+
 static Node *stmt_expr(Node *e) {
     Node *s = mk(N_EXPR, e->line);
     s->a = e;
@@ -2453,7 +2534,7 @@ static Node *parse_statement(Parser *P) {
         skip(P);
         return NULL;
     }
-    if (is_op(t, "{")) {
+    if (is_op(t, "{") && !brace_starts_hash(P)) {
         Node *b = parse_block(P);
         b->flags |= NF_LOOPBLOCK;
         return b;

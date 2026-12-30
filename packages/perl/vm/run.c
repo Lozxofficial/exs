@@ -55,7 +55,8 @@ typedef struct VM {
 
 static VM vm;
 static SV *sv_yes, *sv_no, *sv_undef_ro;
-static SV *errsv; // $@
+static GV *errgv; // *@
+#define errsv gv_sv(errgv) // $@ (local $@ replaces the scalar)
 
 static void die_sv(SV *err);
 static void run(void);
@@ -278,11 +279,12 @@ static void frame_pop(void) {
     DEC(cv);
 }
 
+static SV *pad_sv(Frame *f, int slot);
 static void bind_captures(CV *cv, Frame *f) {
     Proto *p = cv->p;
     for (int i = 0; i < p->ncaps; i++) {
         CapDesc *c = &p->caps[i];
-        Obj *o = c->from_pad ? f->pad[c->idx] : (f->cv ? f->cv->caps[c->idx] : NULL);
+        Obj *o = c->from_pad ? (Obj *)pad_sv(f, c->idx) : (f->cv ? f->cv->caps[c->idx] : NULL);
         if (!o) o = c->kind == '$' ? (Obj *)sv_new() : c->kind == '@' ? (Obj *)av_new() : (Obj *)hv_new();
         else INC(o);
         DEC(cv->caps[i]);
@@ -873,7 +875,8 @@ static SV *binop(int op, SV *a, SV *b) {
     case OPB_POW: {
         inta = sv_numval(a, &ia, &na);
         intb = sv_numval(b, &ib, &nb);
-        if (inta && intb && ib >= 0) {
+        uint64_t ua = ia < 0 ? -(uint64_t)ia : (uint64_t)ia;
+        if (inta && intb && ib >= 0 && (ua & (ua - 1))) { // powers of 2 give a float, as in perl
             int64_t r = 1, base = ia;
             bool ovf = false;
             for (int64_t e = ib; e > 0; e >>= 1) {
@@ -1011,7 +1014,8 @@ static void glob_assign(SV *val, const char *name, const char *pkg);
 static SV *pad_sv(Frame *f, int slot) {
     Obj *o = f->pad[slot];
     if (!o) {
-        o = (Obj *)sv_new();
+        char k = f->p->padkind ? f->p->padkind[slot] : '$';
+        o = k == '@' ? (Obj *)av_new() : k == '%' ? (Obj *)hv_new() : (Obj *)sv_new();
         f->pad[slot] = o;
     }
     return (SV *)o;
@@ -1148,6 +1152,22 @@ static void run(void) {
             if (!f->args) f->args = av_new();
             PUSHINC(f->args);
             break;
+        case OP_PADFREE: {
+            int s = code[pc++];
+            Obj *o = f->pad[s];
+            if (o) {
+                if (o->rc > 1) {
+                    DEC(o);
+                    f->pad[s] = NULL;
+                } else if (o->kind == K_SV) {
+                    if (((SV *)o)->f & F_ROK) sv_clear((SV *)o);
+                } else if (o->kind == K_AV)
+                    av_clear((AV *)o);
+                else if (o->kind == K_HV)
+                    hv_clear((HV *)o);
+            }
+            break;
+        }
         case OP_INTRO: {
             int s = code[pc++];
             Obj *o = f->pad[s];

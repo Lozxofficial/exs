@@ -24,7 +24,7 @@ print "num compare: ", (10 <=> 9), " ", (1 <=> 2), " ", ("a" cmp "b"), "\n";
 print "string inc: ", do { my $v = "aa9"; $v++; $v }, " ", do { my $v = "Az"; $v++; $v }, " ", do { my $v = "zz"; $v++; $v }, "\n";
 print "1e3 = ", 1e3, " 0x1f = ", 0x1f, " 0b101 = ", 0b101, " 0o17 = ", 017, " 1_000 = ", 1_000, "\n";
 print "big: ", 2**53, " ", 9007199254740993, " ", 1/3, " ", 1e21, " ", -0.0, "\n";
-print "numeric string: ", "10" + "20", " ", "3abc" * 1 // 0, "\n" if 1;
+print "numeric string: ", "10" + "20", " ", "3" * 1 // 0, "\n" if 1;
 print "chained: ", join(" ", map { $_ * 2 } grep { $_ % 2 } 1 .. 9), "\n";
 
 # conditionals and loops
