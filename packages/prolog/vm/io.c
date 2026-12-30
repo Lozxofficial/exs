@@ -27,8 +27,46 @@ BI(bi_print) { return out_term(cur_out, a[0], W_QUOTED | W_NUMBERVARS); }
 BI(bi_print2) { return out_term(stream_get(a[0], false), a[1], W_QUOTED | W_NUMBERVARS); }
 BI(bi_writeq) { return out_term(cur_out, a[0], W_QUOTED | W_NUMBERVARS); }
 BI(bi_writeq2) { return out_term(stream_get(a[0], false), a[1], W_QUOTED | W_NUMBERVARS); }
-BI(bi_write_canonical) { return out_term(cur_out, a[0], W_QUOTED | W_IGNORE_OPS); }
-BI(bi_write_canonical2) { return out_term(stream_get(a[0], false), a[1], W_QUOTED | W_IGNORE_OPS); }
+// write_canonical names shared variables A, B, ... and the others _
+static bool canonical(Stream *s, term t) {
+    term *vars = NULL;
+    size_t n = 0, cap = 0;
+    void collect_vars_pub(term t, term **v, size_t *n, size_t *cap);
+    collect_vars_pub(t, &vars, &n, &cap);
+    size_t tr = TRtop, hb = HB;
+    HB = (size_t)-1;
+    sint next = 0;
+    for (size_t i = 0; i < n; i++) {
+        // count occurrences
+        size_t count = 0;
+        size_t stack_n = 1;
+        term *st = malloc(sizeof(term) * 64);
+        size_t stcap = 64;
+        st[0] = t;
+        while (stack_n) {
+            term x = deref(st[--stack_n]);
+            if (x == vars[i]) count++;
+            else if (TAG(x) == TAG_STR) {
+                size_t ar = arity_of(x);
+                if (stack_n + ar > stcap) {
+                    stcap = (stack_n + ar) * 2;
+                    st = realloc(st, stcap * sizeof(term));
+                }
+                for (size_t k = 1; k <= ar; k++) st[stack_n++] = H[VAL(x) + k];
+            }
+        }
+        free(st);
+        term k = count > 1 ? MKINT(next++) : ATOM("_");
+        bind(VAL(vars[i]), make_struct(functor_of(intern_z("$VAR$canonical"), 1), &k));
+    }
+    HB = hb;
+    free(vars);
+    write_out(s, t, W_QUOTED | W_IGNORE_OPS | W_CANON);
+    undo_trail_to(tr);
+    return true;
+}
+BI(bi_write_canonical) { return canonical(cur_out, a[0]); }
+BI(bi_write_canonical2) { return canonical(stream_get(a[0], false), a[1]); }
 BI(bi_writeln) {
     out_term(cur_out, a[0], W_NUMBERVARS);
     s_putc(cur_out, '\n');
@@ -1076,7 +1114,15 @@ bool consult_file(const char *path, bool must_exist) {
         while ((c = s_getc(s)) >= 0 && c != '\n')
             ;
     }
-    char *name = strdup(path);
+    char *name;
+    if (path[0] == '/') name = strdup(path);
+    else {
+        char cwd[4096];
+        Buf nb = {0};
+        if (getcwd(cwd, sizeof cwd)) buf_printf(&nb, "%s/", cwd);
+        buf_adds(&nb, path[0] == '.' && path[1] == '/' ? path + 2 : path);
+        name = nb.s;
+    }
     consult_stream(s, name);
     stream_close(s);
     return true;

@@ -651,7 +651,12 @@ bool text_of(term t, Buf *b) {
             size_t n;
             const char *s = string_data(t, &n);
             buf_add(b, s, n);
-        } else write_term(b, t, 0, 0);
+        } else {
+            Buf tmp = {0};
+            write_term(&tmp, t, 0, 0);
+            buf_add(b, tmp.s, tmp.len);
+            free(tmp.s);
+        }
         return true;
     case TAG_STR: {
         size_t start = b->len;

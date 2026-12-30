@@ -203,6 +203,12 @@ static void w(Buf *b, term t, int flags, int prec, int depth) {
         buf_addc(b, ']');
         return;
     }
+    if ((flags & W_CANON) && fn->arity == 1 && !strcmp(atoms[fn->atom].name, "$VAR$canonical")) {
+        term a = deref(H[i + 1]);
+        if (TAG(a) == TAG_INT) write_var_name(b, INTVAL(a));
+        else add_token(b, "_", 1);
+        return;
+    }
     if ((flags & W_NUMBERVARS) && f == f_var) {
         term a = deref(H[i + 1]);
         if (TAG(a) == TAG_INT && INTVAL(a) >= 0) {
@@ -246,12 +252,6 @@ static void w(Buf *b, term t, int flags, int prec, int depth) {
         w(b, H[i + 2], flags, rp, depth + 1);
         (void)before;
         if (open) buf_addc(b, ')');
-        return;
-    }
-    if (o && fn->arity == 1 && o->pre && (fn->atom == VAL(a_minus) || fn->atom == VAL(a_plus)) &&
-        is_number(deref(H[i + 1]))) {
-        write_atom(b, fn->atom, flags); // -(1) is not the number -1
-        write_args(b, t, flags, depth);
         return;
     }
     if (o && fn->arity == 1 && o->pre) {

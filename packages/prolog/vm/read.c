@@ -665,7 +665,10 @@ static term parse(Reader *r, int maxp) {
         Op *o = op_get(name);
         if (!o) break;
         if (o->in) {
-            int pr = o->in, la = o->in_type == OP_YFX ? pr : pr - 1, ra = o->in_type == OP_XFY ? pr : pr - 1;
+            int pr = o->in;
+            // like SWI, f(a:-b) and [a:-b]: operators above 999 in arguments, except , and |
+            if (pr > maxp && maxp == 999 && name != VAL(a_comma) && name != VAL(a_bar)) pr = 999;
+            int la = o->in_type == OP_YFX ? pr : pr - 1, ra = o->in_type == OP_XFY ? pr : pr - 1;
             if (pr <= maxp && lp <= la) {
                 advance(r);
                 advance(r);

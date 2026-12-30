@@ -763,8 +763,9 @@ static bool ctype_test(int c, term type) {
     if (TAG(type) != TAG_STR || arity_of(type) != 1) return false;
     term x = H[VAL(type) + 1];
     if (!strcmp(n, "digit")) return isdigit(c) && unify(x, MKINT(c - '0'));
-    if (!strcmp(n, "to_lower")) return unify(x, MKINT(tolower(c)));
-    if (!strcmp(n, "to_upper")) return unify(x, MKINT(toupper(c)));
+    // as in SWI: to_lower(U): U is Char's uppercase; to_upper(L): Char's lowercase
+    if (!strcmp(n, "to_lower")) return unify(x, MKINT(toupper(c)));
+    if (!strcmp(n, "to_upper")) return unify(x, MKINT(tolower(c)));
     if (!strcmp(n, "upper")) return isupper(c) && unify(x, MKINT(tolower(c)));
     if (!strcmp(n, "lower")) return islower(c) && unify(x, MKINT(toupper(c)));
     if (!strcmp(n, "code")) return unify(x, MKINT(c));
@@ -793,7 +794,7 @@ BI(bi_char_type) {
     if (isa && TAG(ty) == TAG_STR && arity_of(ty) == 1) {
         const char *n = atoms[functors[VAL(H[VAL(ty)])].atom].name;
         if (!strcmp(n, "to_lower") || !strcmp(n, "to_upper") || !strcmp(n, "upper") || !strcmp(n, "lower")) {
-            int r = !strcmp(n, "to_lower") || !strcmp(n, "upper") ? tolower(c) : toupper(c);
+            int r = !strcmp(n, "to_upper") || !strcmp(n, "upper") ? tolower(c) : toupper(c);
             if (!strcmp(n, "upper") && !isupper(c)) return false;
             if (!strcmp(n, "lower") && !islower(c)) return false;
             char ch = (char)r;
