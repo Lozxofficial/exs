@@ -141,6 +141,8 @@ typedef struct Pred {
     Clause *first, *last;
     size_t nclauses;
     uint32_t load_id; // the load that defined it
+    size_t refs;      // choicepoints into its clauses
+    size_t ndead;     // retracted clauses still linked
     const char *file;
 } Pred;
 
