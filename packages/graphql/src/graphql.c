@@ -115,15 +115,15 @@ typedef struct {
 } Buf;
 
 static void put_n(Buf *b, const char *s, int n) {
-    if (b->n + n + 1 > b->cap) {
-        int cap = b->cap ? b->cap * 2 : 64;
+    if (!b->s || b->n + n + 1 > b->cap) {
+        int cap = b->cap > 0 ? b->cap * 2 : 64;
         while (cap < b->n + n + 1) cap *= 2;
         char *p = alloc((size_t)cap);
         if (b->n) memcpy(p, b->s, (size_t)b->n);
         b->s = p;
         b->cap = cap;
     }
-    memcpy(b->s + b->n, s, (size_t)n);
+    if (n > 0) memcpy(b->s + b->n, s, (size_t)n);
     b->n += n;
     b->s[b->n] = 0;
 }
@@ -1353,7 +1353,10 @@ static bool parse_document(Lexer *L, const char *src, const char *file, Doc *doc
     L->line = 1;
     L->file = file;
     L->fail = &jb;
-    if (setjmp(jb)) return false;
+    if (setjmp(jb)) {
+        L->fail = NULL;
+        return false;
+    }
     next(L);
     if (L->tok.kind == T_EOF) syntax_error(L, L->tok.line, L->tok.col, "Unexpected <EOF>.");
     while (L->tok.kind != T_EOF) {
@@ -1374,6 +1377,7 @@ static bool parse_document(Lexer *L, const char *src, const char *file, Doc *doc
             parse_type_def(L, doc, NULL, true);
         } else parse_type_def(L, doc, desc, false);
     }
+    L->fail = NULL;
     return true;
 }
 
@@ -3024,12 +3028,12 @@ static bool coerce_input(Json *v, TypeRef *t, Json **out, const char *at) {
         Json *l = jnew(J_LIST);
         if (v->kind == J_LIST) {
             for (int i = 0; i < v->items.n; i++) {
-                Json *x;
+                Json *x = JNULL;
                 if (!coerce_input(v->items.v[i], t->of, &x, fmt("%s[%d]", at, i))) return false;
                 push(&l->items, x);
             }
         } else {
-            Json *x;
+            Json *x = JNULL;
             if (!coerce_input(v, t->of, &x, at)) return false;
             push(&l->items, x);
         }
@@ -3042,7 +3046,7 @@ static bool coerce_input(Json *v, TypeRef *t, Json **out, const char *at) {
         Json *o = jnew(J_OBJECT);
         for (int i = 0; i < ty->fields.n; i++) {
             InputValue *iv = ty->fields.v[i];
-            Json *fv = jget(v, iv->name), *x;
+            Json *fv = jget(v, iv->name), *x = JNULL;
             if (!fv) {
                 if (iv->def) jset(o, iv->name, literal(iv->def, iv->type, NULL));
                 else if (iv->type->kind == TR_NONNULL)
@@ -3186,7 +3190,7 @@ static Json *coerce_variables(Op *op, Json *given) {
     Json *o = jnew(J_OBJECT);
     for (int i = 0; i < op->vars.n; i++) {
         VarDef *vd = op->vars.v[i];
-        Json *v = given ? jget(given, vd->name) : NULL, *x;
+        Json *v = given ? jget(given, vd->name) : NULL, *x = JNULL;
         if (!v) {
             if (vd->def) jset(o, vd->name, literal(vd->def, vd->type, NULL));
             else if (vd->type->kind == TR_NONNULL)
