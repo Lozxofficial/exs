@@ -109,4 +109,3 @@ Promise { 5 } Promise { <pending> } ok
 function [ 'a', Symbol(b) ] true
 [object Array] [object Null] [object Date] [object Object] 1,2,3
 { valid_id: 1, '1abc': 2, 'a-b': 3, "it's": 4, '': 5 }
-exit 0

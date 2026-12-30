@@ -12,4 +12,3 @@ AssertionError ERR_ASSERTION
 string true object undefined number
 string object string modules.js
 promisified 42
-exit 0

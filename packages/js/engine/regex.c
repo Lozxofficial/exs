@@ -414,7 +414,7 @@ static Regex *regex_compile(const uint16_t *src, uint32_t n, int flags, char *er
     Regex *re = xcalloc(1, sizeof(Regex));
     re->flags = flags;
     re->names = xcalloc(1, sizeof(Str *));
-    RP p = {src, n, 0, re, err, errsz};
+    RP p = {src, n, 0, re, err, errsz, {0}};
     if (setjmp(p.fail)) {
         regex_free(re);
         return NULL;

@@ -93,7 +93,7 @@ static uint32_t utf8_next(Lexer *L) { // decodes the code point at pos and advan
 static bool id_start(uint32_t c) { return isalpha(c) || c == '$' || c == '_' || c >= 0x80; }
 static bool id_part(uint32_t c) { return isalnum(c) || c == '$' || c == '_' || c >= 0x80 || c == 0x200C || c == 0x200D; }
 
-static bool is_line_term(uint32_t c) { return c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029; }
+__attribute__((unused)) static bool is_line_term(uint32_t c) { return c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029; }
 
 static void newline(Lexer *L) {
     L->line++;

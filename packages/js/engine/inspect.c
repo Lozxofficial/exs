@@ -241,6 +241,9 @@ static bool below_break_length(SList *out, int start, Str *base) {
     return !base || !str_has(base, '\n');
 }
 
+static double dmin(double a, double b) { return a < b ? a : b; }
+static double dmax(double a, double b) { return a > b ? a : b; }
+
 static void group_array_elements(ICtx *c, SList *out, Obj *arr, bool has_more) {
     uint32_t total = 0, maxlen = 0, olen = out->n;
     if (has_more) olen--;
@@ -255,8 +258,8 @@ static void group_array_elements(ICtx *c, SList *out, Obj *arr, bool has_more) {
     uint32_t actual_max = maxlen + sep;
     if (actual_max * 3 + c->indent < 80 && ((double)total / actual_max > 5 || maxlen <= 6)) {
         double bias = sqrt(actual_max - (double)total / out->n);
-        double biased_max = fmax(actual_max - 3 - bias, 1);
-        double cols = fmin(fmin(round(sqrt(2.5 * biased_max * olen) / biased_max), floor((80.0 - c->indent) / actual_max)), fmin(3 * 4, 15));
+        double biased_max = dmax(actual_max - 3 - bias, 1);
+        double cols = dmin(dmin(round(sqrt(2.5 * biased_max * olen) / biased_max), floor((80.0 - c->indent) / actual_max)), dmin(3 * 4, 15));
         if (cols <= 1) {
             free(dlen);
             return;

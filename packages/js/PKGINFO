@@ -1,0 +1,4 @@
+name: js
+version: 1.0
+description: JavaScript engine: js file.js runs Node-style programs (console, fs, timers, async)
+depends:

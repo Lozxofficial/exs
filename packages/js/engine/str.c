@@ -175,7 +175,7 @@ static Str *intern_utf8(const char *s, size_t n) {
 }
 
 static Str *intern_c(const char *s) { return intern_utf8(s, strlen(s)); }
-static Str *S(const char *s) { return intern_c(s); }
+__attribute__((unused)) static Str *S(const char *s) { return intern_c(s); }
 
 static Str *str_concat(Str *a, Str *b) {
     if (!a->len) return b;

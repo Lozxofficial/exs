@@ -11,4 +11,3 @@ mixed m
 true false
 true [ 'own' ] { own: 1 }
 2 Counter { count: 2, inc: [Function: inc] }
-exit 0

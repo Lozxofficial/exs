@@ -613,7 +613,7 @@ static int digits(const char *s, int n, int *out) {
 // toUTCString write, and the usual "Month D, YYYY HH:MM:SS" ones.
 static double date_parse(const char *s) {
     while (*s == ' ') s++;
-    size_t n = strlen(s);
+    
     // ISO
     {
         const char *p = s;

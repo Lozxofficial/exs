@@ -457,7 +457,7 @@ static Value get_iterator_pair(Value obj, Value *next_out, bool async) {
     return it;
 }
 
-static Value get_iterator(Value obj, bool async) {
+__attribute__((unused)) static Value get_iterator(Value obj, bool async) {
     Value next;
     Value it = get_iterator_pair(obj, &next, async);
     TRY(it);

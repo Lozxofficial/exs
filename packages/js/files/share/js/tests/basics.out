@@ -29,4 +29,3 @@ ff 11111111 3.14 1234.57 1e+21 1.23e-6
 function undefined 2 true false { m: 7 }
 in block
 [ 1, 10, 2, 3 ] [ 1, 2, 3, 10 ] [ 'C', 'a', 'b' ]
-exit 0

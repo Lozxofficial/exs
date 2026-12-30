@@ -720,7 +720,7 @@ static Value ArrayProto_sort(Value thisv, int argc, Value *argv, Obj *self) {
     Value o = this_array_like(thisv, &len, "Array.prototype.sort");
     TRY(o);
     Obj *work = array_new(len);
-    uint32_t holes = 0;
+    uint32_t holes = 0; (void)holes;
     for (uint32_t i = 0; i < len; i++) {
         Value v;
         if (o.o->cls == CLS_ARRAY && i < o.o->len) v = o.o->items[i];

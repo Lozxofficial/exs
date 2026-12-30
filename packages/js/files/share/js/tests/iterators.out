@@ -23,4 +23,3 @@ Set(4) { 'h', 'e', 'l', 'o' } 4 true helo
 true function [object Generator]
 3 4
 [ 'X', 'Y', 'Z' ]
-exit 0

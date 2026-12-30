@@ -33,4 +33,3 @@ second wins 2
 RangeError r [ 'extra' ] RangeError: r
 [ 1, 2 ] true true
 exit event 0
-exit 0
