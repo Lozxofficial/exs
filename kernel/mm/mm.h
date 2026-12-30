@@ -65,6 +65,14 @@ uint64_t vmm_translate(uint64_t pml4, uint64_t virt, uint64_t *flags);
 // Map device memory into the kernel's MMIO window; returns its virtual address.
 void *vmm_map_mmio(uint64_t phys, uint64_t size, enum cache_mode mode);
 
+// After writing code into memory through the direct map: makes the CPU's
+// instruction fetches see it (ARM; a PC keeps its caches coherent).
+#if defined(__aarch64__)
+void vmm_sync_code(const void *kva, uint64_t len);
+#else
+static inline void vmm_sync_code(const void *kva, uint64_t len) { (void)kva, (void)len; }
+#endif
+
 // --- kernel heap -----------------------------------------------------------------
 
 void *kmalloc(size_t size);
