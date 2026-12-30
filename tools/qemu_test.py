@@ -371,7 +371,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(12 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(13 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -450,6 +450,22 @@ SQL = [
      "sql compiles queries to bytecode"),
     (f"sql {SQL_DB} .tables\n", "\nitems  sales\n", None),
     (f"sql {SQL_DB} 'SELEC 1'\n", "Error: near \"SELEC\": syntax error", "sql reports syntax errors"),
+]
+
+# sable (a package): the statistical data language runs its example programs
+# and a program from stdin, and reports an error without stopping. It is
+# removed again so that the package counts of later checks stay as they were.
+SABLE = [
+    ("pkg -y install sable\n", "installing sable 1.0... done", None),
+    ("sable -q /usr/share/sable/examples/class.sas\n", "sex=M total weight is 262",
+     "sable runs a DATA step with BY groups, FIRST./LAST. and a sum statement"),
+    ("sable -q /usr/share/sable/examples/class.sas\n", "Frank   M      15   17.8   teen",
+     "sable sorts and prints a data set"),
+    ("sable -q /usr/share/sable/examples/sales.sas\n", "There are 4 regions.",
+     "sable runs PROC SQL and puts a result in a macro variable"),
+    ("echo 'data _null_; x = 6*7; put x=; run;' | sable -q\n", "\nx=42\n", "sable reads a program from stdin"),
+    ("echo 'proc nosuch; run;' | sable -q\n", "ERROR: Procedure nosuch not found", "sable reports an unknown procedure"),
+    ("pkg -y remove sable\n", "removing sable 1.0... done", None),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -1710,7 +1726,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(13 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(14 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1851,7 +1867,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + RUBY + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + RUBY + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
