@@ -727,3 +727,10 @@ void cond_builtins_init(void) {
 }
 
 void cond_init(void) {}
+
+// after an error reaches the top level
+void cond_reset(void) {
+    handler_top = NULL;
+    restart_top = NULL;
+}
+int has_pending_warnings(void) { return pending_warnings && LEN(pending_warnings) > 0; }

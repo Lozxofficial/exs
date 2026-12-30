@@ -369,8 +369,8 @@ static Obj *math1(Obj *x, double (*f)(double), Obj *call) {
 }
 
 static double d_sign(double x) { return isnan(x) ? x : x > 0 ? 1 : x < 0 ? -1 : 0; }
-static double d_gamma(double x) { return tgamma_r(x); }
-static double d_lgamma(double x) { return lgamma_r(x); }
+static double d_gamma(double x) { return r_gammafn(x); }
+static double d_lgamma(double x) { return r_lgammafn(x); }
 static double d_digamma(double x) {
     double r = 0;
     while (x < 6) { r -= 1 / x; x += 1; }
@@ -521,7 +521,7 @@ static double choose(double n, double k) {
             for (int j = 2; j <= k; j++) r *= (n - j + 1) / j;
             return nearbyint_d(r);
         }
-        return nearbyint_d(exp(lgamma_r(n + 1) - lgamma_r(k + 1) - lgamma_r(n - k + 1)));
+        return nearbyint_d(exp(r_lgammafn(n + 1) - r_lgammafn(k + 1) - r_lgammafn(n - k + 1)));
     }
     double r = n;
     for (int j = 2; j <= k; j++) r *= (n - j + 1) / j;
@@ -539,7 +539,7 @@ static Obj *bi_choose(Obj *call, int argc, Obj **argv, Obj **names, Obj *env) {
     unprotect(2);
     return r;
 }
-static double factorial(double x) { return x < 0 ? NAN : x <= 170 && x == floor(x) ? nearbyint_d(tgamma_r(x + 1)) : tgamma_r(x + 1); }
+static double factorial(double x) { return x < 0 ? NAN : x <= 170 && x == floor(x) ? nearbyint_d(r_gammafn(x + 1)) : r_gammafn(x + 1); }
 MATH_BI(bi_factorial, factorial)
 
 // cumulative

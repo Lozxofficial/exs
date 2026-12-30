@@ -1885,7 +1885,6 @@ BI(bi_vapply) {
     return r;
 }
 
-BI(bi_Reduce_dummy) { return R_Nil; }
 
 // --- matrices ---
 BI(bi_matrix) {
@@ -2342,10 +2341,8 @@ BI(bi_det) {
     return mk_dbl(det);
 }
 
-BI(bi_aperm_dummy) { return argv[0]; }
 
 // --- misc ---
-BI(bi_nchar_type_dummy) { return R_Nil; }
 
 BI(bi_interactive) { return mk_lgl(R_Interactive); }
 BI(bi_commandArgs) {
@@ -2441,7 +2438,7 @@ void set_option(const char *name, Obj *v) {
     if (!strcmp(name, "scipen")) { opt_scipen = as_int1(v); return; }
     if (!strcmp(name, "width")) { opt_width = as_int1(v); return; }
     if (!strcmp(name, "warn")) { opt_warn = as_int1(v); return; }
-    if (!option_store) option_store = mk_env(R_Empty);
+    if (!option_store) { extern void gc_root(Obj **); option_store = mk_env(R_Empty); gc_root(&option_store); }
     env_set(option_store, mk_sym(name), v);
 }
 BI(bi_getOption) {
@@ -2452,9 +2449,7 @@ BI(bi_getOption) {
 
 BI(bi_nlevels) { Obj *l = getattr(argv[0], S_levels); return mk_int((int)r_length(l)); }
 
-BI(bi_Negate_dummy) { return R_Nil; }
 
-BI(bi_body_set_dummy) { return R_Nil; }
 
 BI(bi_system_time) {
     struct timespec a, b;
@@ -2489,7 +2484,6 @@ BI(bi_bitwShiftR) { return mk_int((int)((unsigned)as_int1(argv[0]) >> as_int1(ar
 
 BI(bi_lockBinding) { R_Visible = 0; return R_Nil; }
 
-BI(bi_emptyenv_dummy) { return R_Nil; }
 
 BI(bi_mk_function) {
     // as.function-like: make a closure from formals list, body, env
@@ -2524,13 +2518,10 @@ BI(bi_set_formals) {
     return g;
 }
 
-BI(bi_nargs_dummy) { return R_Nil; }
 
 BI(bi_Vectorize) { return argv[0]; }
 
-BI(bi_max_col_dummy) { return R_Nil; }
 
-BI(bi_environment_assign_dummy) { return R_Nil; }
 
 BI(bi_print) {
     // print(x, ...): S3 dispatch, else print.default

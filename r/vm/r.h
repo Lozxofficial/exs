@@ -247,8 +247,8 @@ void def_builtin(const char *name, BuiltinFn fn, int kind);
 int match_args(Obj *call, int argc, Obj **argv, Obj **names, const char **formals, int nf, Obj **out);
 #define BI(name) static Obj *name(Obj *call, int argc, Obj **argv, Obj **names, Obj *env)
 #define MATCH(f, a) match_args(call, argc, argv, names, f, ARRLEN(f), a)
-double tgamma_r(double x);
-double lgamma_r(double x);
+double r_gammafn(double x);
+double r_lgammafn(double x);
 Obj *arith_op(int op, Obj *x, Obj *y, Obj *call);
 Obj *compare_op(int op, Obj *x, Obj *y, Obj *call);
 Obj *subset(Obj *x, int nidx, Obj **idx, int drop, Obj *call);
