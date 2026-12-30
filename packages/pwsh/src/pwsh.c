@@ -116,7 +116,6 @@ static bool iprefix(const char *pfx, const char *name) {
     size_t n = strlen(pfx);
     return n && n <= strlen(name) && ieqn(pfx, name, n);
 }
-static bool is_name_char(int c) { return isalnum(c) || c == '_' || c == '?'; }
 
 // A growing text buffer.
 typedef struct {
@@ -1485,8 +1484,25 @@ static Node *parse_compare(P *p) {
     }
 }
 
-static Node *parse_logical(P *p) {
+// a ?? b (PowerShell 7): b when a is $null
+static Node *parse_coalesce(P *p) {
     Node *e = parse_compare(p);
+    for (;;) {
+        skip_ws(p);
+        if (!(ch(p, 0) == '?' && ch(p, 1) == '?' && ch(p, 2) != '=')) return e;
+        int pos = p->pos;
+        p->pos += 2;
+        skip_wsnl(p);
+        Node *n = node(N_BINARY, pos);
+        n->op = 'Q';
+        n->a = e;
+        n->b = parse_compare(p);
+        e = n;
+    }
+}
+
+static Node *parse_logical(P *p) {
+    Node *e = parse_coalesce(p);
     for (;;) {
         skip_ws(p);
         int op = 0, len = 0;
@@ -1500,14 +1516,34 @@ static Node *parse_logical(P *p) {
         Node *n = node(N_BINARY, pos);
         n->op = op;
         n->a = e;
-        n->b = parse_compare(p);
+        n->b = parse_coalesce(p);
         e = n;
     }
 }
 
 static Node *parse_expr(P *p) {
     skip_ws(p);
-    return parse_logical(p);
+    Node *e = parse_logical(p);
+    // cond ? a : b (PowerShell 7)
+    int save = p->pos;
+    skip_ws(p);
+    if (ch(p, 0) == '?' && p->pos > 0 && isspace((unsigned char)p->s[p->pos - 1]) && (ch(p, 1) == ' ' || ch(p, 1) == '\t' || ch(p, 1) == '\n')) {
+        int pos = p->pos;
+        p->pos++;
+        skip_wsnl(p);
+        Node *n = node(N_BINARY, pos);
+        n->op = 'T';
+        n->a = e;
+        n->b = parse_expr(p);
+        skip_wsnl(p);
+        if (ch(p, 0) != ':') perr(p, "Missing ':' in the ternary expression.");
+        p->pos++;
+        skip_wsnl(p);
+        n->c = parse_expr(p);
+        return n;
+    }
+    p->pos = save;
+    return e;
 }
 
 // --- commands ---
@@ -3996,7 +4032,6 @@ static void set_var(const char *name, V v) {
 }
 
 // Sets a variable in the nearest scope that has it, else locally ($x++ in a child scope).
-static void set_local(const char *name, V v) { set_var(name, v); }
 
 // --- output sinks ---
 
@@ -4715,6 +4750,11 @@ static V eval(Node *n) {
     case N_BINARY: {
         if (n->op == '&') return vbool(to_bool(eval(n->a)) && to_bool(eval(n->b)));
         if (n->op == '|') return vbool(to_bool(eval(n->a)) || to_bool(eval(n->b)));
+        if (n->op == 'Q') {
+            V a = eval(n->a);
+            return is_nullish(a) ? eval(n->b) : a;
+        }
+        if (n->op == 'T') return to_bool(eval(n->a)) ? eval(n->b) : eval(n->c);
         V a = eval(n->a);
         V b = eval(n->b);
         Node *left = n;
@@ -4735,7 +4775,14 @@ static V eval(Node *n) {
             if (args[i].t == V_VOID) args[i] = vnull;
         }
         g_cur = n;
-        return call_method(o, name, args, n->nkids, n->flags & 1);
+        V r = call_method(o, name, args, n->nkids, n->flags & 1);
+        // [ref]$var arguments write their new value back ([int]::TryParse("5", [ref]$n))
+        for (int i = 0; i < n->nkids; i++) {
+            Node *k = n->kids[i];
+            if (k->type == N_CAST && ieq(k->name->s, "ref") && k->a->type == N_VAR && args[i].t == V_REF)
+                set_var(k->a->name->s, args[i].r->v);
+        }
+        return r;
     }
     case N_INDEX: {
         V o = eval(n->a);
@@ -5716,6 +5763,13 @@ static void cmd_end(Cmd *c) {
         break;
     }
     case CK_FUNC:
+        // a process block runs once when the command gets no pipeline input
+        if (c->sb->process && !c->got_input && !c->n3) {
+            check_mandatory(c, false);
+            hash_sets(c->scope->vars, "_", vnull);
+            run_function_block(c, c->sb->process);
+            if (g_ctl && g_ctl != CTL_RETURN) break;
+        }
         hash_sets(c->scope->vars, "input", varr(c->input ? c->input : arr_new(0)));
         if (!c->sb->process && c->input && c->input->n) {
             // a function without a process block still binds pipeline input to its parameter
@@ -6414,7 +6468,6 @@ static V make_type(const char *name, bool must) {
     hash_sets(g_types, key, v);
     return v;
 }
-static TypeInfo *type_of_kind(const char *name) { return make_type(name, true).ty; }
 
 static Str *type_name_of(V v) { return v.ty->full; }
 
@@ -6587,17 +6640,17 @@ static V timespan_new(double secs) {
     double a = fabs(secs);
     int64_t ms_total = (int64_t)floor(a * 1000 + 0.5);
     int sign = secs < 0 ? -1 : 1;
-    obj_set(o, "Ticks", vint((int64_t)(secs * 1e7)));
     obj_set(o, "Days", vint(sign * (ms_total / 86400000)));
     obj_set(o, "Hours", vint(sign * (ms_total / 3600000 % 24)));
-    obj_set(o, "Milliseconds", vint(sign * (ms_total % 1000)));
     obj_set(o, "Minutes", vint(sign * (ms_total / 60000 % 60)));
     obj_set(o, "Seconds", vint(sign * (ms_total / 1000 % 60)));
+    obj_set(o, "Milliseconds", vint(sign * (ms_total % 1000)));
+    obj_set(o, "Ticks", vint((int64_t)(secs * 1e7)));
     obj_set(o, "TotalDays", vdbl(secs / 86400));
     obj_set(o, "TotalHours", vdbl(secs / 3600));
-    obj_set(o, "TotalMilliseconds", vdbl(secs * 1000));
     obj_set(o, "TotalMinutes", vdbl(secs / 60));
     obj_set(o, "TotalSeconds", vdbl(secs));
+    obj_set(o, "TotalMilliseconds", vdbl(secs * 1000));
     char buf[64];
     int64_t days = ms_total / 86400000;
     int64_t frac_ticks = (int64_t)floor((a - floor(a)) * 1e7 + 0.5);
@@ -8491,7 +8544,8 @@ static V obj_native_method(V obj, const char *n, V *args, int nargs, bool *found
         break;
     }
     case NK_ENCODING: {
-        bool utf16 = o->tostr && strstr(o->tostr->s, "Unicode");
+        V wn;
+        bool utf16 = obj_get(o, "WebName", &wn) && !strcmp(cstr(wn), "utf-16");
         if (MN("GetBytes")) {
             Str *s = to_str(args[0]);
             Arr *r = arr_new(s->len);
@@ -8949,7 +9003,7 @@ static V encoding_obj(const char *name) {
     V v = native_new(NK_ENCODING, "System.Text.UTF8Encoding");
     v.o->tostr = str_c(name);
     obj_set(v.o, "EncodingName", vstr(name));
-    obj_set(v.o, "WebName", vstr(strstr(name, "Unicode") ? "utf-16" : strstr(name, "ASCII") ? "us-ascii" : "utf-8"));
+    obj_set(v.o, "WebName", vstr(strstr(name, "UTF-8") ? "utf-8" : strstr(name, "Unicode") ? "utf-16" : strstr(name, "ASCII") ? "us-ascii" : "utf-8"));
     return v;
 }
 
@@ -10300,7 +10354,14 @@ static Str *cell_text(V v, int depth) {
                 break;
             }
             if (i) sb_puts(&b, ", ");
-            Str *s = depth > 0 ? to_str(v.a->v[i]) : cell_text(v.a->v[i], depth + 1);
+            V el = v.a->v[i];
+            Str *s;
+            if (el.t == V_OBJ && !strcmp(el.o->type->s, "System.Text.RegularExpressions.Match")) {
+                V nm;
+                s = obj_get(el.o, "Name", &nm) ? to_str(nm) : str_c("0"); // PowerShell shows the group name
+            } else {
+                s = depth > 0 ? to_str(el) : cell_text(el, depth + 1);
+            }
             sb_putn(&b, s->s, s->len);
         }
         sb_putc(&b, '}');
