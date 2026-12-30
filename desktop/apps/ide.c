@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SCHEME, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -160,6 +160,12 @@ static const struct lang langs[] = {
                "integer int real text blob numeric boolean varchar char float double date datetime",
                "null true false current_timestamp current_date current_time", "--", true, false, false, false,
                false, 'Q', HEX(0xD98FCB)},
+    [L_SCHEME] = {"Scheme", ".scm .ss .sld .sls",
+                  "define lambda let let* letrec letrec* if cond case else and or when unless do begin quote "
+                  "quasiquote unquote set! define-syntax let-syntax letrec-syntax syntax-rules define-record-type "
+                  "define-values let-values let*-values receive delay delay-force cons-stream case-lambda guard "
+                  "parameterize fluid-let named-lambda import include cond-expand assert",
+                  0, 0, ";", false, false, false, false, false, 'S', HEX(0x7FC7A8)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -417,7 +423,7 @@ static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
             state = c == '"' ? S_TRIPLE2 : S_TRIPLE1;
             continue;
         }
-        if (c == '"' || (c == '\'' && lang != L_MAKE && lang != L_CONF) || (c == '`' && lang == L_SHELL)) {
+        if (c == '"' || (c == '\'' && lang != L_MAKE && lang != L_CONF && lang != L_SCHEME) || (c == '`' && lang == L_SHELL)) {
             int end = string_end(s, n, i, !(lang == L_SHELL && c == '\''));
             int kind = T_STRING;
             if (lang == L_JSON) { // a key?
@@ -473,7 +479,8 @@ static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
         }
         if (is_ident(c) || ((lang == L_CONF || lang == L_MAKE) && i == first && c == '.')) {
             int e = i + 1;
-            while (e < n && (is_ident(s[e]) || ((lang == L_CONF || lang == L_MAKE) && (s[e] == '-' || s[e] == '.'))))
+            while (e < n && (is_ident(s[e]) || ((lang == L_CONF || lang == L_MAKE) && (s[e] == '-' || s[e] == '.')) ||
+                             (lang == L_SCHEME && strchr("-!?*<>=/+.:", s[e]) && s[e])))
                 e++;
             int kind = T_TEXT, len = e - i;
             int j = e;
@@ -492,7 +499,8 @@ static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
                 if (word_in(L->keywords, w, len)) kind = T_KEYWORD;
                 else if (word_in(L->types, w, len)) kind = T_TYPE;
                 else if (word_in(L->consts, w, len)) kind = T_CONST;
-                else if (j < n && s[j] == '(' && lang != L_MAKE && lang != L_CONF) kind = T_FUNC;
+                else if (lang == L_SCHEME ? i > 0 && s[i - 1] == '(' : j < n && s[j] == '(' && lang != L_MAKE && lang != L_CONF)
+                    kind = T_FUNC; // in Scheme, the word after "(" is the call
                 else if ((lang == L_JAVA || lang == L_KOTLIN) && s[i] >= 'A' && s[i] <= 'Z') kind = T_TYPE;
                 else if (lang == L_C && len > 2 && s[e - 2] == '_' && s[e - 1] == 't') kind = T_TYPE;
                 else if (lang == L_C || lang == L_JAVA || lang == L_KOTLIN) {
@@ -2290,6 +2298,7 @@ static void run(void) {
     const char *rel = rel_path(d->path), *dot = strrchr(base_name(d->path), '.');
     struct stat st;
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
+    else if (d->lang == L_SCHEME) snprintf(cmd, sizeof(cmd), "scheme '%s'", rel);
     else if (d->lang == L_SQL) // on a database in memory, unless the script opens one with .open
         snprintf(cmd, sizeof(cmd), "sql -header -table < '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);

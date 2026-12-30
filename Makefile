@@ -607,6 +607,10 @@ WINDOWS_TEST = --windows $(WINDOWS_DIR)
 win-test: $(HOST_EXWIN) $(WINDOWS_TEST_FILES)
 	python3 tools/winbins.py --run $(HOST_EXWIN) --out $(WINDOWS_DIR)
 
+# scheme: the scheme package's checks, run on the host (exs programs are static Linux binaries)
+scheme-test: $(BUILD)/pkgbin/scheme/src/scheme
+	@out="$$($< tests/scheme/r7rs.scm 2>&1)"; echo "$$out"; [ "$$out" = "all checks passed" ]
+
 test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
 	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
 

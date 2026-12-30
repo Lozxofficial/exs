@@ -5113,7 +5113,7 @@ static const char prelude[] =
     "      (let ((handler (car %handlers)))\n"
     "        (set! %handlers (cdr %handlers))\n"
     "        (handler obj)\n"
-    "        (%uncaught obj))))\n"
+    "        (raise obj))))\n"
     "(define (%message->string m)\n"
     "  (if (string? m) m (call-with-output-string (lambda (p) (display m p)))))\n"
     "(define (error message . irritants)\n"

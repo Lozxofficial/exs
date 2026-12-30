@@ -371,7 +371,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(11 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(12 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -450,6 +450,31 @@ SQL = [
      "sql compiles queries to bytecode"),
     (f"sql {SQL_DB} .tables\n", "\nitems  sales\n", None),
     (f"sql {SQL_DB} 'SELEC 1'\n", "Error: near \"SELEC\": syntax error", "sql reports syntax errors"),
+]
+
+# scheme (a package): Scheme compiled to bytecode. The NVMe disk is kept
+# between runs, so the program file of an earlier run goes first.
+SCHEME_FILE = "/mnt/nvme0/hello.scm"
+SCHEME = [
+    ("pkg -y install scheme\n", "installing scheme 1.0... done", None),
+    ("scheme -e '(define (fact n) (if (= n 0) 1 (* n (fact (- n 1)))))' '(fact 30)'\n",
+     "\n265252859812191058636308480000000\n", "scheme computes with exact integers of any size"),
+    ("scheme -e '(define (count n) (if (= n 0) (quote done) (count (- n 1))))' '(count 1000000)'\n", "\ndone\n",
+     "scheme runs tail calls in constant space"),
+    ("scheme -e '(+ 1 (call/cc (lambda (k) (* 10 (k 41)))))'\n", "\n42\n", "scheme has first-class continuations"),
+    ("scheme -e '(define-syntax swap! (syntax-rules () ((_ a b) (let ((tmp a)) (set! a b) (set! b tmp)))))' "
+     "'(define tmp 1)' '(define y 2)' '(swap! tmp y)' '(list tmp y)'\n", "\n(2 1)\n",
+     "scheme expands hygienic syntax-rules macros"),
+    (f"rm -f {SCHEME_FILE}\n", None, None),
+    (f"echo '(define-record-type point (make-point x y) point? (x px) (y py))' > {SCHEME_FILE}\n", None, None),
+    (f"echo '(display (map px (list (make-point 1 2) (make-point 3 4))))' >> {SCHEME_FILE}\n", None, None),
+    (f"scheme {SCHEME_FILE}\n", "\n(1 3)", "scheme runs a program file"),
+    (f"scheme -d {SCHEME_FILE}\n", "tail-call", "scheme shows the bytecode a program compiles to"),
+    ("echo '(map (lambda (x) (* x x)) (quote (1 2 3)))' | scheme\n", "\n(1 4 9)\n",
+     "scheme reads expressions from standard input"),
+    ("scheme -e '(guard (e (#t (display (condition/report-string e)))) (vector-ref (vector 1) 5))'\n",
+     "vector-ref: index out of range 5", "scheme catches errors with guard"),
+    ("scheme -e '(car 5)'\n", "Error: car: not a pair 5", "scheme reports an uncaught error"),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -1681,7 +1706,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(12 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(13 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1822,7 +1847,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + SCHEME + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
