@@ -507,7 +507,7 @@ with `-e`, or a loop over input lines with `-n`, `-p`, `-l`, `-a` and `-F`,
 and `-c` checks the syntax.
 
 ```sh
-perl /share/perl/examples/hello.pl            # examples: hello, wordfreq, shapes, dumper
+perl /usr/share/perl/examples/hello.pl           # examples: hello, wordfreq, shapes, dumper
 perl -e 'print "hello\n"'
 perl -lane 'print $F[0]' /etc/passwd          # the first field of each line
 ls | perl -ne 'print if /\.txt$/'

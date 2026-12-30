@@ -414,8 +414,8 @@ STRESS = [
 ]
 
 # perl (a package): Perl 5 compiled to bytecode for its own VM. The examples
-# ship in /share/perl/examples.
-PX = "/share/perl/examples"
+# ship in /usr/share/perl/examples.
+PX = "/usr/share/perl/examples"
 PERL = [
     ("pkg -y install perl > /dev/null; echo perl-installed\n", "\nperl-installed\n", None),
     ("perl -e 'print \"hello from perl\\n\"'\n", "\nhello from perl\n", "perl runs a program given with -e"),
@@ -426,9 +426,9 @@ PERL = [
     ("echo 'one two three' | perl -lane 'print scalar(@F), \" \", uc $F[1]'\n", "\n3 TWO\n",
      "perl -lane splits standard input into fields"),
     (f"perl {PX}/shapes.pl\n", "\ntotal area 46.71\n", "perl runs classes with inheritance and overloading"),
-    (f"perl {PX}/shapes.pl | head -1\n", "\nCircle    area    3.14\n", None),
-    (f"perl {PX}/dumper.pl | grep -c total\n", "\n2\n", "perl runs Data::Dumper and List::Util"),
-    (f"cat {PX}/hello.pl | perl {PX}/wordfreq.pl | head -1\n", "\nperl             5\n",
+    (f"perl {PX}/shapes.pl | head -n 1\n", "\nCircle    area    3.14\n", None),
+    (f"perl {PX}/dumper.pl | perl -ne '$n++ if /total/; END {{ print \"totals $n\\n\" }}'\n", "\ntotals 2\n", "perl runs Data::Dumper and List::Util"),
+    (f"cat {PX}/hello.pl | perl {PX}/wordfreq.pl | head -n 1\n", "\nperl             5\n",
      "perl reads files given on standard input"),
     ("perl -e 'eval { die \"oops\\n\" }; print \"caught $@\"; my $c = 0; sub f { $c++ } f() for 1..1000; print \"$c\\n\"'\n",
      "\ncaught oops\n1000\n", "perl catches die with eval"),

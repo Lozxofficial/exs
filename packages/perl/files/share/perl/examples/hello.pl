@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# The first Perl program: run it with  perl /share/perl/examples/hello.pl
+# The first Perl program: run it with  perl /usr/share/perl/examples/hello.pl
 use strict;
 use warnings;
 
