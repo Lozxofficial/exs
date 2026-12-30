@@ -522,7 +522,7 @@ BI(bi_string_code) {
     return false;
 }
 BI(bi_number_vars_dummy) { return true; }
-BI(bi_string) {
+BI(bi_text_to_string) {
     Buf b = {0};
     term t = deref(a[0]);
     if (TAG(t) == TAG_REF) inst_error();
@@ -1507,7 +1507,7 @@ void builtins_init(void) {
     reg_bi("string_to_atom", 2, bi_string_to_atom, true);
     reg_bi("string_code", 3, bi_string_code, true);
     reg_bi("string_length", 2, bi_string_length, true);
-    reg_bi("text_to_string", 2, bi_string, true);
+    reg_bi("text_to_string", 2, bi_text_to_string, true);
     reg_bi("$atom_concat", 3, bi_atom_concat, true);
     reg_bi("$string_concat", 3, bi_string_concat, true);
     reg_bi("$sub_text", 5, bi_sub_text, true);

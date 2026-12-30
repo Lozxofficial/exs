@@ -129,6 +129,26 @@ _Noreturn void resource_error(const char *what);
 _Noreturn void syntax_error(const char *msg);
 _Noreturn void fatal(const char *msg);
 
+enum {
+    I_H_VAR, I_H_VAL, I_H_CONST, I_H_BOX, I_H_STRUCT,
+    I_U_VAR, I_U_VAL, I_U_CONST, I_U_BOX, I_U_VOID,
+    I_P_VAR, I_P_VAL, I_P_CONST, I_P_BOX, I_P_STRUCT, I_P_VOID,
+    I_BI, I_CUT, I_FAIL,
+    I_E_TERM, I_E_REG, I_E_CONST, I_E_OP, I_E_IS, I_E_ISNEW, I_E_CMP,
+    I_FRAME, I_EXEC, I_PROCEED, I_NOPS
+};
+
+typedef struct {
+    size_t idx;
+    term old;
+} TrailEnt;
+extern TrailEnt *TR;
+extern size_t TRtop;
+void undo_trail_to(size_t tr);
+void streams_flush_all(void);
+term make_big(bool neg, const uint32_t *limbs, size_t n);
+const uint32_t *big_limbs(term t, size_t *n, bool *neg);
+
 // --- predicates ---
 typedef bool (*BiFn)(term *a);
 enum { P_UNDEF, P_USER, P_BUILTIN, P_CONTROL };
@@ -160,6 +180,8 @@ struct Clause {
 };
 
 Pred *pred_of(uint32_t f);
+void pred_wipe(Pred *p);
+void pred_sweep(Pred *p);
 extern uint64_t db_gen;
 Clause *compile_clause(term cl);
 void add_clause(Clause *c, bool front);

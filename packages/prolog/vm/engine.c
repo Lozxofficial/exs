@@ -5,21 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum {
-    I_H_VAR, I_H_VAL, I_H_CONST, I_H_BOX, I_H_STRUCT,
-    I_U_VAR, I_U_VAL, I_U_CONST, I_U_BOX, I_U_VOID,
-    I_P_VAR, I_P_VAL, I_P_CONST, I_P_BOX, I_P_STRUCT, I_P_VOID,
-    I_BI, I_CUT, I_FAIL,
-    I_E_TERM, I_E_REG, I_E_CONST, I_E_OP, I_E_IS, I_E_ISNEW, I_E_CMP,
-    I_FRAME, I_EXEC, I_PROCEED
-};
 
-typedef struct {
-    size_t idx;
-    term old;
-} TrailEnt;
-extern TrailEnt *TR;
-extern size_t TRtop;
+
+
 
 enum { CP_BARRIER, CP_CLAUSES, CP_ALT, CP_CATCH, CP_NOOP };
 typedef struct {
@@ -763,4 +751,11 @@ void engine_init(void) {
     f_not_done = functor_of(intern_z("$not_done"), 1);
     f_catch_exit = functor_of(intern_z("$catch_exit"), 1);
     f_cut_to = functor_of(intern_z("$cut_to"), 1);
+}
+
+void undo_trail_to(size_t tr) {
+    while (TRtop > tr) {
+        TRtop--;
+        H[TR[TRtop].idx] = TR[TRtop].old;
+    }
 }

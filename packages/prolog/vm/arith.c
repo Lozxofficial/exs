@@ -370,7 +370,7 @@ uint64_t pl_random(void) {
 }
 void pl_seed(uint64_t s) { rng_state = s ? s : 0x9e3779b97f4a7c15ull; }
 
-static void need_int(Num a) {
+static void need_intn(Num a) {
     if (a.k == N_FLT) type_error("integer", make_float(a.f));
 }
 static Num int_result_f(double d) { // float -> integer (for round etc.)
@@ -398,8 +398,8 @@ static Num ipow(Num base, sint e) {
 }
 
 static Num floordiv(Num a, Num b, bool want_mod, bool floor_it) {
-    need_int(a);
-    need_int(b);
+    need_intn(a);
+    need_intn(b);
     if (b.k == N_INT && b.i == 0) eval_error("zero_divisor");
     if (a.k == N_INT && b.k == N_INT && !(a.i == INT64_MIN && b.i == -1)) {
         sint q = a.i / b.i, r = a.i % b.i;
@@ -423,8 +423,8 @@ static Num floordiv(Num a, Num b, bool want_mod, bool floor_it) {
 }
 
 static Num gcd(Num a, Num b) {
-    need_int(a);
-    need_int(b);
+    need_intn(a);
+    need_intn(b);
     if (a.k == N_INT && b.k == N_INT && a.i != INT64_MIN && b.i != INT64_MIN) {
         sint x = a.i < 0 ? -a.i : a.i, y = b.i < 0 ? -b.i : b.i;
         while (y) {
@@ -573,8 +573,8 @@ static Num apply(int op, Num a, Num b) {
         return int_result_f(floor(a.f));
     case OP_SHR:
     case OP_SHL: {
-        need_int(a);
-        need_int(b);
+        need_intn(a);
+        need_intn(b);
         if (b.k != N_INT) resource_error("memory");
         sint s = b.i;
         bool left = op == OP_SHL;
@@ -595,33 +595,33 @@ static Num apply(int op, Num a, Num b) {
     case OP_AND:
     case OP_OR:
     case OP_XOR:
-        need_int(a);
-        need_int(b);
+        need_intn(a);
+        need_intn(b);
         if (a.k != N_INT || b.k != N_INT) repr_error("int64");
         return ni(op == OP_AND ? (a.i & b.i) : op == OP_OR ? (a.i | b.i) : (a.i ^ b.i));
     case OP_NOT:
-        need_int(a);
+        need_intn(a);
         if (a.k != N_INT) repr_error("int64");
         return ni(~a.i);
     case OP_MSB:
-        need_int(a);
+        need_intn(a);
         if (a.k == N_INT) {
             if (a.i <= 0) type_error("not_less_than_one", make_int(a.i));
             return ni(63 - __builtin_clzll((uint64_t)a.i));
         }
         return ni((sint)(a.b->n - 1) * 32 + 31 - __builtin_clz(a.b->l[a.b->n - 1]));
     case OP_LSB:
-        need_int(a);
+        need_intn(a);
         if (a.k != N_INT || a.i <= 0) repr_error("int64");
         return ni(__builtin_ctzll((uint64_t)a.i));
     case OP_POPCOUNT:
-        need_int(a);
+        need_intn(a);
         if (a.k != N_INT) repr_error("int64");
         return ni(__builtin_popcountll((uint64_t)a.i));
     case OP_GCD: return gcd(a, b);
     case OP_SUCC: return apply(OP_ADD, a, ni(1));
     case OP_RANDOM:
-        need_int(a);
+        need_intn(a);
         if (a.k != N_INT || a.i <= 0) dom_error("positive_integer", num_to_term(a));
         return ni((sint)(pl_random() % (uint64_t)a.i));
     case OP_RANDOMF: return nf((double)(pl_random() >> 11) / 9007199254740992.0);

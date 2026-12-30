@@ -15,12 +15,6 @@ void streams_flush_all(void);
 void pred_wipe(Pred *p);
 void disassemble(Clause *cl, Stream *s);
 
-static uint32_t need_atom(term t) {
-    t = deref(t);
-    if (TAG(t) == TAG_REF) inst_error();
-    if (TAG(t) != TAG_ATM) type_error("atom", t);
-    return (uint32_t)VAL(t);
-}
 
 // --- writing ---
 static bool out_term(Stream *s, term t, int flags) {
@@ -839,7 +833,6 @@ static uint32_t load_counter;
 static uint32_t cur_load;
 static bool loading_lib;
 static const char *cur_file = "user";
-static term *init_goals; // initialization/1 goals of the file being loaded
 static Block **init_blocks;
 static size_t ninit;
 Block *main_goal; // initialization(G, main)
@@ -1014,7 +1007,15 @@ bool consult_stream(Stream *s, const char *name) {
         if (rc == 1 && deref(done) == a_true) break;
         Htop = h;
     }
-    // initialization/1 goals
+    // initialization/1 goals: run now, or kept for a compiled program
+    extern bool compile_mode;
+    extern Block **saved_inits;
+    extern size_t nsaved_inits;
+    if (compile_mode) {
+        saved_inits = realloc(saved_inits, (nsaved_inits + ninit + 1) * sizeof(Block *));
+        for (size_t i = 0; i < ninit; i++) saved_inits[nsaved_inits++] = init_blocks[i];
+        ninit = 0;
+    }
     for (size_t i = 0; i < ninit; i++) {
         term g = block_to_heap(init_blocks[i]);
         int rc = solve_start(g);

@@ -143,11 +143,6 @@ term deref(term t) {
     return t;
 }
 
-// the trail: old cell values to put back on backtracking
-typedef struct {
-    size_t idx;
-    term old;
-} TrailEnt;
 TrailEnt *TR;
 size_t TRtop, TRcap;
 

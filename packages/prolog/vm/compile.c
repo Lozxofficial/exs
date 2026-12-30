@@ -11,14 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum {
-    I_H_VAR, I_H_VAL, I_H_CONST, I_H_BOX, I_H_STRUCT,
-    I_U_VAR, I_U_VAL, I_U_CONST, I_U_BOX, I_U_VOID,
-    I_P_VAR, I_P_VAL, I_P_CONST, I_P_BOX, I_P_STRUCT, I_P_VOID,
-    I_BI, I_CUT, I_FAIL,
-    I_E_TERM, I_E_REG, I_E_CONST, I_E_OP, I_E_IS, I_E_ISNEW, I_E_CMP,
-    I_FRAME, I_EXEC, I_PROCEED, I_NOPS
-};
+
 
 // operand layout per instruction, for the disassembler and the image writer:
 // 'a' register in a, 'b' register in b, 'F' functor in b, 'n' number in a,

@@ -44,7 +44,7 @@ void format_float(Buf *b, double d) {
     buf_adds(b, out);
 }
 
-static bool is_symch(int c) { return c > 0 && strchr("+-*/\\^<>=~:.?@#&$", c) != NULL; }
+static bool w_symch(int c) { return c > 0 && strchr("+-*/\\^<>=~:.?@#&$", c) != NULL; }
 static bool is_alnumch(int c) { return c == '_' || isalnum(c) || c >= 0x80; }
 
 // does an atom need quotes to read back?
@@ -56,9 +56,9 @@ static bool atom_needs_quotes(const char *s, size_t n) {
             if (!is_alnumch((uint8_t)s[i])) return true;
         return false;
     }
-    if (is_symch((uint8_t)s[0])) {
+    if (w_symch((uint8_t)s[0])) {
         for (size_t i = 0; i < n; i++)
-            if (!is_symch((uint8_t)s[i])) return true;
+            if (!w_symch((uint8_t)s[i])) return true;
         return false;
     }
     return true;
@@ -67,7 +67,7 @@ static bool atom_needs_quotes(const char *s, size_t n) {
 static void add_token(Buf *b, const char *s, size_t n) {
     if (b->len && n) {
         int last = (uint8_t)b->s[b->len - 1], first = (uint8_t)s[0];
-        if ((is_alnumch(last) && is_alnumch(first)) || (is_symch(last) && is_symch(first)) ||
+        if ((is_alnumch(last) && is_alnumch(first)) || (w_symch(last) && w_symch(first)) ||
             (last == ',' && 0))
             buf_addc(b, ' ');
     }
