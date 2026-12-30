@@ -291,6 +291,8 @@ struct AdtDef {
     const char *lang;  // "String", "Vec", "Box", "Option"...
     bool is_copy;      // derive(Copy) or prelude lang copy
     int repr_int;      // enum #[repr(u8)] etc: 0 or IK_*
+    const char *gen_src, *where_src;  // source of <...> and where preds, for derives
+    int default_variant;  // #[default] variant + 1
 };
 
 typedef struct TraitItemType {

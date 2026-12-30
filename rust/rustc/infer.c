@@ -1680,7 +1680,9 @@ static void scope_bindings(Ctx *cx, int before) {
 
 static bool diverges_ty(Type *t) { return ty_resolve(t)->kind == TY_NEVER; }
 
-static Type *check_block(Ctx *cx, Node *b, Type *expected) {
+static Type *check_block_inner(Ctx *cx, Node *b, Type *expected);
+static Type *check_block(Ctx *cx, Node *b, Type *expected) { return rec(cx, b, check_block_inner(cx, b, expected)); }
+static Type *check_block_inner(Ctx *cx, Node *b, Type *expected) {
     Scope *saved = cx->scope;
     Env saved_env = cx->env;
     if (b->item) cx->env.mod = (Module *)b->item;  // a block with items is a scope of its own

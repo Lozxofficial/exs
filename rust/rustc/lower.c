@@ -734,7 +734,7 @@ static LPlace lower_intrinsic(LCtx *lc, Node *e, Callee *c0, List *args, Type *r
         LPlace v = ARG(0);
         int64_t s1 = L(T0).size, s2 = L(T1).size;
         mov(lc, r.o, v.o, s1 < s2 ? s1 : s2);
-    } else if (!strcmp(n, "make_slice") || !strcmp(n, "make_str")) {
+    } else if (!strcmp(n, "make_slice") || !strcmp(n, "make_slice_mut") || !strcmp(n, "make_str")) {
         // (ptr, len) -> fat pointer
         LPlace p = ARG(0);
         LPlace k = ARG(1);
@@ -1729,7 +1729,7 @@ static void lower_pat(LCtx *lc, Node *p, LPlace v, Type *t, int fail) {
         if (c) {
             Instance *ci = callee_inst(c, p->loc);
             LPlace cv = call_inst(lc, ci->idx, NULL, 0, t);
-            if (is_prim_type: (t->kind == TY_INT || t->kind == TY_CHAR || t->kind == TY_BOOL || t->kind == TY_FLOAT)) {
+            if (t->kind == TY_INT || t->kind == TY_CHAR || t->kind == TY_BOOL || t->kind == TY_FLOAT) {
                 jz(lc, bin(lc, BIN_EQ, v.o, cv.o, t), fail);
                 return;
             }

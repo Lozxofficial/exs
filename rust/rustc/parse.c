@@ -1677,6 +1677,7 @@ static void parse_attrs(Parser *P, List *attrs, bool *cfg_skip) {
         }
         if (name == intern0("intrinsic")) list_push(attrs, (void *)intern0("intrinsic"));
         if (name == intern0("test")) list_push(attrs, (void *)intern0("test"));
+        if (name == intern0("default") && is_p(peekn(P, 1), "]")) list_push(attrs, (void *)intern0("default"));
         if (name == intern0("repr") && is_p(peekn(P, 1), "(")) {
             list_push(attrs, (void *)intern0(fmt("repr:%s", peekn(P, 2)->text)));
         }
@@ -1966,12 +1967,16 @@ static Item *parse_item(Parser *P, List *attrs) {
         a->kind = ADT_STRUCT;
         a->loc = loc;
         a->name = it->name = expect_ident(P);
+        int g0 = P->pos;
         a->generics = parse_generics(P);
+        a->gen_src = src_text(P, g0, P->pos);
         a->mod = P->mod;
         Variant *v = xmalloc(sizeof(Variant));
         v->name = a->name;
         v->adt = a;
+        int w0 = P->pos;
         parse_where(P, a->generics);
+        a->where_src = P->pos > w0 ? src_text(P, w0 + 1, P->pos) : "";
         if (eat(P, ";")) v->kind = VK_UNIT;
         else if (at(P, "(")) {
             next(P);
@@ -1994,9 +1999,13 @@ static Item *parse_item(Parser *P, List *attrs) {
         a->kind = ADT_ENUM;
         a->loc = loc;
         a->name = it->name = expect_ident(P);
+        int g0 = P->pos;
         a->generics = parse_generics(P);
+        a->gen_src = src_text(P, g0, P->pos);
         a->mod = P->mod;
+        int w0 = P->pos;
         parse_where(P, a->generics);
+        a->where_src = P->pos > w0 ? src_text(P, w0 + 1, P->pos) : "";
         expect(P, "{");
         int64_t discr = 0;
         while (!at(P, "}")) {
@@ -2025,6 +2034,7 @@ static Item *parse_item(Parser *P, List *attrs) {
                 discr = neg ? -(int64_t)d->ival : (int64_t)d->ival;
             }
             v->discr_val = discr++;
+            if (has_attr(&a2, "default")) a->default_variant = v->index + 1;
             list_push(&a->variants, v);
             if (!eat(P, ",")) break;
         }
@@ -2034,6 +2044,7 @@ static Item *parse_item(Parser *P, List *attrs) {
         for (int i = 0; i < attrs->len; i++) {
             const char *s = attrs->items[i];
             if (!strncmp(s, "derive:", 7)) list_push(&it->adt->derives, (void *)intern0(s + 7));
+            if (!strcmp(s, "derive:Copy")) it->adt->is_copy = true;
             if (!strncmp(s, "lang:", 5)) it->adt->lang = intern0(s + 5);
             if (!strncmp(s, "repr:", 5)) {
                 static const char *names[] = {"i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"};
@@ -2228,6 +2239,212 @@ static Item *parse_item(Parser *P, List *attrs) {
     expected(P, "item");
 }
 
+static void parse_items(Parser *P, Module *m, const char *close);
+
+// ---------- #[derive] ----------
+// A derive becomes impl source text, parsed like the user's own code.
+
+static void derive_head(Buf *b, AdtDef *a, const char *trait, const char *bound) {
+    // impl<generics> trait for Name<params> where params: bound, original preds
+    Generics *g = a->generics;
+    const char *gs = a->gen_src && *a->gen_src ? a->gen_src : "";
+    buf_printf(b, "impl%s %s for %s", gs, trait, a->name);
+    if (g->params.len) {
+        buf_adds(b, "<");
+        for (int i = 0; i < g->params.len; i++)
+            buf_printf(b, "%s%s", i ? ", " : "", ((GenericParam *)g->params.items[i])->name);
+        buf_adds(b, ">");
+    }
+    bool any = false;
+    for (int i = 0; i < g->params.len; i++) {
+        GenericParam *gp = g->params.items[i];
+        if (gp->is_const || !bound) continue;
+        buf_printf(b, "%s%s: %s", any ? ", " : " where ", gp->name, bound);
+        any = true;
+    }
+    if (a->where_src && *a->where_src) buf_printf(b, "%s%s", any ? ", " : " where ", a->where_src);
+    buf_adds(b, " {\n");
+}
+
+// pattern for variant v binding fields as <pfx>0, <pfx>1...
+static void derive_pat(Buf *b, AdtDef *a, Variant *v, const char *pfx) {
+    if (a->kind == ADT_ENUM) buf_printf(b, "%s::%s", a->name, v->name);
+    else buf_printf(b, "%s", a->name);
+    if (v->kind == VK_UNIT) return;
+    buf_adds(b, v->kind == VK_TUPLE ? "(" : " { ");
+    for (int i = 0; i < v->fields.len; i++) {
+        FieldDef *f = v->fields.items[i];
+        if (v->kind == VK_TUPLE) buf_printf(b, "%s%s%d", i ? ", " : "", pfx, i);
+        else buf_printf(b, "%s%s: %s%d", i ? ", " : "", f->name, pfx, i);
+    }
+    buf_adds(b, v->kind == VK_TUPLE ? ")" : " }");
+}
+
+static void derive_one(Buf *b, AdtDef *a, const char *d) {
+    bool is_copy = false;
+    for (int i = 0; i < a->derives.len; i++)
+        if (!strcmp(a->derives.items[i], "Copy")) is_copy = true;
+    const char *S = "::std";
+    if (!strcmp(d, "Copy") || !strcmp(d, "Eq")) {
+        derive_head(b, a, fmt("%s::%s", S, !strcmp(d, "Copy") ? "marker::Copy" : "cmp::Eq"), fmt("%s::%s", S, !strcmp(d, "Copy") ? "marker::Copy" : "cmp::Eq"));
+        buf_adds(b, "}\n");
+        return;
+    }
+    if (!strcmp(d, "Clone")) {
+        derive_head(b, a, "::std::clone::Clone", "::std::clone::Clone");
+        buf_adds(b, "fn clone(&self) -> Self {\n");
+        if (is_copy) buf_adds(b, "*self\n");
+        else {
+            buf_adds(b, "match self {\n");
+            for (int k = 0; k < a->variants.len; k++) {
+                Variant *v = a->variants.items[k];
+                derive_pat(b, a, v, "__a");
+                buf_adds(b, " => ");
+                if (a->kind == ADT_ENUM) buf_printf(b, "%s::%s", a->name, v->name);
+                else buf_printf(b, "%s", a->name);
+                if (v->kind != VK_UNIT) {
+                    buf_adds(b, v->kind == VK_TUPLE ? "(" : " { ");
+                    for (int i = 0; i < v->fields.len; i++) {
+                        FieldDef *f = v->fields.items[i];
+                        if (v->kind == VK_STRUCT) buf_printf(b, "%s: ", f->name);
+                        buf_printf(b, "::std::clone::Clone::clone(__a%d), ", i);
+                    }
+                    buf_adds(b, v->kind == VK_TUPLE ? ")" : " }");
+                }
+                buf_adds(b, ",\n");
+            }
+            buf_adds(b, "}\n");
+        }
+        buf_adds(b, "}\n}\n");
+        return;
+    }
+    if (!strcmp(d, "Debug")) {
+        derive_head(b, a, "::std::fmt::Debug", "::std::fmt::Debug");
+        buf_adds(b, "fn fmt(&self, f: &mut ::std::fmt::Formatter) -> ::std::fmt::Result {\nmatch self {\n");
+        for (int k = 0; k < a->variants.len; k++) {
+            Variant *v = a->variants.items[k];
+            derive_pat(b, a, v, "__a");
+            buf_adds(b, " => ");
+            if (v->kind == VK_UNIT) buf_printf(b, "f.write_str(\"%s\")", v->name);
+            else if (v->kind == VK_TUPLE) {
+                buf_printf(b, "f.debug_tuple(\"%s\")", v->name);
+                for (int i = 0; i < v->fields.len; i++) buf_printf(b, ".field(__a%d)", i);
+                buf_adds(b, ".finish()");
+            } else {
+                buf_printf(b, "f.debug_struct(\"%s\")", v->name);
+                for (int i = 0; i < v->fields.len; i++)
+                    buf_printf(b, ".field(\"%s\", __a%d)", ((FieldDef *)v->fields.items[i])->name, i);
+                buf_adds(b, ".finish()");
+            }
+            buf_adds(b, ",\n");
+        }
+        buf_adds(b, "}\n}\n}\n");
+        return;
+    }
+    if (!strcmp(d, "PartialEq")) {
+        derive_head(b, a, "::std::cmp::PartialEq", "::std::cmp::PartialEq");
+        buf_adds(b, "fn eq(&self, other: &Self) -> bool {\n");
+        if (a->kind == ADT_ENUM)
+            buf_adds(b, "if ::std::intrinsics::discriminant(self) != ::std::intrinsics::discriminant(other) { return false; }\n");
+        buf_adds(b, "match (self, other) {\n");
+        for (int k = 0; k < a->variants.len; k++) {
+            Variant *v = a->variants.items[k];
+            if (v->kind == VK_UNIT) continue;
+            buf_adds(b, "(");
+            derive_pat(b, a, v, "__a");
+            buf_adds(b, ", ");
+            derive_pat(b, a, v, "__b");
+            buf_adds(b, ") => true");
+            for (int i = 0; i < v->fields.len; i++) buf_printf(b, " && ::std::cmp::PartialEq::eq(__a%d, __b%d)", i, i);
+            buf_adds(b, ",\n");
+        }
+        buf_adds(b, "_ => true,\n}\n}\n}\n");
+        return;
+    }
+    if (!strcmp(d, "PartialOrd") || !strcmp(d, "Ord")) {
+        bool ord = !strcmp(d, "Ord");
+        derive_head(b, a, ord ? "::std::cmp::Ord" : "::std::cmp::PartialOrd", ord ? "::std::cmp::Ord" : "::std::cmp::PartialOrd");
+        const char *m = ord ? "cmp" : "partial_cmp";
+        const char *eq = ord ? "::std::cmp::Ordering::Equal" : "::std::option::Option::Some(::std::cmp::Ordering::Equal)";
+        buf_printf(b, "fn %s(&self, other: &Self) -> %s {\n", m, ord ? "::std::cmp::Ordering" : "::std::option::Option<::std::cmp::Ordering>");
+        if (a->kind == ADT_ENUM) {
+            buf_adds(b, "let __i = match self {");
+            for (int k = 0; k < a->variants.len; k++) buf_printf(b, " %s::%s { .. } => %d,", a->name, ((Variant *)a->variants.items[k])->name, k);
+            buf_adds(b, " };\nlet __j = match other {");
+            for (int k = 0; k < a->variants.len; k++) buf_printf(b, " %s::%s { .. } => %d,", a->name, ((Variant *)a->variants.items[k])->name, k);
+            buf_printf(b, " };\nif __i != __j { return ::std::cmp::%s::%s(&__i, &__j); }\n", ord ? "Ord" : "PartialOrd", m);
+        }
+        buf_adds(b, "match (self, other) {\n");
+        for (int k = 0; k < a->variants.len; k++) {
+            Variant *v = a->variants.items[k];
+            if (v->kind == VK_UNIT) continue;
+            buf_adds(b, "(");
+            derive_pat(b, a, v, "__a");
+            buf_adds(b, ", ");
+            derive_pat(b, a, v, "__b");
+            buf_adds(b, ") => {\n");
+            for (int i = 0; i < v->fields.len; i++)
+                buf_printf(b, "match ::std::cmp::%s::%s(__a%d, __b%d) { %s => {} __c => return __c, }\n", ord ? "Ord" : "PartialOrd", m, i, i, eq);
+            buf_printf(b, "%s\n}\n", eq);
+        }
+        buf_printf(b, "_ => %s,\n}\n}\n}\n", eq);
+        return;
+    }
+    if (!strcmp(d, "Hash")) {
+        derive_head(b, a, "::std::hash::Hash", "::std::hash::Hash");
+        buf_adds(b, "fn hash<__H: ::std::hash::Hasher>(&self, state: &mut __H) {\n");
+        if (a->kind == ADT_ENUM) buf_adds(b, "::std::hash::Hash::hash(&::std::intrinsics::discriminant(self), state);\n");
+        buf_adds(b, "match self {\n");
+        for (int k = 0; k < a->variants.len; k++) {
+            Variant *v = a->variants.items[k];
+            derive_pat(b, a, v, "__a");
+            buf_adds(b, " => {");
+            for (int i = 0; i < v->fields.len; i++) buf_printf(b, " ::std::hash::Hash::hash(__a%d, state);", i);
+            buf_adds(b, " }\n");
+        }
+        buf_adds(b, "}\n}\n}\n");
+        return;
+    }
+    if (!strcmp(d, "Default")) {
+        derive_head(b, a, "::std::default::Default", "::std::default::Default");
+        buf_adds(b, "fn default() -> Self {\n");
+        Variant *v = a->variants.items[a->kind == ADT_ENUM ? (a->default_variant ? a->default_variant - 1 : 0) : 0];
+        if (a->kind == ADT_ENUM) buf_printf(b, "%s::%s", a->name, v->name);
+        else buf_printf(b, "%s", a->name);
+        if (v->kind != VK_UNIT) {
+            buf_adds(b, v->kind == VK_TUPLE ? "(" : " { ");
+            for (int i = 0; i < v->fields.len; i++) {
+                FieldDef *f = v->fields.items[i];
+                if (v->kind == VK_STRUCT) buf_printf(b, "%s: ", f->name);
+                buf_adds(b, "::std::default::Default::default(), ");
+            }
+            buf_adds(b, v->kind == VK_TUPLE ? ")" : " }");
+        }
+        buf_adds(b, "\n}\n}\n");
+        return;
+    }
+    fatal_at(a->loc, "cannot derive `%s`", d);
+}
+
+static void derive_items(Parser *P, Module *m, AdtDef *a) {
+    Buf b = {0};
+    for (int i = 0; i < a->derives.len; i++) derive_one(&b, a, a->derives.items[i]);
+    buf_addc(&b, 0);
+    SrcFile *f = xmalloc(sizeof *f);
+    f->path = a->loc.file ? a->loc.file->path : "<derive>";
+    f->text = b.s;
+    f->len = strlen(b.s);
+    Parser Q = *P;
+    Q.file = f;
+    Q.t = lex(f, &Q.n);
+    for (int i = 0; i < Q.n; i++) Q.t[i].loc = a->loc;
+    Q.pos = 0;
+    Q.splice = NULL;
+    Q.nsplice = 0;
+    parse_items(&Q, m, NULL);
+    P->next_id = Q.next_id;
+}
+
 static void parse_items(Parser *P, Module *m, const char *close) {
     while (!(close ? at(P, close) : peek(P)->kind == TK_EOF)) {
         if (peek(P)->kind == TK_EOF) expected(P, close ? fmt("`%s`", close) : "item");
@@ -2254,6 +2471,7 @@ static void parse_items(Parser *P, Module *m, const char *close) {
         if (it->trait) it->trait->mod = m;
         if (it->impl) it->impl->mod = m;
         list_push(&m->items, it);
+        if (it->adt && it->adt->derives.len) derive_items(P, m, it->adt);
     }
 }
 

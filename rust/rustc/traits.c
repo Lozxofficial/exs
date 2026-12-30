@@ -32,6 +32,11 @@ void env_for_fn(Env *env, FnDecl *fd, Type **targs, int ntargs, Type *self_ty) {
     env->mod = fd->mod;
     env->self_ty = self_ty;
     int k = 0;
+    if (fd->trait) env->cur_trait = fd->trait;
+    if (fd->impl && fd->impl->trait_path) {
+        if (!fd->impl->trait) fd->impl->trait = path_trait(fd->impl->mod, fd->impl->trait_path, fd->impl->loc);
+        env->cur_trait = fd->impl->trait;
+    }
     if (fd->trait) {
         if (!env->self_ty && ntargs > 0) env->self_ty = targs[0];
         k = 1;
@@ -55,6 +60,7 @@ void env_for_impl(Env *env, ImplDef *im, Type **args) {
     memset(env, 0, sizeof *env);
     env->ctx = cx;
     env->mod = im->mod;
+    if (im->trait) env->cur_trait = im->trait;
     Generics *g = im->generics;
     for (int i = 0; i < g->params.len; i++) env_add(env, ((GenericParam *)g->params.items[i])->name, args[i], g);
 }
@@ -273,6 +279,11 @@ static Type *adt_with_args(Env *env, AdtDef *a, PathSeg *seg, Loc loc) {
 // trait given (T::Item): the bounds of a generic parameter, or any trait
 // with an impl for the type.
 static TraitDef *assoc_trait_for(Env *env, const char *pname, Type *base, const char *name, Loc loc) {
+    if (pname == SS() && env->cur_trait) {
+        TraitDef *tr = env->cur_trait;
+        for (int q = 0; q < tr->assoc.len; q++)
+            if (((AssocTy *)tr->assoc.items[q])->name == name) return tr;
+    }
     if (pname) {
         for (int i = 0; i < env->n; i++) {
             if (env->names[i] != pname || !env->gens[i]) continue;

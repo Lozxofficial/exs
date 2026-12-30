@@ -14,6 +14,7 @@ typedef struct Env {
     Type *self_ty;
     Module *mod;
     Ctx *ctx;  // pending obligations go here (NULL: none)
+    TraitDef *cur_trait;  // inside a trait or a trait impl: Self::X means this trait's X
     Loc loc;
 } Env;
 
