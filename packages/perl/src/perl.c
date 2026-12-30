@@ -23,7 +23,7 @@
 
 extern char **environ;
 
-static Proto *compile_source(const char *src, size_t len, const char *file, const char *pkg, bool want_value, bool as_sub, Lexer *out_lexer) {
+static Proto *compile_source(const char *src, size_t len, const char *file, const char *pkg, bool want_value, FuncState *outer, Lexer *out_lexer) {
     Parser P;
     memset(&P, 0, sizeof P);
     P.L.src = src;
@@ -36,7 +36,7 @@ static Proto *compile_source(const char *src, size_t len, const char *file, cons
     cur_file = file;
     Node *prog = parse_program(&P);
     cur_file = file;
-    Proto *p = as_sub ? compile_sub(NULL, prog, "(eval)", P.pkg, true, 1) : compile_program(prog, intern(pkg), want_value);
+    Proto *p = outer ? compile_sub(outer, prog, "(eval)", P.pkg, true, 1) : compile_program(prog, intern(pkg), want_value);
     cur_file = saved;
     setup_data_handle(&P.L, P.pkg);
     if (out_lexer) *out_lexer = P.L;
@@ -238,7 +238,7 @@ int main(int argc, char **argv) {
     }
     const char *file = intern(script);
     Lexer L;
-    Proto *p = compile_source(src, len, file, "main", false, false, &L);
+    Proto *p = compile_source(src, len, file, "main", false, NULL, &L);
     if (check) {
         fprintf(stderr, "%s syntax OK\n", script);
         return 0;

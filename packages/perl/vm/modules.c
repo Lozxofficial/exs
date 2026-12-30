@@ -4,7 +4,6 @@
 // more modules are written in Perl (perl_modules below) and compiled on
 // first use.
 
-static Proto *compile_source(const char *src, size_t len, const char *file, const char *pkg, bool want_value, bool as_sub, Lexer *out_lexer);
 
 // --- running code while parsing ----------------------------------------------
 
@@ -1601,7 +1600,7 @@ static bool builtin_module(const char *rel) {
             const char *src = perl_modules[i][1];
             char file[256];
             snprintf(file, sizeof file, "(built in)/%s", rel);
-            Proto *p = compile_source(src, strlen(src), intern(file), "main", true, false, NULL);
+            Proto *p = compile_source(src, strlen(src), intern(file), "main", true, NULL, NULL);
             const char *saved = import_pkg;
             int saved_base = import_base;
             import_pkg = NULL;

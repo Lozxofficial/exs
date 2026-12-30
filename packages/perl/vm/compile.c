@@ -63,7 +63,16 @@ typedef struct LocalVar {
     const char *pkg;
     bool state;
     int static_idx;
+    bool is_cap;  // eval STRING: a capture of the running sub (slot is its index)
+    Proto *sp;    // eval STRING: whose statics
 } LocalVar;
+
+// the lexicals an eval STRING can see, saved when its caller is compiled
+typedef struct EvalScope {
+    const char *pkg;
+    LocalVar *v;
+    int nv;
+} EvalScope;
 
 typedef struct Loop {
     const char *label;
@@ -271,7 +280,10 @@ static bool resolve_lex(FuncState *fs, const char *key, VarRef *out) {
         } else if (v->state) {
             out->kind = VAR_STATIC;
             out->idx = v->static_idx;
-            out->sp = fs->p;
+            out->sp = v->sp ? v->sp : fs->p;
+        } else if (v->is_cap) {
+            out->kind = VAR_CAP;
+            out->idx = v->slot;
         } else {
             out->kind = VAR_PAD;
             out->idx = v->slot;
@@ -1577,10 +1589,40 @@ static void compile_expr(FuncState *fs, Node *n, int ctx) {
         emit1(fs, OP_EVAL_CALL, ctx);
         return;
     }
-    case N_EVAL_STR:
+    case N_EVAL_STR: {
         compile_scalar(fs, n->a);
-        emit2(fs, OP_EVAL_STR, ctx, add_ptr(fs, (void *)fs->pkg));
+        // what the code may refer to: every lexical in sight
+        EvalScope *sc = xcalloc(1, sizeof *sc);
+        sc->pkg = fs->pkg;
+        for (FuncState *o = fs; o; o = o->outer)
+            for (int i = o->nv - 1; i >= 0; i--) {
+                const char *key = o->v[i].key;
+                bool dup = false;
+                for (int k = 0; k < sc->nv; k++)
+                    if (!strcmp(sc->v[k].key, key)) dup = true;
+                if (dup) continue;
+                VarRef r;
+                if (!resolve_lex(fs, key, &r)) continue;
+                sc->v = xrealloc(sc->v, (sc->nv + 1) * sizeof(LocalVar));
+                LocalVar *e = &sc->v[sc->nv++];
+                memset(e, 0, sizeof *e);
+                e->key = xstrdup(key);
+                e->slot = r.idx;
+                if (r.kind == VAR_CAP) e->is_cap = true;
+                else if (r.kind == VAR_GV) {
+                    e->our = true;
+                    e->pkg = r.gv->pkg;
+                    e->slot = -1;
+                } else if (r.kind == VAR_STATIC) {
+                    e->state = true;
+                    e->static_idx = r.idx;
+                    e->sp = r.sp;
+                    e->slot = -1;
+                }
+            }
+        emit2(fs, OP_EVAL_STR, ctx, add_ptr(fs, sc));
         return;
+    }
     case N_DO_FILE: {
         Node *f = mk_func(BI_REQUIRE, n->line);
         add_kid(f, n->a ? n->a : mk_dollar_underscore(n->line));

@@ -1036,7 +1036,7 @@ static void call_builtin(int id, Obj **args, int n, int ctx) {
 
 // --- require, do FILE, eval STRING -------------------------------------------
 
-static Proto *compile_source(const char *src, size_t len, const char *file, const char *pkg, bool want_value, bool as_sub, Lexer *out_lexer);
+static Proto *compile_source(const char *src, size_t len, const char *file, const char *pkg, bool want_value, FuncState *outer, Lexer *out_lexer);
 
 static char *read_file(const char *path, size_t *len) {
     FILE *f = fopen(path, "rb");
@@ -1136,7 +1136,7 @@ static SV *do_require(SV *arg, int kind) {
     if (!src) die_fmt("Can't read %s: %s", path, strerror(errno));
     if (kind != 2) hv_stores(inc_hv, rel, sv_pv(path));
     Lexer L;
-    Proto *p = compile_source(src, len, intern(path), "main", true, false, &L);
+    Proto *p = compile_source(src, len, intern(path), "main", true, NULL, &L);
     const char *saved = import_pkg;
     import_pkg = NULL;
     SV *r = run_main(p, CTX_SCALAR);
@@ -1150,7 +1150,8 @@ static SV *do_require(SV *arg, int kind) {
 
 static int eval_count;
 
-static void op_eval_str(Frame *f, int ctx, const char *pkg) {
+static void op_eval_str(Frame *f, int ctx, EvalScope *sc) {
+    const char *pkg = sc->pkg;
     SV *code = as_sv(pop());
     size_t len;
     const char *s = sv_str(code, &len);
@@ -1159,12 +1160,17 @@ static void op_eval_str(Frame *f, int ctx, const char *pkg) {
     char name[64];
     snprintf(name, sizeof name, "(eval %d)", ++eval_count);
     eval_push(vm.nframe, ctx);
-    Proto *p = compile_source(src, len, intern(name), pkg, true, true, NULL);
-    CV *cv = cv_new();
-    cv->p = p;
+    // the caller's lexicals, as an enclosing scope
+    FuncState outer;
+    memset(&outer, 0, sizeof outer);
+    outer.p = f->p;
+    outer.v = sc->v;
+    outer.nv = sc->nv;
+    outer.capv = sc->nv;
+    outer.pkg = pkg;
+    Proto *p = compile_source(src, len, intern(name), pkg, true, &outer, NULL);
+    CV *cv = make_closure(p, f);
     cv->name = "(eval)";
-    cv->pkg = pkg;
-    cv->caps = xcalloc(1, sizeof(Obj *));
     if (!f->args) f->args = av_new();
     INC(f->args);
     Frame *nf = frame_push(p, cv, f->args, ctx);

@@ -1002,7 +1002,7 @@ static void op_sort(Frame *f, int flags, int ctx);
 static void op_readline(int ctx);
 static void op_filetest(int op);
 static void op_backtick(int ctx);
-static void op_eval_str(Frame *f, int ctx, const char *pkg);
+static void op_eval_str(Frame *f, int ctx, EvalScope *sc);
 static SV *make_qr(Regex *re, const char *flags);
 static SV *fh_ref(GV *g);
 static AV *deref_av(SV *r, bool lv, const char *pkg);
@@ -2151,11 +2151,11 @@ static void run(void) {
         }
         case OP_EVAL_STR: {
             int ctx = code[pc];
-            const char *pkg = f->p->ptrs[code[pc + 1]];
+            EvalScope *sc = f->p->ptrs[code[pc + 1]];
             pc += 2;
             f->pc = pc;
             int depth = vm.nframe;
-            op_eval_str(f, ctx, pkg);
+            op_eval_str(f, ctx, sc);
             if (vm.nframe != depth) RELOAD();
             break;
         }
