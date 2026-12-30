@@ -284,3 +284,10 @@ function = "index_lines"
 checker = "core.UndefinedBinaryOperatorResult"
 status = "false-positive"
 reason = "the text is filled by read() and memcpy/memmove in raw_replace(), which the analyzer does not model under -fno-builtin; len never passes what was written"
+
+[[finding]]
+file = "packages/sql/src/sql.c"
+function = "run"
+checker = "core.UndefinedBinaryOperatorResult"
+status = "false-positive"
+reason = "the compiler (cexpr) emits every operand before the instruction that pops it, so the stack slots read are always ones a push filled"
