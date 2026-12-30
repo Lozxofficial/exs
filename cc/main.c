@@ -313,6 +313,7 @@ static void setup_includes(void) {
     if (cplusplus) add_system_dir(format("%s/lib/cc/include/c++", p));
     add_system_dir(format("%s/lib/cc/include", p));
     add_system_dir(format("%s/include", p));
+    add_system_dir(format("%s/lib/cc/include-fixed", p)); // reached by libc's #include_next
 }
 
 // Compile one C or C++ file to assembly text.

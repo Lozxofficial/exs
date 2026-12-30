@@ -196,9 +196,16 @@ static void copy_bytes(int size, char *src, char *dst) {
     }
 }
 
+static void store_rdi(Type *ty);
+
 // Store %rax (or %xmm0) to the address on top of the stack.
 static void store(Type *ty) {
     pop("%rdi");
+    store_rdi(ty);
+}
+
+// Store %rax (or %xmm0) to the address in %rdi.
+static void store_rdi(Type *ty) {
     switch (ty->kind) {
     case TY_STRUCT:
     case TY_UNION:
@@ -1315,6 +1322,20 @@ static void gen_expr(Node *node) {
         gen_addr(node->lhs);
         return;
     case ND_ASSIGN:
+        if (node->lhs->kind == ND_VAR) {
+            // the value first: nothing of ours is left on the stack across a call,
+            // so `x = setjmp(...)` survives a longjmp
+            Obj *var = node->lhs->var;
+            gen_expr(node->rhs);
+            if (var->ty->kind == TY_VLA) println("  mov %d(%%rbp), %%rdi", var->offset);
+            else if (var->is_local) println("  lea %d(%%rbp), %%rdi", var->offset);
+            else if (var->is_tls) {
+                println("  mov %%fs:0, %%rdi");
+                println("  add $%s@tpoff, %%rdi", var->asm_name);
+            } else println("  lea %s(%%rip), %%rdi", var->asm_name);
+            store_rdi(node->ty);
+            return;
+        }
         gen_addr(node->lhs);
         push();
         gen_expr(node->rhs);

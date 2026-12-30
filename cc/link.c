@@ -327,6 +327,7 @@ bool link_write(Linker *l, const char *out) {
         {"_etext", outs[OUT_TEXT].addr + outs[OUT_TEXT].size},
         {"__ehdr_start", l->base},
         {"__executable_start", l->base},
+        {"_GLOBAL_OFFSET_TABLE_", outs[OUT_GOT].addr},
     };
     for (size_t k = 0; k < sizeof(defs) / sizeof(defs[0]); k++) {
         GSym *g = gsym(&t, defs[k].name, false);

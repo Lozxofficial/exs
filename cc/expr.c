@@ -42,21 +42,25 @@ int64_t eval2(Node *node, char ***label) {
     switch (node->kind) {
     case ND_ADD: return eval2(node->lhs, label) + eval(node->rhs);
     case ND_SUB: {
-        if (label && node->lhs->ty->base && node->rhs->ty->base) {
-            // label - label of the same object
-            char **l1 = NULL, **l2 = NULL;
-            int64_t a = eval2(node->lhs, &l1), b = eval2(node->rhs, &l2);
-            if (l1 != l2 && (!l1 || !l2 || strcmp(*l1, *l2))) error_tok(node->tok, "not a compile-time constant");
+        // label - label of the same object is a plain number
+        char **l1 = NULL, **l2 = NULL;
+        int64_t a = eval2(node->lhs, label ? &l1 : NULL), b = eval2(node->rhs, label ? &l2 : NULL);
+        if (l2) {
+            if (!l1 || strcmp(*l1, *l2)) error_tok(node->tok, "not a compile-time constant");
             return a - b;
         }
-        return eval2(node->lhs, label) - eval(node->rhs);
+        if (l1) *label = l1;
+        return a - b;
     }
     case ND_MUL: return eval(node->lhs) * eval(node->rhs);
     case ND_DIV: {
         int64_t r = eval(node->rhs);
         if (r == 0) error_tok(node->tok, "division by zero");
-        if (node->ty->is_unsigned) return (uint64_t)eval(node->lhs) / (uint64_t)r;
-        return eval(node->lhs) / r;
+        char **l = NULL;
+        int64_t a = eval2(node->lhs, label ? &l : NULL);
+        if (l) error_tok(node->tok, "not a compile-time constant");
+        if (node->ty->is_unsigned) return (uint64_t)a / (uint64_t)r;
+        return a / r;
     }
     case ND_NEG: return -eval(node->lhs);
     case ND_MOD: {

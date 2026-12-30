@@ -32,6 +32,7 @@ Node *compute_vla_size(Type *ty, Token *tok) {
 }
 
 static Node *new_alloca(Node *sz) {
+    add_type(sz);
     Node *node = new_unary(ND_ALLOCA, sz, sz->tok);
     node->ty = pointer_to(ty_void);
     return node;
