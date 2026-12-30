@@ -21,8 +21,28 @@ const Elf64_Phdr *__program_headers(size_t *n) {
 static size_t round_up(size_t x, size_t a) { return (x + a - 1) & ~(a - 1); }
 
 // Bytes of TLS before the descriptor, keeping the descriptor aligned.
-static size_t tls_offset(void) { return round_up(__tls_size, __tls_align); }
+__attribute__((unused)) static size_t tls_offset(void) { return round_up(__tls_size, __tls_align); }
 
+#if defined(__aarch64__)
+// ARM: descriptor, 16-byte TCB (where TPIDR_EL0 points), then the TLS block
+// at the next multiple of its alignment, as the compiler's code expects.
+static size_t tp_align(void) { return __tls_align > 16 ? __tls_align : 16; }
+
+size_t __tls_area_size(void) {
+    return __TP_OFFSET + round_up(16, __tls_align) + round_up(__tls_size, 16) + tp_align();
+}
+
+struct __pthread *__tls_init_area(void *mem) {
+    uintptr_t tp = round_up((uintptr_t)mem + __TP_OFFSET, tp_align());
+    struct __pthread *t = (struct __pthread *)(tp - __TP_OFFSET);
+    char *tls = (char *)tp + round_up(16, __tls_align);
+    memset(t, 0, (size_t)(tls - (char *)t) + __tls_size);
+    if (__tls_image_size) memcpy(tls, __tls_image, __tls_image_size);
+    t->self = t->self2 = t;
+    t->stack_guard = canary;
+    return t;
+}
+#else
 size_t __tls_area_size(void) { return tls_offset() + sizeof(struct __pthread) + __tls_align; }
 
 struct __pthread *__tls_init_area(void *mem) {
@@ -35,6 +55,7 @@ struct __pthread *__tls_init_area(void *mem) {
     t->stack_guard = canary;
     return t;
 }
+#endif
 
 void __tls_setup_main(long *auxv) {
     uintptr_t random = 0;
@@ -56,5 +77,9 @@ void __tls_setup_main(long *auxv) {
     void *mem = (void *)__sc6(SYS_mmap, 0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     struct __pthread *t = __tls_init_area(mem);
     t->tid = (int)__sc0(SYS_gettid);
+#if defined(__aarch64__)
+    __asm__ volatile("msr tpidr_el0, %0" ::"r"(__thread_pointer(t)));
+#else
     __sc2(SYS_arch_prctl, 0x1002 /* ARCH_SET_FS */, (long)t);
+#endif
 }

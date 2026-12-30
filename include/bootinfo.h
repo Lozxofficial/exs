@@ -1,7 +1,7 @@
 // Contract between the loaders (UEFI: boot/main.c, BIOS: boot/bios/main.c) and the kernel.
 //
-// The loader hands the kernel a pointer to struct boot_info (via %rdi) with
-// paging already set up:
+// The loader hands the kernel a pointer to struct boot_info (via %rdi on
+// x86_64, x0 on ARM) with paging already set up:
 //   * 0 .. phys_top                   identity mapped (dropped by the kernel later)
 //   * HHDM_BASE .. HHDM_BASE+phys_top all physical memory, "higher-half direct map"
 //   * KERNEL_VBASE ..                 the kernel image, from its ELF program headers
@@ -67,4 +67,5 @@ struct boot_info {
     uint64_t initrd_size;
     char cmdline[BOOT_CMDLINE_MAX];
     uint64_t efi_runtime; // UEFI runtime services table (physical), 0 on BIOS: used to restart and turn off
+    uint64_t boot_time;   // the firmware's clock at boot, seconds since 1970 (UTC); 0 when not read (ARM: the clock)
 };

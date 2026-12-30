@@ -132,16 +132,16 @@ int proc_clone_thread(struct int_frame *frame, uint64_t flags, uint64_t sp, int 
     struct process *p = thread_current()->proc;
     if (p->exiting) return -EAGAIN;
     struct int_frame f = *frame;
-    f.rax = 0; // clone() returns 0 in the new thread
-    if (sp) f.rsp = sp;
+    FRAME_RET(&f) = 0; // clone() returns 0 in the new thread
+    if (sp) FRAME_SP(&f) = sp;
     struct thread *t = uthread_create(p->name, &f);
     if (!t) return -ENOMEM;
     t->tid = __atomic_fetch_add(&next_pid, 1, __ATOMIC_RELAXED); // tids and pids share one space
-    t->fs_base = flags & CLONE_SETTLS ? tls : thread_current()->fs_base;
+    t->fs_base = flags & CLONE_SETTLS ? tls : arch_user_tls();
     t->gs_base = thread_current()->gs_base;
     if (flags & CLONE_CHILD_CLEARTID) t->clear_tid = (uint64_t)ctid;
     t->sig_mask = thread_current()->sig_mask;
-    __asm__ volatile("fxsave %0" : "=m"(t->fpu));
+    fpu_save(t->fpu);
     int tid = t->tid;
     if ((flags & CLONE_PARENT_SETTID) && copy_to_user(ptid, &tid, 4)) {
         thread_free(t);
@@ -175,11 +175,7 @@ static const char *basename(const char *path) {
 
 static struct int_frame user_frame(uint64_t entry, uint64_t sp) {
     struct int_frame f = {0};
-    f.rip = entry;
-    f.rsp = sp;
-    f.cs = SEL_UCODE;
-    f.ss = SEL_UDATA;
-    f.rflags = 0x202; // IF
+    frame_init_user(&f, entry, sp);
     return f;
 }
 
@@ -220,7 +216,7 @@ int proc_fork(struct int_frame *frame) {
         return -ENOMEM;
     }
     struct int_frame f = *frame;
-    f.rax = 0; // fork() returns 0 in the child
+    FRAME_RET(&f) = 0; // fork() returns 0 in the child
     struct thread *t = uthread_create(child->name, &f);
     if (!t) {
         vmm_free_space(child->pml4);
@@ -228,9 +224,9 @@ int proc_fork(struct int_frame *frame) {
         return -ENOMEM;
     }
     t->tid = child->pid;
-    t->fs_base = thread_current()->fs_base;
+    t->fs_base = arch_user_tls();
     t->gs_base = thread_current()->gs_base;
-    __asm__ volatile("fxsave %0" : "=m"(t->fpu)); // the parent's live FPU state
+    fpu_save(t->fpu); // the parent's live FPU state
     add_thread(child, t); // only the calling thread is copied
 
     child->parent = parent;
@@ -280,12 +276,7 @@ int proc_execve(struct int_frame *frame, const char *path, char *const argv[], c
     snprintf(p->name, sizeof(p->name), "%s", basename(path));
     snprintf(thread_current()->name, sizeof(thread_current()->name), "%s", p->name);
     signal_exec(p);
-    thread_current()->fs_base = 0;
-    wrmsr(MSR_FS_BASE, 0);
-    thread_current()->gs_base = 0;
-    wrmsr(MSR_KERNEL_GS_BASE, 0); // the user's GS while we are in the kernel
-    fpu_init_state(thread_current()->fpu);
-    __asm__ volatile("fxrstor %0" ::"m"(thread_current()->fpu));
+    arch_reset_user_state(thread_current()); // no TLS, a clean FPU
     for (int i = 0; i < MAX_FDS; i++)
         if ((p->cloexec >> i & 1) && p->fds[i]) {
             file_put(p->fds[i]);
@@ -351,12 +342,10 @@ noreturn void proc_exit(int status) {
 
 noreturn void proc_fault(struct int_frame *f, const char *what) {
     struct process *p = thread_current()->proc;
-    uint64_t cr2;
-    __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
-    kprintf("\n[%s (pid %d) killed: %s at rip %p", p->name, p->pid, what, (void *)f->rip);
-    if (f->vector == 14) kprintf(", address %p", (void *)cr2);
+    kprintf("\n[%s (pid %d) killed: %s at pc %p", p->name, p->pid, what, (void *)FRAME_PC(f));
+    if (frame_is_page_fault(f)) kprintf(", address %p", (void *)fault_address());
     kprintf("]\n");
-    int sig = f->vector == 14 || f->vector == 13 ? 11 : f->vector == 6 ? 4 : f->vector == 0 ? 8 : 6;
+    int sig = frame_fault_signal(f);
     proc_exit(sig); // wait status: terminated by signal `sig`
 }
 

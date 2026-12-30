@@ -1,6 +1,9 @@
-// Per-CPU state, MSRs and FPU control.
+// Per-CPU state, MSRs and FPU control (ARM: arch/aarch64/cpu.h).
 #pragma once
 #include <stdint.h>
+#if defined(__aarch64__)
+#include "arch/aarch64/cpu.h"
+#else
 
 struct thread;
 
@@ -41,3 +44,11 @@ static inline struct cpu *this_cpu(void) {
 void cpu_init(void);              // GS base, FPU/SSE enable, SYSCALL MSRs
 void tss_set_kernel_stack(uint64_t top);
 void fpu_init_state(uint8_t *area); // a clean FXSAVE image for new threads
+
+// Per-thread user state the CPU holds (FS/GS bases), for the scheduler.
+void arch_thread_switch(struct thread *prev, struct thread *next);
+// The running thread's TLS pointer as user code last set it.
+uint64_t arch_user_tls(void);
+// A fresh start for exec: no TLS, a clean FPU.
+void arch_reset_user_state(struct thread *t);
+#endif
