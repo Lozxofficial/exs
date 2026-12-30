@@ -252,6 +252,7 @@ static void sv_ro_check(SV *s) {
 }
 
 static void sv_clear(SV *s) {
+    s->pos = -1;
     if (s->f & F_ROK) {
         Obj *r = s->rv;
         s->f = 0;
