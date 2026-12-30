@@ -99,6 +99,26 @@ static void print_palette(void) {
 
 // --- facts ---------------------------------------------------------------------
 
+#if defined(__aarch64__)
+// ARM has no brand string: name the core from /proc/cpuinfo's model name.
+static void cpu_name(char *out, size_t size) {
+    snprintf(out, size, "ARM");
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    if (!f) return;
+    char line[160];
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "model name", 10)) continue;
+        char *v = strchr(line, ':');
+        if (!v) break;
+        v++;
+        while (*v == ' ' || *v == '\t') v++;
+        v[strcspn(v, "\n")] = 0;
+        snprintf(out, size, "%s", v);
+        break;
+    }
+    fclose(f);
+}
+#else
 static void cpuid(uint32_t leaf, uint32_t r[4]) {
     __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf), "c"(0));
 }
@@ -122,6 +142,7 @@ static void cpu_name(char *out, size_t size) {
         snprintf(out, size, "%s", vendor);
     }
 }
+#endif
 
 // What exs runs on: a hypervisor named by CPUID, or the machine itself.
 static const char *machine(const char *cpu) {
@@ -132,6 +153,18 @@ static const char *machine(const char *cpu) {
         {"VMwareVMware", "VMware"},       {"VBoxVBoxVBox", "VirtualBox"}, {" lrpepyh  vr", "Parallels"},
         {"bhyve bhyve ", "bhyve"},         {"XenVMMXenVMM", "Xen"},
     };
+#if defined(__aarch64__)
+    (void)known;
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    if (f) {
+        char line[160];
+        int qemu = 0;
+        while (fgets(line, sizeof(line), f))
+            if (!strncmp(line, "Hardware", 8) && strstr(line, "QEMU")) qemu = 1;
+        fclose(f);
+        if (qemu) return "QEMU";
+    }
+#else
     uint32_t r[4];
     cpuid(1, r);
     if (r[2] & (1u << 31)) {
@@ -143,6 +176,7 @@ static const char *machine(const char *cpu) {
             if (!strcmp(id, known[i].id)) return known[i].name;
         return id[0] ? id : "a virtual machine";
     }
+#endif
     // QEMU without KVM may not say it is a hypervisor, but names its CPUs
     if (strstr(cpu, "QEMU")) return "QEMU";
     return "bare metal";

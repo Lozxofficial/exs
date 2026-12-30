@@ -46,7 +46,7 @@ struct thread {
     int fault_code;            // si_code to go with it
     uint64_t altstack_sp, altstack_size; // sigaltstack (size 0: none)
     struct wait_queue sig_wait; // rt_sigsuspend, pause and rt_sigtimedwait sleep here
-    uint8_t fpu[512] __attribute__((aligned(16)));
+    uint8_t fpu[FPU_STATE_SIZE] __attribute__((aligned(16)));
 };
 
 // A sleeping lock for kernel code that may block while holding it.

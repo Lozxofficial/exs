@@ -7,6 +7,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <math.h>
+#include "xfloat.h"
 
 struct sink {
     void (*put)(struct sink *s, const char *p, size_t n);
@@ -60,14 +61,14 @@ static int utoa(char *end, uintmax_t v, int base, int upper) {
 // --- floating point ---
 
 // Produces the decimal digits of v (>= 0) as a digit string and exponent,
-// so that v ~= 0.d1d2d3... * 10^exp. Uses long double for headroom.
-static int float_digits(long double v, char *digits, int ndig, int *exp10) {
+// so that v ~= 0.d1d2d3... * 10^exp. Uses xfloat for headroom.
+static int float_digits(xfloat v, char *digits, int ndig, int *exp10) {
     int e = 0;
     if (v != 0) {
-        while (v >= 1e32L) v /= 1e32L, e += 32;
+        while (v >= XF(1e32)) v /= XF(1e32), e += 32;
         while (v >= 1) v /= 10, e++;
-        while (v < 1e-32L) v *= 1e32L, e -= 32;
-        while (v < 0.1L) v *= 10, e--;
+        while (v < XF(1e-32)) v *= XF(1e32), e -= 32;
+        while (v < XF(0.1)) v *= 10, e--;
     }
     for (int i = 0; i < ndig; i++) {
         v *= 10;
@@ -93,7 +94,7 @@ static int float_digits(long double v, char *digits, int ndig, int *exp10) {
 }
 
 // Decimal exponent of v > 0: v = 0.xxx * 10^e (before rounding).
-static int decimal_exponent(long double v) {
+static int decimal_exponent(xfloat v) {
     int e;
     char d;
     float_digits(v, &d, 0, &e);
@@ -101,7 +102,7 @@ static int decimal_exponent(long double v) {
 }
 
 // v in %e form with prec digits after the point.
-static int build_e(char *buf, long double v, int prec, int alt, int upper) {
+static int build_e(char *buf, xfloat v, int prec, int alt, int upper) {
     char dig[320];
     int e, n = 0;
     float_digits(v, dig, prec + 1, &e);
@@ -121,7 +122,7 @@ static int build_e(char *buf, long double v, int prec, int alt, int upper) {
 }
 
 // v in %f form with prec digits after the point (v < 1e300).
-static int build_f(char *buf, long double v, int prec, int alt) {
+static int build_f(char *buf, xfloat v, int prec, int alt) {
     char dig[680];
     int e = v == 0 ? 1 : decimal_exponent(v);
     int ndig = e + prec, n = 0;
@@ -145,7 +146,7 @@ static int build_f(char *buf, long double v, int prec, int alt) {
     return n;
 }
 
-static void emit_float(struct sink *s, long double v, char conv, int width, int prec, int flags) {
+static void emit_float(struct sink *s, xfloat v, char conv, int width, int prec, int flags) {
     char buf[720];
     int upper = conv >= 'A' && conv <= 'Z';
     conv |= 32;
@@ -175,7 +176,7 @@ static void emit_float(struct sink *s, long double v, char conv, int width, int 
             memmove(buf + cut, buf + mant, n - mant);
             n -= mant - cut;
         }
-    } else if (conv == 'e' || v >= 1e300L) {
+    } else if (conv == 'e' || v >= XF(1e300)) {
         n = build_e(buf, v, prec, alt, upper);
     } else {
         n = build_f(buf, v, prec, alt);
@@ -283,7 +284,7 @@ static int format(struct sink *s, const char *fmt, va_list ap) {
         case 'E':
         case 'g':
         case 'G': {
-            long double v = size == 3 ? va_arg(ap, long double) : va_arg(ap, double);
+            xfloat v = size == 3 ? (xfloat)va_arg(ap, long double) : va_arg(ap, double);
             emit_float(s, v, *fmt, width, prec, flags);
             break;
         }

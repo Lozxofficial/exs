@@ -20,8 +20,15 @@ static int failures;
 #define AT_FDCWD (-100)
 static int raw(long n, long a, long b, long c, long d) {
     long r;
+#if defined(__aarch64__)
+    register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c,
+                  x3 __asm__("x3") = d;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+    r = x0;
+#else
     register long r10 __asm__("r10") = d;
     __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10) : "rcx", "r11", "memory");
+#endif
     if (r < 0) {
         errno = (int)-r;
         return -1;
