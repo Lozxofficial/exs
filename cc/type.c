@@ -255,7 +255,7 @@ static Type *get_common_type(Type *ty1, Type *ty2) {
     if (ty2->size < 4) ty2 = ty_int;
     if (ty1->size != ty2->size) return (ty1->size < ty2->size) ? ty2 : ty1;
     if (ty2->is_unsigned) return ty2;
-    if (ty1->kind == TY_ENUM) return ty_uint;
+    if (ty1->kind == TY_ENUM) return ty1->is_unsigned ? ty_uint : ty_int;
     return ty1;
 }
 
@@ -360,9 +360,7 @@ void add_type(Node *node) {
         node->ty = node->member->ty;
         return;
     case ND_ADDR: {
-        Type *ty = node->lhs->ty;
-        if (ty->kind == TY_ARRAY) node->ty = pointer_to(ty->base);
-        else node->ty = pointer_to(ty);
+        node->ty = pointer_to(node->lhs->ty);
         return;
     }
     case ND_DEREF:

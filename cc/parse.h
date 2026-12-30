@@ -41,6 +41,11 @@ typedef struct {
     bool is_explicit;
     bool is_friend;
     bool is_constexpr;
+    bool is_noreturn;
+    bool is_ctor;       // __attribute__((constructor))
+    bool is_used;
+    char *alias;        // __attribute__((alias("x")))
+    char *asm_label;    // asm("name") after a declarator
     int align;
 } VarAttr;
 
@@ -115,6 +120,12 @@ Initializer *initializer(Token **rest, Token *tok, Type *ty, Type **new_ty);
 void array_initializer2(Token **rest, Token *tok, Initializer *init, int i);
 void struct_initializer2(Token **rest, Token *tok, Initializer *init, Member *mem);
 Node *expr(Token **rest, Token *tok);
+Node *postfix_tail(Token **rest, Token *tok, Node *node);
+void gvar_initializer(Token **rest, Token *tok, Obj *var);
+Node *lvar_initializer(Token **rest, Token *tok, Obj *var);
+Node *compound_stmt(Token **rest, Token *tok);
+Node *compute_vla_size(Type *ty, Token *tok);
+void add_label_ref(Node *node);
 Node *assign(Token **rest, Token *tok);
 Node *cast(Token **rest, Token *tok);
 Node *unary(Token **rest, Token *tok);

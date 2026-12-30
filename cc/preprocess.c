@@ -811,8 +811,6 @@ void init_macros(void) {
         "__LONG_LONG_MAX__", "9223372036854775807LL", "__PTRDIFF_TYPE__", "long",
         "__WCHAR_TYPE__", "int", "__INTPTR_TYPE__", "long", "__UINTPTR_TYPE__", "unsigned long",
         "__INTMAX_TYPE__", "long", "__UINTMAX_TYPE__", "unsigned long",
-        "__builtin_va_list", "__exs_va_list", "__builtin_va_start", "__exs_va_start",
-        "__builtin_va_end", "__exs_va_end", "__builtin_va_copy", "__exs_va_copy",
         "__unix", "1", "__unix__", "1", "unix", "1",
         NULL,
     };

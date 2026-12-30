@@ -157,12 +157,19 @@ struct Obj {
     bool is_definition;
     bool is_static;
     bool is_inline;   // may be defined in several objects: emitted weak, and only if used
+    bool is_inline_extern; // C99 `extern inline`: this object provides the definition
     bool is_weak;     // __attribute__((weak))
     bool is_tentative;
     bool is_tls;
     char *init_data;
     struct Relocation *rel;
     bool is_extern_c;
+    char *asm_reg;      // `register T x asm("r10")`: lives in that register for asm operands
+    char *alias_of;     // __attribute__((alias("name")))
+    bool is_ctor_attr;  // __attribute__((constructor))
+    bool is_used_attr;  // __attribute__((used))
+    bool is_rodata;     // string literals
+    bool is_common;     // a tentative definition emitted as a COMMON symbol
 
     // functions
     Obj *params;
@@ -280,7 +287,25 @@ struct Node {
 
     // cleanup expression: run `cleanup` after evaluating lhs, keeping its value
     Node *cleanup;
+
+    // inline assembly
+    struct AsmStmt *asm_stmt;
 };
+
+typedef struct {
+    char *constraint; // without the leading '=' or '+'
+    bool is_rw;       // '+': read and written
+    Node *expr;       // an lvalue for outputs
+} AsmOperand;
+
+typedef struct AsmStmt {
+    char *templ;
+    AsmOperand *outs;
+    int nouts;
+    AsmOperand *ins;
+    int nins;
+    StringArray clobbers;
+} AsmStmt;
 
 Node *new_cast(Node *expr, Type *ty);
 int64_t const_expr(Token **rest, Token *tok);
@@ -290,6 +315,11 @@ Obj *parse(Token *tok);
 enum {
     BI_BSWAP16 = 1, BI_BSWAP32, BI_BSWAP64, BI_CLZ, BI_CLZL, BI_CTZ, BI_CTZL, BI_POPCOUNT,
     BI_POPCOUNTL, BI_ISNAN, BI_ISINF, BI_SIGNBIT, BI_ISFINITE, BI_EXPECT, BI_UNREACHABLE,
+    BI_FFS, BI_FFSL, BI_ISINF_SIGN, BI_SQRT, BI_FABS, BI_FRAME_ADDRESS, BI_RETURN_ADDRESS,
+    // atomics: args = pointer, then values
+    BI_ATOMIC_LOAD, BI_ATOMIC_STORE, BI_ATOMIC_XCHG, BI_ATOMIC_CAS, BI_SYNC_VAL_CAS, BI_SYNC_BOOL_CAS,
+    BI_FETCH_ADD, BI_FETCH_SUB, BI_FETCH_AND, BI_FETCH_OR, BI_FETCH_XOR, BI_ADD_FETCH, BI_SUB_FETCH,
+    BI_AND_FETCH, BI_OR_FETCH, BI_XOR_FETCH, BI_LOCK_RELEASE, BI_FENCE,
 };
 
 // --- types (type.c) ---
@@ -429,7 +459,7 @@ struct Class {
 
 // --- code generation (gen_x86.c) ---
 
-void codegen(Obj *prog, Object *out);
+void codegen(Obj *prog, Str *out);
 int align_to(int n, int align);
 
 // --- the driver ---
