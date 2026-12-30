@@ -1,0 +1,4 @@
+name: lisp
+version: 1.0
+description: Common Lisp: an interpreter with a REPL, CLOS, conditions, LOOP, FORMAT and bignums (lisp, lisp file.lisp)
+depends:

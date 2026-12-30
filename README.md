@@ -447,6 +447,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
 | `sql` | a SQL database kept in a file (see below) |
+| `lisp` | Common Lisp: a REPL and scripts, with CLOS, conditions and restarts, LOOP, FORMAT and bignums (`lisp file.lisp`, examples in /usr/share/lisp) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
