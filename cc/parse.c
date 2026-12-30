@@ -303,7 +303,7 @@ Token *attributes(Token *tok, VarAttr *attr) {
 
 // The attributes of the declaration being parsed, so that attributes
 // written inside declarators reach it.
-static VarAttr *decl_attr;
+VarAttr *decl_attr;
 
 // --- declaration specifiers ---
 
@@ -847,7 +847,7 @@ void declare_typedef(Token *name, Type *ty) {
     push_scope(get_ident(name))->type_def = ty;
 }
 
-static void parse_typedef(Token **rest, Token *tok, Type *basety) {
+void parse_typedef(Token **rest, Token *tok, Type *basety) {
     bool first = true;
     while (!consume(&tok, tok, ";")) {
         if (!first) tok = skip(tok, ",");
@@ -967,7 +967,7 @@ Obj *declare_function(Type *ty, VarAttr *attr, Token *tok) {
     return fn;
 }
 
-static Token *function(Token *tok, Type *basety, VarAttr *attr) {
+Token *function(Token *tok, Type *basety, VarAttr *attr) {
     VarAttr *saved = decl_attr;
     decl_attr = attr;
     Type *ty = declarator(&tok, tok, basety);
@@ -1030,7 +1030,7 @@ static Token *function(Token *tok, Type *basety, VarAttr *attr) {
 }
 
 // A global variable declaration (after the declspec), up to and including ';'.
-static Token *global_variable(Token *tok, Type *basety, VarAttr *attr) {
+Token *global_variable(Token *tok, Type *basety, VarAttr *attr) {
     bool first = true;
     while (!consume(&tok, tok, ";")) {
         if (!first) tok = skip(tok, ",");
@@ -1080,6 +1080,7 @@ static Token *global_variable(Token *tok, Type *basety, VarAttr *attr) {
                 var->is_tentative = false;
             }
         }
+        if (scope != file_scope) push_scope(name)->var = var;
         if (a.is_weak) var->is_weak = true;
         if (a.is_used) var->is_used_attr = true;
 
@@ -1094,7 +1095,7 @@ static Token *global_variable(Token *tok, Type *basety, VarAttr *attr) {
 }
 
 // Is the declaration that starts here a function (it has a parameter list right after the name)?
-static bool is_function(Token *tok) {
+bool is_function(Token *tok) {
     if (equal(tok, ";")) return false;
     Type dummy = {0};
     VarAttr a = {0};
@@ -1119,6 +1120,11 @@ static void mark_live(void) {
     } while (0)
     for (Obj *v = globals; v; v = v->next)
         if (v->is_function && v->is_definition && v->is_root) PUSH(v);
+    for (Obj *v = globals; v; v = v->next)
+        for (Relocation *r = v->rel; r; r = r->next) {
+            Obj *f = find_func(*r->label);
+            PUSH(f);
+        }
     for (int i = 0; i < global_refs.len; i++) {
         Obj *f = find_func(global_refs.data[i]);
         PUSH(f);
@@ -1174,12 +1180,6 @@ Obj *parse(Token *tok) {
     file_scope = scope = new_scope(NULL, SC_NAMESPACE);
     file_scope->name = file_scope->qname = "";
     globals = last_global = NULL;
-
-    // __exs_alloca(size): the runtime grows the stack frame
-    Type *aty = func_type(pointer_to(ty_void));
-    aty->params = copy_type(ty_ulong);
-    VarAttr a = {0};
-    new_function("__exs_alloca", aty, &a);
 
     while (tok->kind != TK_EOF) tok = top_level_decl(tok);
 

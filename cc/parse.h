@@ -78,6 +78,7 @@ extern Obj *globals;
 extern Obj *current_fn;
 extern Class *current_class;
 extern StringArray toplevel_asm;
+extern VarAttr *decl_attr;
 
 Scope *new_scope(Scope *parent, int kind);
 void enter_scope(void);
@@ -126,6 +127,10 @@ Node *lvar_initializer(Token **rest, Token *tok, Obj *var);
 Node *compound_stmt(Token **rest, Token *tok);
 Node *compute_vla_size(Type *ty, Token *tok);
 void add_label_ref(Node *node);
+void parse_typedef(Token **rest, Token *tok, Type *basety);
+Token *function(Token *tok, Type *basety, VarAttr *attr);
+Token *global_variable(Token *tok, Type *basety, VarAttr *attr);
+bool is_function(Token *tok);
 Node *assign(Token **rest, Token *tok);
 Node *cast(Token **rest, Token *tok);
 Node *unary(Token **rest, Token *tok);
