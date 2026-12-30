@@ -85,7 +85,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_RUST, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_RUST, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -161,6 +161,14 @@ static const struct lang langs[] = {
                "integer int real text blob numeric boolean varchar char float double date datetime",
                "null true false current_timestamp current_date current_time", "--", true, false, false, false,
                false, 'Q', HEX(0xD98FCB)},
+    [L_SAS] = {"SAS", ".sas",
+               "data set merge by if then else do end to while until output delete stop return retain keep drop "
+               "length format informat label array input infile datalines cards put file run quit proc select "
+               "when otherwise where and or not in eq ne lt le gt ge var class tables title libname options "
+               "create table as from group order having",
+               "print sort means summary freq contents datasets import export transpose sql",
+               "_n_ _error_ _null_ _all_ _numeric_ _character_ _temporary_", 0, true, false, false, false,
+               false, 'S', HEX(0x4FB3BF)},
     [L_RUST] = {"Rust", ".rs",
                 "as async await break const continue crate dyn else enum extern fn for if impl in let loop match "
                 "mod move mut pub ref return static struct super trait type unsafe use where while",
@@ -2312,6 +2320,7 @@ static void run(void) {
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
     else if (d->lang == L_SQL) // on a database in memory, unless the script opens one with .open
         snprintf(cmd, sizeof(cmd), "sql -header -table < '%s'", rel);
+    else if (d->lang == L_SAS) snprintf(cmd, sizeof(cmd), "sable '%s'", rel); // the sable package
     else if (d->lang == L_RUST) // compile, then run
         snprintf(cmd, sizeof(cmd), "rustc '%s' -o '%.*s' && '%s%.*s'", rel, (int)strlen(rel) - 3, rel,
                  rel[0] == '/' ? "" : "./", (int)strlen(rel) - 3, rel);
