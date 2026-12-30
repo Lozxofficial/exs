@@ -1114,6 +1114,40 @@ B(sys_intern) {
 }
 B(sys_getdefaultencoding) { return intern("utf-8"); }
 
+// sys._getframe(depth): an object with the frame's f_globals, f_locals, f_lineno, f_code and f_back
+extern Obj *frame_locals(Frame *f);
+static Obj *frame_cls;
+static Obj *frame_info(Frame *f, int depth) {
+    if (!f) return None;
+    if (!frame_cls) {
+        frame_cls = new_type(intern("frame"), new_tuple(0), new_dict());
+        gc_root(&frame_cls);
+    }
+    Obj *o = new_instance(TY(frame_cls));
+    Obj *d = ((InstanceObj *)o)->dict;
+    dict_set_str(d, "f_globals", f->globals);
+    dict_set_str(d, "f_locals", frame_locals(f));
+    dict_set_str(d, "f_lineno", new_int(f->code->nops ? f->code->lines[f->ip > 0 ? f->ip - 1 : 0] : 0));
+    Obj *code = new_instance(TY(frame_cls));
+    Obj *cd = ((InstanceObj *)code)->dict;
+    dict_set_str(cd, "co_name", f->code->name);
+    dict_set_str(cd, "co_filename", f->code->filename);
+    dict_set_str(cd, "co_qualname", f->code->qualname);
+    dict_set_str(d, "f_code", code);
+    dict_set_str(d, "f_back", depth < 64 ? frame_info(f->back, depth + 1) : None);
+    return o;
+}
+B(sys_getframe) {
+    ARGS("_getframe", 0, 1);
+    int err = 0;
+    int64_t depth = argc ? index_of(argv[0], &err) : 0;
+    if (err) return NULL;
+    Frame *f = vm.frame;
+    for (int64_t i = 0; i < depth && f; i++) f = f->back;
+    if (!f) return raise(ValueError, "call stack is not deep enough");
+    return frame_info(f, 60);
+}
+
 static void sys_init(void) {
     Obj *m = module_new("sys");
     Obj *d = mdict(m);
@@ -1125,6 +1159,7 @@ static void sys_init(void) {
     add_func(d, "getsizeof", sys_getsizeof);
     add_func(d, "intern", sys_intern);
     add_func(d, "getdefaultencoding", sys_getdefaultencoding);
+    add_func(d, "_getframe", sys_getframe);
     dict_set_str(d, "stdout", new_file(stdout, "<stdout>", "w", 0));
     dict_set_str(d, "stderr", new_file(stderr, "<stderr>", "w", 0));
     dict_set_str(d, "stdin", new_file(stdin, "<stdin>", "r", 0));

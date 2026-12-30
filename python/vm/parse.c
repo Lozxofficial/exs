@@ -368,7 +368,7 @@ static void lex(P *p) {
                 addtok(p, T_NEWLINE);
             p->p++;
             p->line++;
-            atline = 1;
+            atline = depth == 0;
             continue;
         }
         // string prefixes

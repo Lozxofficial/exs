@@ -155,7 +155,7 @@ Obj *intern(const char *s) { return intern_str(new_strz(s)); }
 
 Obj *new_bytes(const void *s, int64_t len) {
     BytesObj *o = gc_alloc(&bytes_type, sizeof(BytesObj) + len + 1);
-    if (len) memcpy(o->s, s, len);
+    if (len && s) memcpy(o->s, s, len);
     o->s[len] = 0;
     o->len = len;
     o->hash = -1;

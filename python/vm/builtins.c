@@ -1091,7 +1091,7 @@ Obj *obj_dir(Obj *o) {
     return l;
 }
 
-static Obj *frame_locals(Frame *f) {
+Obj *frame_locals(Frame *f) {
     if (!f) return new_dict();
     if (f->locals) return f->locals;
     Obj *d = new_dict();
@@ -1492,7 +1492,8 @@ W(w_len) {
     case L_DICT: return new_int(D(self)->live);
     case L_SETOBJ: case L_FROZENSET: return new_int(SET(self)->used);
     }
-    return raise(TypeError, "object has no len()");
+    int64_t n = length(self);
+    return n < 0 ? NULL : new_int(n);
 }
 W(w_hash) {
     int err = 0;
@@ -1524,6 +1525,13 @@ W(w_format) {
 }
 
 static void add_dunders(void) {
+    Type *seqs[] = {&range_type, &dictview_type};
+    for (int i = 0; i < 2; i++) {
+        add_method(seqs[i], "__len__", w_len);
+        add_method(seqs[i], "__iter__", w_iter);
+        add_method(seqs[i], "__contains__", w_contains);
+    }
+    add_method(&range_type, "__getitem__", w_getitem);
     Type *types[] = {&int_type, &float_type, &str_type, &bytes_type, &tuple_type, &list_type, &dict_type,
                      &set_type, &frozenset_type, &bytearray_type};
     for (size_t i = 0; i < sizeof types / sizeof *types; i++) {

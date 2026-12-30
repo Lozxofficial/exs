@@ -300,8 +300,7 @@ static int unpack(Frame *f, Obj *seq, int n) {
     }
     if (len < n) return raise_i(ValueError, "not enough values to unpack (expected %d, got %ld)", n, (long)len);
     if (len > n) {
-        if (l) return raise_i(ValueError, "too many values to unpack (expected %d)", n);
-        return raise_i(ValueError, "too many values to unpack (expected %d, got %ld)", n, (long)len);
+        return raise_i(ValueError, "too many values to unpack (expected %d)", n);
     }
     for (int i = n - 1; i >= 0; i--) f->stack[f->sp++] = items[i];
     return 0;

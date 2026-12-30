@@ -1258,6 +1258,11 @@ static Obj *object_setattr(Obj *self, int argc, Obj **argv, Obj *kw) {
         if (dict_set(((InstanceObj *)self)->dict, argv[0], argv[1])) return NULL;
         return None;
     }
+    if (is_subinst(self)) {
+        Obj **d = slot_dict(self);
+        if (!*d) *d = new_dict();
+        return dict_set(*d, argv[0], argv[1]) ? NULL : None;
+    }
     if (setattr(self, argv[0], argv[1])) return NULL;
     return None;
 }

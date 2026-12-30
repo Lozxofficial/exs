@@ -48,7 +48,10 @@ Obj *type_lookup(Type *t, Obj *name) {
     return NULL;
 }
 
-static int is_user(Obj *o) { return LAYOUT(o) == L_INSTANCE || is_subinst(o); }
+// a class whose metaclass is user-written: the metaclass's special methods apply to it
+static int is_metainst(Obj *o) { return LAYOUT(o) == L_TYPE && !TYPE(o)->builtin; }
+static int is_ext(Obj *o) { return is_subinst(o) || is_metainst(o); }
+static int is_user(Obj *o) { return LAYOUT(o) == L_INSTANCE || is_ext(o); }
 
 // the attribute dict of an object that has one per instance
 static Obj *inst_dict(Obj *o) {
@@ -115,7 +118,7 @@ static Obj *bind(Obj *v, Obj *obj, Type *cls) {
 }
 
 Obj *call_special(Obj *o, Obj *name, int argc, Obj **argv, int *found) {
-    Obj *d = is_subinst(o) ? sub_lookup(TYPE(o), name) : type_lookup(TYPE(o), name);
+    Obj *d = is_ext(o) ? sub_lookup(TYPE(o), name) : type_lookup(TYPE(o), name);
     if (!d) {
         if (found) *found = 0;
         return NULL;
@@ -521,7 +524,16 @@ Obj *call(Obj *f, int argc, Obj **argv, Obj *kwnames) {
         }
         return call_with_self(m->func, m->self, argc, argv, kwnames);
     }
-    case L_TYPE: return type_call(TY(f), argc, argv, kwnames);
+    case L_TYPE:
+        if (is_metainst(f)) {
+            Obj *c = sub_lookup(TYPE(f), N(__call__));
+            if (c) {
+                Obj *b = bind(c, f, TYPE(f));
+                if (!b) return NULL;
+                return call(b, argc, argv, kwnames);
+            }
+        }
+        return type_call(TY(f), argc, argv, kwnames);
     case L_STATICMETHOD: return call(((WrapObj *)f)->f, argc, argv, kwnames);
     default: {
         Obj *c = type_lookup(TYPE(f), N(__call__));
@@ -557,7 +569,7 @@ Obj *repr(Obj *o) {
         int found;
         Obj *r = call_special(o, N(__repr__), 0, NULL, &found);
         repr_depth--;
-        if (found || !is_subinst(o)) {
+        if (found || !is_ext(o)) {
             if (r && !IS(r, str)) return raise(TypeError, "__repr__ returned non-string (type %s)", type_name(r));
             return r;
         }
@@ -576,7 +588,7 @@ Obj *str(Obj *o) {
     if (is_user(o)) {
         int found;
         Obj *r = call_special(o, N(__str__), 0, NULL, &found);
-        if (found || !is_subinst(o)) {
+        if (found || !is_ext(o)) {
             if (r && !IS(r, str)) return raise(TypeError, "__str__ returned non-string (type %s)", type_name(r));
             return r;
         }
@@ -592,7 +604,7 @@ Obj *str(Obj *o) {
 int truthy(Obj *o) {
     if (o == True) return 1;
     if (o == False || o == None) return 0;
-    if (is_subinst(o) && (sub_lookup(TYPE(o), N(__bool__)) || sub_lookup(TYPE(o), N(__len__)))) {
+    if (is_ext(o) && (sub_lookup(TYPE(o), N(__bool__)) || sub_lookup(TYPE(o), N(__len__)))) {
         int found;
         Obj *r = call_special(o, N(__bool__), 0, NULL, &found);
         if (found) {
@@ -641,7 +653,7 @@ int truthy(Obj *o) {
 int64_t hash_layout(Obj *o, int *err);
 
 int64_t hash(Obj *o, int *err) {
-    if (is_subinst(o)) {
+    if (is_ext(o)) {
         Obj *h = sub_lookup(TYPE(o), N(__hash__));
         if (h == None) {
             *err = 1;
@@ -957,7 +969,7 @@ Obj *richcompare(Obj *a, Obj *b, int op) {
                 if (r != NotImpl) return r;
             }
         }
-        if (!is_user(a) || is_subinst(a)) {
+        if (!is_user(a) || is_ext(a)) {
             Obj *r = builtin_compare(a, b, op);
             if (r != NotImpl) return r;
         }
@@ -1106,7 +1118,7 @@ Obj *binop(Obj *a, Obj *b, int op) {
             if (r != NotImpl) return r;
         }
     }
-    if (!is_user(a) || is_subinst(a)) {
+    if (!is_user(a) || is_ext(a)) {
         Obj *r = builtin_binop(a, b, op);
         if (r != NotImpl) return r;
     }
@@ -1124,7 +1136,7 @@ Obj *binop(Obj *a, Obj *b, int op) {
 extern int list_extend(Obj *l, Obj *it);
 
 Obj *inplace_op(Obj *a, Obj *b, int op) {
-    if (is_subinst(a)) {
+    if (is_ext(a)) {
         int found;
         Obj *r = call_special(a, *op_names[op][2], 1, &b, &found);
         if (found) {
@@ -1177,7 +1189,7 @@ Obj *inplace_op(Obj *a, Obj *b, int op) {
 }
 
 Obj *unaryop(Obj *a, int op) {
-    if (op != U_NOT && is_subinst(a)) {
+    if (op != U_NOT && is_ext(a)) {
         int found;
         Obj *r = call_special(a, op == U_NEG ? N(__neg__) : op == U_POS ? N(__pos__) : N(__invert__), 0, NULL, &found);
         if (found) return r;
@@ -1274,7 +1286,7 @@ Obj *getitem(Obj *o, Obj *k) {
         int found;
         Obj *r = call_special(o, N(__getitem__), 1, &k, &found);
         if (found) return r;
-        if (!is_subinst(o)) return raise(TypeError, "'%s' object is not subscriptable", type_name(o));
+        if (!is_ext(o)) return raise(TypeError, "'%s' object is not subscriptable", type_name(o));
         if (IS(o, dict)) {
             // a dict subclass's __missing__
             Obj *v = dict_get(o, k);
@@ -1302,7 +1314,7 @@ int setitem(Obj *o, Obj *k, Obj *v) {
         Obj *args[2] = {k, v};
         Obj *r = call_special(o, N(__setitem__), 2, args, &found);
         if (found) return r ? 0 : -1;
-        if (!is_subinst(o)) return raise_i(TypeError, "'%s' object does not support item assignment", type_name(o));
+        if (!is_ext(o)) return raise_i(TypeError, "'%s' object does not support item assignment", type_name(o));
     }
     return builtin_setitem(o, k, v);
 }
@@ -1312,13 +1324,13 @@ int delitem(Obj *o, Obj *k) {
         int found;
         Obj *r = call_special(o, N(__delitem__), 1, &k, &found);
         if (found) return r ? 0 : -1;
-        if (!is_subinst(o)) return raise_i(TypeError, "'%s' object doesn't support item deletion", type_name(o));
+        if (!is_ext(o)) return raise_i(TypeError, "'%s' object doesn't support item deletion", type_name(o));
     }
     return builtin_delitem(o, k);
 }
 
 int64_t length(Obj *o) {
-    if (is_subinst(o) && sub_lookup(TYPE(o), N(__len__))) {
+    if (is_ext(o) && sub_lookup(TYPE(o), N(__len__))) {
         Obj *r = call_special(o, N(__len__), 0, NULL, NULL);
         if (!r) return -1;
         int err = 0;
@@ -1370,7 +1382,7 @@ int contains(Obj *o, Obj *k) {
             return truthy(r);
         }
     }
-    if (!is_user(o) || is_subinst(o)) {
+    if (!is_user(o) || is_ext(o)) {
         int r = builtin_contains(o, k);
         if (r != -2) return r;
     }
@@ -1404,7 +1416,7 @@ Obj *iter(Obj *o) {
                 return raise(TypeError, "iter() returned non-iterator of type '%s'", type_name(r));
             return r;
         }
-        if (!is_subinst(o)) {
+        if (!is_ext(o)) {
             if (type_lookup(TYPE(o), N(__getitem__))) return new_iter(IT_SEQ, o);
             return raise(TypeError, "'%s' object is not iterable", type_name(o));
         }
