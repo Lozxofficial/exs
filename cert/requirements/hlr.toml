@@ -1180,3 +1180,29 @@ the JDK's message, helpful NullPointerException messages included, and stack tra
 and exit with status 1 without affecting the system."""
 kind = "robustness"
 tests = ["java reports a missing main class", "Java: standard input, files and an uncaught exception"]
+
+[[req]]
+id = "HLR-JS-001"
+title = "JavaScript"
+text = """The js package shall run JavaScript programs from a file, from -e, -p or standard input,
+compiling them to bytecode for its own virtual machine with a garbage collector. It shall support
+the language of ES2023 (classes with private fields, destructuring, generators, async functions and
+async iteration, optional chaining, regular expressions, Map, Set, JSON, Date) and the Node
+features command-line programs use: console printing values as Node prints them, timers and
+the event loop, process, and require of local files and of fs, path, util, events and assert. For
+each test program it ships it shall print what Node prints, and an uncaught error shall end it
+with status 1."""
+kind = "functional"
+tests = ["pkg installs JavaScript", "js -e runs JavaScript from the command line",
+         "js -p prints the value of an expression", "js runs a program from standard input",
+         "JavaScript: operators, numbers, control flow and destructuring",
+         "JavaScript: closures, this, bind and deep recursion",
+         "JavaScript: classes, private fields, super and inheritance",
+         "JavaScript: generators, iterators and spread",
+         "JavaScript: promises, async/await, timers and the event loop",
+         "JavaScript: strings, regular expressions and console.log formats",
+         "JavaScript: objects, JSON and printing values as Node does",
+         "JavaScript: exceptions, finally and error messages", "JavaScript: Date",
+         "JavaScript: arrays, Map and Set", "JavaScript: require, fs, path, util, events and assert",
+         "JavaScript: larger programs and console grouping and tables",
+         "an uncaught error ends js with status 1"]
