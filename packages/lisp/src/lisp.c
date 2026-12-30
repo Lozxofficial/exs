@@ -1482,6 +1482,7 @@ int main(int argc, char **argv) {
     g_argv = argv;
     clock_gettime(CLOCK_MONOTONIC, &start_time);
     rng_state ^= (uint64_t)time(NULL) * 0x9E3779B97F4A7C15ull;
+    if (getenv("LISP_GC_TORTURE")) gc_torture = atoi(getenv("LISP_GC_TORTURE"));
     new_stack = malloc(LISP_STACK);
     if (!new_stack) {
         fputs("lisp: out of memory\n", stderr);

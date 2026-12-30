@@ -202,6 +202,11 @@ static __attribute__((noinline)) void gc_collect(void) {
     gc_threshold = live > BLOCK_CELLS * 2 ? live : BLOCK_CELLS * 2;
 }
 
+static int gc_torture; // LISP_GC_TORTURE=N: collect every N safe points (testing)
+static int gc_torture_count;
 static inline void gc_safepoint(void) {
-    if (gc_wanted) gc_collect();
+    if (gc_wanted || (gc_torture && ++gc_torture_count >= gc_torture)) {
+        gc_torture_count = 0;
+        gc_collect();
+    }
 }

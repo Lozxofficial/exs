@@ -1649,7 +1649,7 @@ B(f_apply) {
     int64_t m = length(check_list(last));
     int total = (int)(n - 2 + m);
     if (total > 1 << 20) lerror("too many arguments for APPLY");
-    V *argv = total <= 256 ? alloca((total ? total : 1) * sizeof(V)) : xmalloc(total * sizeof(V));
+    V *argv = total <= 256 ? __builtin_alloca((total ? total : 1) * sizeof(V)) : xmalloc(total * sizeof(V));
     int k = 0;
     for (int i = 1; i < n - 1; i++) argv[k++] = a[i];
     for (V l = last; l != NIL; l = CDR(l)) argv[k++] = CAR(l);
