@@ -198,6 +198,7 @@ struct Obj {
     bool sret;           // returns a class through a hidden pointer
     Obj *this_param;
     Node *ctor_inits;    // member and base initializers already lowered
+    int64_t enum_val;    // a scoped enum's constant
 };
 
 // A pointer in a global's initializer.
@@ -338,6 +339,8 @@ struct Type {
     bool is_rvref;    // T&&
     bool fn_const;    // `const` after a member function's parameters
     Type *enum_base;  // enum class E : base
+    char *asm_label;  // declarator asm("name")
+    Node **default_args; // C++ default arguments, per parameter (ND_NULL_EXPR holding the tokens)
     bool scoped_enum;
     char *enum_name;  // for printing
     Obj *enum_consts; // C++ scoped enum constants live in the enum
@@ -414,6 +417,7 @@ struct Class {
     bool has_user_dtor;
     bool has_user_assign;
     bool trivial;     // copied with memcpy, nothing to destroy
+    bool trivial_init; // may be brace-initialized like a C struct (an aggregate)
     bool is_abstract;
     Obj *dtor;
     Obj *def_ctor, *copy_ctor, *move_ctor, *assign;
