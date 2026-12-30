@@ -1222,7 +1222,7 @@ static Node *comprehension_tail(int kind, Node *elt, Node *val, int line) {
     n->a = elt;
     n->b = val;
     while (is_kw("for") || is_kw("async")) {
-        if (accept_kw("async")) {}
+        if (is_kw("async")) synerr("'async' is not supported by exs Python");
         expect_kw("for");
         Node *c = node(E_COMPREHENSION, peek()->line);
         c->a = target_list();
@@ -1786,7 +1786,7 @@ static Node *statement(void) {
             if (peek()->kind != T_NEWLINE) syntax_here();
             advance();
         }
-        accept_kw("async");
+        if (is_kw("async")) synerr("'async' is not supported by exs Python");
         if (is_kw("def")) return funcdef(decs, peek()->line);
         if (is_kw("class")) return classdef(decs, peek()->line);
         syntax_here();
@@ -1796,10 +1796,8 @@ static Node *statement(void) {
     NodeList none = {0};
     if (!strcmp(k, "def")) return funcdef(none, line);
     if (!strcmp(k, "class")) return classdef(none, line);
-    if (!strcmp(k, "async") && peekn(1)->kind == T_NAME) {
-        advance();
-        return statement();
-    }
+    if (!strcmp(k, "async") && peekn(1)->kind == T_NAME)
+        synerr("'async' is not supported by exs Python");
     if (!strcmp(k, "if")) {
         advance();
         Node *n = node(S_IF, line);
