@@ -199,7 +199,8 @@ int emit_program(const char *rt_path, const char *out_path, Instance *entry) {
         }
     Phdr *s1 = &nph[eh->phnum], *s2 = &nph[eh->phnum + 1];
     *s1 = (Phdr){PT_LOAD_, 5, foff1, base1, base1, seg1_size, seg1_size, 0x1000};
-    *s2 = (Phdr){PT_LOAD_, 6, foff1 + align_up(seg1_size, 0x1000), base2, base2, 0, ssize ? ssize : 8, 0x1000};
+    // no file bytes: an offset inside the file (exs checks offset + filesz <= size)
+    *s2 = (Phdr){PT_LOAD_, 6, foff1, base2, base2, 0, ssize ? ssize : 8, 0x1000};
     // patch the entry pointer
     uint8_t *out = xmalloc(foff1 + seg1_size + 16);
     memcpy(out, rt, rtlen);
