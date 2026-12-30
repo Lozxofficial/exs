@@ -10,8 +10,9 @@
 // on a "file:line" in it goes there.
 //
 // Build runs the project's build command: `build` in its .ide file, else
-// `sh build.sh`. Run runs `run` from .ide, else `sh run.sh`, else the file in
-// the editor (a script with sh, a .class or .jar with java, a program as it is).
+// `sh build.sh`, else rustc on an open .rs file. Run runs `run` from .ide, else
+// `sh run.sh`, else the file in the editor (a script with sh, a .class or .jar
+// with java, a .rs file compiled with rustc and run, a program as it is).
 #include <dirent.h>
 #include <errno.h>
 #include <exs/input.h>
@@ -84,7 +85,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_RUST, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -151,6 +152,12 @@ static const struct lang langs[] = {
                 HEX(0xE8C25F)},
     [L_CONF] = {"Config", ".toml .ini .conf .cfg .properties .yaml .yml PKGINFO .ide .gitignore", 0, 0,
                 "true false yes no on off", "#", false, false, false, false, false, '#', HEX(0x9AA3B2)},
+    [L_RUST] = {"Rust", ".rs",
+                "as async await break const continue crate dyn else enum extern fn for if impl in let loop match "
+                "mod move mut pub ref return static struct super trait type unsafe use where while",
+                "i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec Option "
+                "Result Box Rc RefCell HashMap HashSet BTreeMap Self",
+                "true false self None Some Ok Err", "//", true, false, false, false, false, 'R', HEX(0xDEA584)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -406,6 +413,14 @@ static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
             mark(k, i, i + 3, T_STRING);
             i += 3;
             state = c == '"' ? S_TRIPLE2 : S_TRIPLE1;
+            continue;
+        }
+        if (lang == L_RUST && c == '\'' && i + 2 < n && is_ident(s[i + 1]) && s[i + 2] != '\'') {
+            // a lifetime or loop label ('a, 'outer), not a char literal
+            int e = i + 1;
+            while (e < n && is_ident(s[e])) e++;
+            mark(k, i, e, T_TYPE);
+            i = e - 1;
             continue;
         }
         if (c == '"' || (c == '\'' && lang != L_MAKE && lang != L_CONF) || (c == '`' && lang == L_SHELL)) {
@@ -2248,7 +2263,12 @@ static void build(void) {
     char cmd[1024];
     if (config_get("build", cmd, sizeof(cmd))) start_job("build", cmd);
     else if (project_has("build.sh")) start_job("build", "sh build.sh");
-    else {
+    else if (current() && current()->lang == L_RUST) {
+        // a Rust file on its own: rustc makes the program next to it
+        const char *rel = rel_path(current()->path);
+        snprintf(cmd, sizeof(cmd), "rustc '%s' -o '%.*s'", rel, (int)strlen(rel) - 3, rel);
+        start_job("build", cmd);
+    } else {
         show_output(true);
         output_printf("Nothing to build: add a build.sh to the project, or set a build command with the gear "
                       "button.\n\n");
@@ -2275,6 +2295,9 @@ static void run(void) {
     const char *rel = rel_path(d->path), *dot = strrchr(base_name(d->path), '.');
     struct stat st;
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
+    else if (d->lang == L_RUST) // compile, then run
+        snprintf(cmd, sizeof(cmd), "rustc '%s' -o '%.*s' && '%s%.*s'", rel, (int)strlen(rel) - 3, rel,
+                 rel[0] == '/' ? "" : "./", (int)strlen(rel) - 3, rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];
