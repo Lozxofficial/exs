@@ -31,6 +31,14 @@ struct acpi_info {
     struct irq_override overrides[MAX_OVERRIDES];
     uint64_t ecam_base; // PCIe config space for segment 0, 0 if none
     uint8_t ecam_bus_start, ecam_bus_end;
+    // ARM (MADT GIC entries and the FADT's ARM boot flags)
+    uint64_t gicd_base;  // GIC distributor
+    uint64_t gicr_base;  // GICv3 redistributors (the first range)
+    uint32_t gicr_length;
+    uint64_t gicc_base;  // GICv2 CPU interface
+    uint8_t gic_version; // from the distributor entry: 2, 3 or 4 (0: not given)
+    bool psci_hvc;       // PSCI is called with HVC, not SMC
+    char oem[7];         // the RSDP's OEM id ("BOCHS " under QEMU)
 };
 
 extern struct acpi_info acpi;

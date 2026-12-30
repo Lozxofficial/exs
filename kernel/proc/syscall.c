@@ -1312,7 +1312,11 @@ static int64_t sys_clock_gettime(int clk, int64_t *uts) {
 }
 
 static int64_t sys_uname(void *ubuf) {
+#if defined(__aarch64__)
+    char u[6][65] = {"exs", "", "0.3.0", "#1", "aarch64", "(none)"};
+#else
     char u[6][65] = {"exs", "", "0.3.0", "#1", "x86_64", "(none)"};
+#endif
     memcpy(u[1], hostname, sizeof(hostname));
     return copy_to_user(ubuf, u, sizeof(u));
 }
@@ -1399,21 +1403,17 @@ static int64_t sys_futex(uint32_t *uaddr, int op, uint32_t val, const int64_t *u
 static uint64_t rng_state;
 static int64_t sys_getrandom(uint8_t *ubuf, uint64_t len) {
     if (!rng_state) {
-        uint32_t lo, hi;
-        __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
-        rng_state = ((uint64_t)hi << 32 | lo) ^ 0x9E3779B97F4A7C15ULL ^ (uint64_t)time_now() << 20;
+        rng_state = cpu_cycles() ^ 0x9E3779B97F4A7C15ULL ^ (uint64_t)time_now() << 20;
     }
     uint8_t chunk[64];
     uint64_t done = 0;
     while (done < len) {
         int n = len - done < sizeof(chunk) ? (int)(len - done) : (int)sizeof(chunk);
-        for (int i = 0; i < n; i++) { // xorshift64*, stirred with the time stamp counter
-            uint32_t lo, hi;
-            __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+        for (int i = 0; i < n; i++) { // xorshift64*, stirred with the CPU's cycle counter
             rng_state ^= rng_state >> 12;
             rng_state ^= rng_state << 25;
             rng_state ^= rng_state >> 27;
-            rng_state += lo;
+            rng_state += (uint32_t)cpu_cycles();
             chunk[i] = (uint8_t)((rng_state * 0x2545F4914F6CDD1DULL) >> 56);
         }
         if (copy_to_user(ubuf + done, chunk, n)) return -EFAULT;
@@ -1436,6 +1436,10 @@ static int64_t sys_proclist(struct exs_procinfo *ubuf, int max) {
     return n;
 }
 
+#if defined(__aarch64__)
+// ARM programs set their TLS pointer (TPIDR_EL0) themselves.
+static int64_t sys_arch_prctl(int code, uint64_t addr) { return -EINVAL; }
+#else
 static int64_t sys_arch_prctl(int code, uint64_t addr) {
     if (code == ARCH_SET_FS) {
         if (addr >= USER_TOP) return -EPERM;
@@ -1454,6 +1458,7 @@ static int64_t sys_arch_prctl(int code, uint64_t addr) {
     if (code == ARCH_GET_GS) return copy_to_user((void *)addr, &thread_current()->gs_base, 8);
     return -EINVAL;
 }
+#endif
 
 // --- process groups, limits and accounting -----------------------------------------
 
@@ -1563,13 +1568,14 @@ static int64_t sys_reboot(uint64_t magic1, uint64_t magic2, uint64_t cmd) {
 }
 
 void syscall_dispatch(struct int_frame *f) {
-    uint64_t a = f->rdi, b = f->rsi, c = f->rdx, d = f->r10, e = f->r8, g = f->r9;
+    uint64_t a = FRAME_ARG(f, 0), b = FRAME_ARG(f, 1), c = FRAME_ARG(f, 2), d = FRAME_ARG(f, 3),
+             e = FRAME_ARG(f, 4), g = FRAME_ARG(f, 5);
     int64_t r;
-    const uint64_t num = f->rax;
+    const uint64_t num = FRAME_SYSNR(f);
     int64_t nr = num; // for restarting after a signal handler; -1: not a call to restart
     if (cur()->trace && (num == SYS_execve || num == SYS_exit || num == SYS_exit_group))
         kprintf("[%d] %lu(%lx, %lx, %lx, %lx)\n", thread_current()->tid, num, a, b, c, d);
-    switch (f->rax) {
+    switch (num) {
     case SYS_read: r = sys_read(a, (void *)b, c); break;
     case SYS_write: r = sys_write(a, (const void *)b, c); break;
     case SYS_open: r = sys_openat(AT_FDCWD, (const char *)a, b); break;
@@ -1784,7 +1790,7 @@ void syscall_dispatch(struct int_frame *f) {
     }
     if (cur()->trace && (num != SYS_execve || r < 0))
         kprintf("[%d] %lu(%lx, %lx, %lx, %lx) = %ld\n", thread_current()->tid, num, a, b, c, d, r);
-    f->rax = r; // after a successful execve this is the new program's initial rax (0)
+    FRAME_RET(f) = r; // after a successful execve this is the new program's first register value (0)
     proc_check_killed();
     signal_deliver(f, nr);
 }

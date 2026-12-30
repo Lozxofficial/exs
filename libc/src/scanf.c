@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "xfloat.h"
 
 struct src {
     const char *str; // string source, or
@@ -118,7 +119,7 @@ static int scan(struct src *s, const char *fmt, va_list ap) {
         buf[n] = 0;
         char *end;
         if (is_float) {
-            long double v = strtold(buf, &end);
+            xfloat v = __strtox(buf, &end);
             if (end == buf) return assigned ? assigned : (n == 0 && c == EOF ? EOF : 0);
             if (!skip) {
                 if (size == 3) *va_arg(ap, long double *) = v;

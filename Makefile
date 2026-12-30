@@ -22,6 +22,8 @@
 #                 Java 8 to 25; Java8.java is also compiled for every release)
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
 #   make docker   the package server as a Docker image (Dockerfile); make docker-run starts it
+#   make ARCH=aarch64 ...  the same for 64-bit ARM (build/aarch64): all, run, run-nographic,
+#                 iso and test-arm, on QEMU's virt machine with AAVMF (UEFI for ARM)
 #   make config   show the /etc files the settings in exs.conf produce
 #   make test-config  tests of the build configuration, and a boot with non-default settings
 #   make test-safe    a boot in safe mode on the text console, from the command line file
@@ -47,11 +49,29 @@ LD      := ld.lld
 AR      := llvm-ar
 OBJCOPY := llvm-objcopy
 EFILD   := lld-link
+# ARCH=x86_64 (PCs) or ARCH=aarch64 (64-bit ARM: QEMU's virt machine, UEFI).
+# An ARM build goes to build/aarch64, so both can sit side by side.
+ARCH    ?= x86_64
+X86     := $(filter x86_64,$(ARCH))
+ifeq ($(ARCH),aarch64)
+QEMU    := qemu-system-aarch64
+TRIPLE  := aarch64-unknown-none-elf
+EFI_TRIPLE := aarch64-unknown-windows
+EFI_BOOT_FILE := BOOTAA64.EFI
+EFI_MACHINE := arm64
+else ifeq ($(ARCH),x86_64)
 QEMU    := qemu-system-x86_64
+TRIPLE  := x86_64-unknown-none-elf
+EFI_TRIPLE := x86_64-unknown-windows
+EFI_BOOT_FILE := BOOTX64.EFI
+EFI_MACHINE := x64
+else
+$(error ARCH must be x86_64 or aarch64)
+endif
 # COVERAGE=1 builds everything except the UEFI loader with coverage
 # instrumentation into build/cov, for `make verify` (cert/README.md).
 COVERAGE ?=
-BUILD   := build$(if $(filter 1,$(COVERAGE)),/cov)
+BUILD   := build$(if $(filter aarch64,$(ARCH)),/aarch64)$(if $(filter 1,$(COVERAGE)),/cov)
 ESP     := $(BUILD)/esp
 
 # OVMF lives in different places per distro (Arch/CachyOS first, then Debian/Ubuntu, Fedora).
@@ -65,12 +85,26 @@ OVMF_VARS ?= $(firstword $(wildcard \
     /usr/share/OVMF/OVMF_VARS_4M.fd \
     /usr/share/edk2/ovmf/OVMF_VARS.fd \
     /usr/share/OVMF/OVMF_VARS.fd))
+# UEFI for ARM (AAVMF, edk2's ArmVirtQemu build), for ARCH=aarch64.
+AAVMF_CODE ?= $(firstword $(wildcard \
+    /usr/share/edk2/aarch64/QEMU_CODE.fd \
+    /usr/share/AAVMF/AAVMF_CODE.no-secboot.fd \
+    /usr/share/AAVMF/AAVMF_CODE.fd \
+    /usr/share/edk2/aarch64/QEMU_EFI.pflash.raw))
+AAVMF_VARS ?= $(firstword $(wildcard \
+    /usr/share/edk2/aarch64/QEMU_VARS.fd \
+    /usr/share/AAVMF/AAVMF_VARS.fd \
+    /usr/share/edk2/aarch64/vars-template-pflash.raw))
+ifeq ($(ARCH),aarch64)
+OVMF_CODE := $(AAVMF_CODE)
+OVMF_VARS := $(AAVMF_VARS)
+endif
 
 WARN := -Wall -Wextra -Werror=implicit-function-declaration -Wno-unused-parameter
 
-BOOT_CFLAGS := -target x86_64-unknown-windows -std=c11 -O2 $(WARN) \
-    -ffreestanding -fno-stack-protector -fshort-wchar -mno-red-zone -mno-stack-arg-probe \
-    -fno-builtin -I include
+BOOT_CFLAGS := -target $(EFI_TRIPLE) -std=c11 -O2 $(WARN) \
+    -ffreestanding -fno-stack-protector -fshort-wchar -mno-stack-arg-probe \
+    -fno-builtin -I include $(if $(filter x86_64,$(ARCH)),-mno-red-zone,-mgeneral-regs-only)
 
 # The BIOS loader (boot/bios): a boot sector and a 32-bit stage 2 that calls
 # the BIOS from real mode, both flat binaries (tools/mkbios.py installs them).
@@ -80,17 +114,20 @@ BIOS_CFLAGS := -target i386-unknown-none-elf -std=c11 -Os $(WARN) \
 BIOS     := $(BUILD)/bios
 BIOS_BIN := $(BIOS)/mbr.bin $(BIOS)/stage2.bin $(BIOS)/cdboot.bin
 
-KERNEL_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 -g $(WARN) \
+# (no floating point or vector registers in the kernel: it does not save them on entry)
+KERNEL_ARCH_FLAGS_x86_64  := -mcmodel=kernel -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mno-avx
+KERNEL_ARCH_FLAGS_aarch64 := -mgeneral-regs-only
+KERNEL_CFLAGS := -target $(TRIPLE) -std=gnu11 -O2 -g $(WARN) \
     -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-builtin \
-    -mcmodel=kernel -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mno-avx \
+    $(KERNEL_ARCH_FLAGS_$(ARCH)) \
     -fno-omit-frame-pointer -MMD -MP -I include -I kernel
 
 # The C library is built freestanding (it is the thing providing memcpy and
 # friends); programs are built hosted against its headers.
-LIBC_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 $(WARN) \
+LIBC_CFLAGS := -target $(TRIPLE) -std=gnu11 -O2 $(WARN) \
     -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
     -nostdlibinc -isystem libc/include -MD -MP
-USER_CFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 $(WARN) \
+USER_CFLAGS := -target $(TRIPLE) -std=gnu11 -O2 $(WARN) \
     -fno-stack-protector -fno-pic -fno-pie -nostdlibinc -isystem libc/include -MD -MP
 ifeq ($(COVERAGE),1)
 COV_FLAGS := -fprofile-instr-generate -fcoverage-mapping -fcoverage-mcdc \
@@ -102,7 +139,14 @@ endif
 USER_LDFLAGS := -static -nostdlib -e _start --image-base=0x400000 -z max-page-size=0x1000
 
 BOOT_SRCS   := $(wildcard boot/*.c)
-KERNEL_SRCS := $(shell find kernel -name '*.c' -o -name '*.S')
+# kernel/arch holds the PC code, kernel/arch/aarch64 the ARM code; ACPI table
+# parsing (arch/acpi.c) is shared. On ARM there is no PS/2, legacy serial port
+# or LPSS I2C either.
+KERNEL_SRCS_x86_64  := $(shell find kernel -path kernel/arch/aarch64 -prune -o \( -name '*.c' -o -name '*.S' \) -print)
+KERNEL_SRCS_aarch64 := $(filter-out $(wildcard kernel/arch/*.c kernel/arch/*.S) kernel/dev/keyboard.c \
+    kernel/dev/serial.c kernel/dev/i2c_dw.c kernel/dev/i2c_hid.c kernel/mm/vmm.c,$(KERNEL_SRCS_x86_64)) \
+    kernel/arch/acpi.c $(wildcard kernel/arch/aarch64/*.c kernel/arch/aarch64/*.S)
+KERNEL_SRCS := $(KERNEL_SRCS_$(ARCH))
 BOOT_OBJS   := $(BOOT_SRCS:%.c=$(BUILD)/%.o)
 KERNEL_OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(KERNEL_SRCS)))
 
@@ -123,10 +167,24 @@ DEV_FILES := $(addprefix ./bin/,$(DEV_BINS)) $(addprefix ./apps/,$(DEV_APPS))
 DEV ?= 1
 DEV_FLAGS := $(if $(filter 0,$(DEV)),,-fw_cfg name=opt/exs/cmdline,string=dev)
 
+ifeq ($(ARCH),aarch64)
+# QEMU's virt board with a Cortex-A72 (a Raspberry Pi 4's core), a GICv3, a
+# plain framebuffer (ramfb), USB keyboard and tablet on xHCI and an AHCI
+# controller for the other disks. The boot disk is NVMe: AAVMF has no AHCI
+# driver, so it can't boot from SATA.
+ARM_CPU ?= cortex-a72
+QEMU_FLAGS := -machine virt,gic-version=3 -cpu $(ARM_CPU) -m 512M -no-reboot $(NET_FLAGS) $(DEV_FLAGS) \
+    -drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
+    -drive if=pflash,format=raw,file=$(BUILD)/ovmf_vars.fd \
+    -device ramfb -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
+    -device ich9-ahci,id=ide \
+    -drive format=raw,file=fat:rw:$(ESP),if=none,id=esp -device nvme,serial=esp,drive=esp,bootindex=0,addr=0x1f
+else
 QEMU_FLAGS := -machine q35 -m 512M -no-reboot $(NET_FLAGS) $(DEV_FLAGS) \
     -drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
     -drive if=pflash,format=raw,file=$(BUILD)/ovmf_vars.fd \
     -drive format=raw,file=fat:rw:$(ESP)
+endif
 DATA_DISK_FLAGS = -drive file=$(1),format=raw,if=none,id=data -device ide-hd,drive=data,bus=ide.2
 
 # Extra hardware for `make test`: an NVMe disk formatted FAT32 without a
@@ -135,11 +193,15 @@ DATA_DISK_FLAGS = -drive file=$(1),format=raw,if=none,id=data -device ide-hd,dri
 # keyboard. `make test` also removes the PS/2 controller, so typing has to go
 # over USB; `make test-ps2` runs the same checks typing on PS/2 instead.
 TEST_DISKS := $(BUILD)/disks/nvme.img $(BUILD)/disks/sata.img
-TEST_DISK_FLAGS := \
+# On ARM the ESP is NVMe in the last PCI slot (so the test disk is still nvme0,
+# the ESP nvme1p1) and a blank disk stands in for it on the first SATA port, so
+# the SATA disks have the same names as on x86.
+ARM_TEST_DISK_FLAGS := -drive file=$(BUILD)/disks/blank.img,format=raw,if=none,id=bl -device ide-hd,drive=bl,bus=ide.0
+TEST_DISK_FLAGS := $(if $(X86),,$(ARM_TEST_DISK_FLAGS)) \
     -drive file=$(BUILD)/disks/nvme.img,format=raw,if=none,id=nv -device nvme,serial=exs1,drive=nv \
     -drive file=$(BUILD)/disks/sata.img,format=raw,if=none,id=sd -device ide-hd,drive=sd,bus=ide.1 \
     -drive file=$(BUILD)/disks/clone.img,format=raw,if=none,id=cl -device ide-hd,drive=cl,bus=ide.3
-TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
+TEST_USB_FLAGS := $(if $(X86),-machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0)
 
 # The kernel command line (include/bootinfo.h), which the loader reads from
 # \cmdline on the boot disk: SAFE=1 puts "safe" there, for safe mode on every
@@ -151,7 +213,10 @@ BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1
 .PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test rust-test win-test cmdline
 .SECONDARY:
 
-LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
+# (libc/src/*.S are the PC's; libc/src/aarch64 has ARM's, and the math the x87 does on a PC)
+LIBC_SRCS_x86_64  := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
+LIBC_SRCS_aarch64 := $(wildcard libc/src/*.c) $(filter-out libc/src/aarch64/crt0.S,$(wildcard libc/src/aarch64/*.c libc/src/aarch64/*.S))
+LIBC_SRCS     := $(LIBC_SRCS_$(ARCH))
 LIBC_OBJS     := $(patsubst %,$(BUILD)/%.o,$(basename $(LIBC_SRCS)))
 LIBC          := $(BUILD)/sysroot/lib/libc.a
 CRT0          := $(BUILD)/sysroot/lib/crt0.o
@@ -159,7 +224,7 @@ USER_PROGS    := $(patsubst user/bin/%.c,$(BUILD)/rootfs/bin/%,$(wildcard user/b
 PKG_OBJS      := $(patsubst user/pkg/%.c,$(BUILD)/user/pkg/%.o,$(wildcard user/pkg/*.c))
 # everything but pkg's main: what Package Maker shares with it
 PKG_LIB_OBJS  := $(filter-out %/main.o,$(PKG_OBJS))
-PKG_BINS      := $(patsubst packages/%.c,$(BUILD)/pkgbin/%,$(wildcard packages/*/src/*.c))
+PKG_BINS      := $(patsubst packages/%.c,$(BUILD)/pkgbin/%,$(wildcard $(addsuffix /src/*.c,$(filter-out $(if $(filter aarch64,$(ARCH)),packages/compat),$(wildcard packages/*)))))
 REPO_INDEX    := $(ESP)/repo/INDEX
 # Java: the `java` package is built from java/ (see "Java" below) when the
 # host has javac 21 or later, and left out of the repository otherwise
@@ -168,7 +233,8 @@ JAVAC      ?= javac
 # the Java test programs written for that release or an earlier one
 JAVAC_RELEASE := $(shell $(JAVAC) -version 2>&1 | awk '/^javac/ { split($$2, v, "."); print v[1] + 0 }')
 HAVE_JAVAC := $(shell [ 0$(JAVAC_RELEASE) -ge 21 ] && echo yes)
-PACKAGES   := $(filter-out $(if $(HAVE_JAVAC),,packages/java),$(wildcard packages/*))
+# (compat runs x86-64 Linux and Windows programs, so it is for PCs only)
+PACKAGES   := $(filter-out $(if $(HAVE_JAVAC),,packages/java) $(if $(filter aarch64,$(ARCH)),packages/compat),$(wildcard packages/*))
 JVM_OBJS   := $(patsubst %.c,$(BUILD)/%.o,$(wildcard java/vm/*.c)) $(BUILD)/user/pkg/inflate.o
 JAVA_ROOT  := $(BUILD)/pkgbin/java/root
 JAVA_PKG_FILES := $(if $(HAVE_JAVAC),$(JAVA_ROOT)/bin/java $(JAVA_ROOT)/lib/java/rt.jar)
@@ -176,7 +242,7 @@ JAVA_LIB_SRCS  := $(shell find java/lib -name '*.java')
 # compat: running other systems' programs. exwin (compat/win) loads Windows
 # .exe files, exlinux (compat/linux) Linux programs with their own Linux root.
 COMPAT_ROOT      := $(BUILD)/pkgbin/compat/root
-COMPAT_PKG_FILES := $(COMPAT_ROOT)/bin/exwin $(COMPAT_ROOT)/bin/exlinux
+COMPAT_PKG_FILES := $(if $(filter x86_64,$(ARCH)),$(COMPAT_ROOT)/bin/exwin $(COMPAT_ROOT)/bin/exlinux)
 # Rust: rustc (rust/rustc, C) compiles Rust to exs programs: it appends the
 # program's code to the prelinked runtime rt.elf (rust/rt) and reads std's
 # Rust source (rust/lib) at every compile. The `rust` package installs
@@ -209,7 +275,7 @@ GRADLE_FLAGS  ?=
 # the boot test runs the Kotlin checks once the samples are built
 KOTLIN_TEST    = $(if $(wildcard $(BUILD)/kotlin-apps/ktest),--kotlin)
 
-all: $(ESP)/EFI/BOOT/BOOTX64.EFI $(BIOS_BIN) $(ESP)/kernel.elf $(ESP)/initrd.tar $(REPO_INDEX) cmdline
+all: $(ESP)/EFI/BOOT/$(EFI_BOOT_FILE) $(if $(filter x86_64,$(ARCH)),$(BIOS_BIN)) $(ESP)/kernel.elf $(ESP)/initrd.tar $(REPO_INDEX) cmdline
 
 cmdline:
 	@mkdir -p $(ESP)
@@ -219,9 +285,9 @@ $(BUILD)/boot/%.o: boot/%.c boot/efi.h include/bootinfo.h include/elf.h
 	@mkdir -p $(dir $@)
 	$(CC) $(BOOT_CFLAGS) -c $< -o $@
 
-$(ESP)/EFI/BOOT/BOOTX64.EFI: $(BOOT_OBJS)
+$(ESP)/EFI/BOOT/$(EFI_BOOT_FILE): $(BOOT_OBJS)
 	@mkdir -p $(dir $@)
-	$(EFILD) -subsystem:efi_application -entry:efi_main -nodefaultlib -out:$@ $^
+	$(EFILD) -machine:$(EFI_MACHINE) -subsystem:efi_application -entry:efi_main -nodefaultlib -out:$@ $^
 
 $(BIOS)/%.o: boot/bios/%.c include/bootinfo.h include/elf.h
 	@mkdir -p $(dir $@)
@@ -272,7 +338,7 @@ $(LIBC): $(LIBC_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-$(CRT0): $(BUILD)/libc/src/crt0.o
+$(CRT0): $(BUILD)/libc/src/$(if $(X86),,aarch64/)crt0.o
 	@mkdir -p $(dir $@)
 	cp $< $@
 
@@ -545,7 +611,12 @@ test-data-disk:
 	dd if=/dev/zero of=$(BUILD)/disks/test-data.img bs=1M count=64 status=none
 	mformat -i $(BUILD)/disks/test-data.img -F -v EXSDATA ::
 	dd if=/dev/zero of=$(BUILD)/disks/clone.img bs=1M count=64 status=none
+	$(if $(X86),,dd if=/dev/zero of=$(BUILD)/disks/blank.img bs=1M count=1 status=none)
 
+# where the boot tests find the boot disk (the ESP) on exs
+export EXS_PACKAGES := $(words $(PACKAGES))
+export EXS_ARCH := $(ARCH)
+export EXS_ESP := $(if $(X86),/mnt/sata0p1,/mnt/nvme1p1)
 TEST_QEMU = $(QEMU) $(QEMU_FLAGS) $(TEST_DISK_FLAGS) $(call DATA_DISK_FLAGS,$(BUILD)/disks/test-data.img)
 
 # Unmodified Linux programs for the boot test, on the boot disk in linux/: the
@@ -584,6 +655,16 @@ test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) 
 # (with the e1000e card instead, so both network cards are covered)
 test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
 	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
+
+# The boot test on 64-bit ARM (QEMU virt, AAVMF): one boot running the check
+# groups that don't depend on the x86 desktop layout (the ARM firmware's screen
+# is 800x600, the desktop checks click at 1280x800 positions) or on x86
+# programs (compat, linux). Fresh test disks each time: some checks count files.
+ARM_TEST_GROUPS := basics,history,libc_and_shell,commands,lsblk,disk_clone,config,ipc,threads,packages,disk_recover,robustness,interrupt,nano,stress,network_tools,ide
+.PHONY: test-arm
+test-arm:
+	rm -f build/aarch64/disks/nvme.img build/aarch64/disks/sata.img
+	$(MAKE) ARCH=aarch64 test-only GROUPS=$(ARM_TEST_GROUPS)
 
 # One boot running only the named check groups: make test-only GROUPS=ipc
 # (TEST_KEYS: the keys it holds while exs starts, Ctrl for the text console)
@@ -703,21 +784,21 @@ test-server: $(PKG_BINS)
 iso: all
 	rm -rf $(BUILD)/iso && mkdir -p $(BUILD)/iso/root/boot
 	cp README.md $(BUILD)/iso/root/README.md
-	cp $(BIOS)/cdboot.bin $(BUILD)/iso/root/boot/exs-bios.bin
+	$(if $(X86),cp $(BIOS)/cdboot.bin $(BUILD)/iso/root/boot/exs-bios.bin)
 	# FAT16 (-c 1, one-sector clusters): the BIOS loader and the kernel do not read FAT12
 	mb=$$(( $$(du -sm $(ESP) | cut -f1) + 4 )); \
 	mformat -C -i $(BUILD)/iso/efiboot.img -T $$((mb * 2048)) -h 64 -s 32 -c 1 -v EXS ::
 	mmd -i $(BUILD)/iso/efiboot.img ::/EFI ::/EFI/BOOT
-	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/
+	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/EFI/BOOT/$(EFI_BOOT_FILE) ::/EFI/BOOT/
 	mcopy -i $(BUILD)/iso/efiboot.img $(ESP)/kernel.elf $(ESP)/initrd.tar $(wildcard $(ESP)/cmdline) ::/
 	mcopy -s -i $(BUILD)/iso/efiboot.img $(ESP)/repo ::/
 	rm -f $(BUILD)/exs.iso
 	xorriso -as mkisofs -quiet -o $(BUILD)/exs.iso -V EXS -R -J \
 	    -append_partition 2 0xef $(BUILD)/iso/efiboot.img -appended_part_as_gpt \
-	    -b boot/exs-bios.bin -no-emul-boot -boot-load-size 4 -boot-info-table -c boot/boot.cat \
-	    -eltorito-alt-boot -e --interval:appended_partition_2:all:: -no-emul-boot \
+	    $(if $(X86),-b boot/exs-bios.bin -no-emul-boot -boot-load-size 4 -boot-info-table -c boot/boot.cat \
+	    -eltorito-alt-boot) -e --interval:appended_partition_2:all:: -no-emul-boot \
 	    $(BUILD)/iso/root
-	python3 tools/mkbios.py --eltorito $(BUILD)/exs.iso $(BIOS)/mbr.bin $(BIOS)/stage2.bin
+	$(if $(X86),python3 tools/mkbios.py --eltorito $(BUILD)/exs.iso $(BIOS)/mbr.bin $(BIOS)/stage2.bin)
 	@echo "wrote $(BUILD)/exs.iso"
 
 # Booting the ISO in QEMU: as a USB stick (a hard disk to the firmware and to
