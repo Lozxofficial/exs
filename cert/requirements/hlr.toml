@@ -605,6 +605,20 @@ tests = ["nano opens a new file", "nano writes the file with ^O", "a file writte
          "nano undoes typing with M-U", "nano asks before leaving unsaved changes"]
 
 [[req]]
+id = "HLR-CMD-010"
+title = "SQL database"
+text = """exs shall provide sql (in a package), a SQL database that keeps its tables in a file: it
+shall create tables, insert, update and delete rows, and answer queries with joins, grouping,
+subqueries and sorting; it shall compile each statement to bytecode (shown by EXPLAIN), keep
+PRIMARY KEY, UNIQUE, NOT NULL and CHECK constraints, roll back a transaction, read statements
+from its arguments or standard input, and report a statement it cannot read as an error."""
+kind = "functional"
+tests = ["sql keeps tables in a file and queries them", "sql joins tables and groups rows",
+         "sql runs subqueries", "sql reads statements from standard input", "sql enforces constraints",
+         "sql rolls back a transaction", "sql draws a table", "sql compiles queries to bytecode",
+         "sql reports syntax errors"]
+
+[[req]]
 id = "HLR-SABLE-001"
 title = "Statistical data language"
 text = """exs shall provide sable, an interpreter for programs written in the SAS language: DATA

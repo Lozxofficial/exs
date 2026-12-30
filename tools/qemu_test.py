@@ -365,7 +365,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(11 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(12 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -411,6 +411,39 @@ STRESS = [
     ("ls -a /mnt/sata1p1 | grep -c stress\n", "\n0\n", "stress removes its scratch file"),
     ("stress -w /dev\n", "not a device", "stress never writes to a device"),
     ("stress -x\n", "usage: stress", "stress explains its options"),
+]
+
+# sql (a package): a SQL database kept in a file. The NVMe disk is kept
+# between runs, so the database of an earlier run goes first.
+SQL_DB = "/mnt/nvme0/shop.db"
+SQL = [
+    ("pkg -y install sql\n", "installing sql 1.0... done", None),
+    (f"rm -f {SQL_DB}\n", None, None),
+    (f"sql {SQL_DB} 'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price REAL, qty INT DEFAULT 1)'\n",
+     None, None),
+    (f"sql {SQL_DB} \"INSERT INTO items (name, price, qty) VALUES ('apple', 0.5, 10), ('pear', 0.75, 4)\" "
+     f"\"INSERT INTO items (name, price) VALUES ('fig', 2)\"\n", None, None),
+    (f"sql {SQL_DB} 'SELECT id, name, price * qty FROM items ORDER BY 3 DESC'\n", "\n1|apple|5.0\n2|pear|3.0\n3|fig|2.0\n",
+     "sql keeps tables in a file and queries them"),
+    (f"sql {SQL_DB} 'CREATE TABLE sales (item INT, day TEXT, n INT)' "
+     f"\"INSERT INTO sales VALUES (1, 'mon', 3), (1, 'tue', 5), (2, 'mon', 2), (3, 'wed', 1)\"\n", None, None),
+    (f"sql -header {SQL_DB} 'SELECT i.name, sum(s.n) AS sold FROM items i JOIN sales s ON s.item = i.id "
+     f"GROUP BY i.name HAVING sold > 1 ORDER BY sold DESC'\n", "\nname|sold\napple|8\npear|2\n",
+     "sql joins tables and groups rows"),
+    (f"sql {SQL_DB} \"SELECT name FROM items WHERE id NOT IN (SELECT item FROM sales WHERE day = 'mon')\"\n", "\nfig\n",
+     "sql runs subqueries"),
+    (f"echo \"UPDATE items SET qty = qty - 1 WHERE name = 'apple'; SELECT qty FROM items WHERE id = 1;\" | sql {SQL_DB}\n",
+     "\n9\n", "sql reads statements from standard input"),
+    (f"sql {SQL_DB} \"INSERT INTO items (id, name) VALUES (1, 'kiwi')\"\n", "Error: UNIQUE constraint failed: items.id",
+     "sql enforces constraints"),
+    (f"sql {SQL_DB} BEGIN 'DELETE FROM items' ROLLBACK 'SELECT count(*) FROM items'\n", "\n3\n",
+     "sql rolls back a transaction"),
+    (f"sql -table -header {SQL_DB} 'SELECT name, price FROM items WHERE price < 1'\n",
+     "| name  | price |\n+-------+-------+\n| apple |   0.5 |\n| pear  |  0.75 |\n", "sql draws a table"),
+    (f"sql {SQL_DB} 'EXPLAIN SELECT name FROM items WHERE qty > 2'\n", "binary        gt\n",
+     "sql compiles queries to bytecode"),
+    (f"sql {SQL_DB} .tables\n", "\nitems  sales\n", None),
+    (f"sql {SQL_DB} 'SELEC 1'\n", "Error: near \"SELEC\": syntax error", "sql reports syntax errors"),
 ]
 
 # sable (a package): the statistical data language runs its example programs
@@ -1658,7 +1691,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(12 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(13 packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1797,7 +1830,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
