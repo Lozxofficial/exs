@@ -167,6 +167,7 @@ struct lua_State {
     int is_coroutine;
     int started;
     lua_State *resumer;
+    int yfunc, ynres; // a yield from the VM: its function slot and wanted results
 };
 
 typedef struct ErrJmp {
@@ -285,7 +286,8 @@ void vm_traceback(lua_State *L, lua_State *L1, const char *msg, int level);
 
 enum { ST_OK, ST_YIELD, ST_ERRRUN, ST_ERRSYNTAX, ST_ERRMEM, ST_ERRERR };
 
-// lex.c / parse.c
+// compile.c
+void chunk_id(char *out, const char *source, size_t n);
 Proto *lua_compile(lua_State *L, const char *src, size_t len, const char *chunkname);
 // dump.c
 int is_bytecode(const char *s, size_t len);
