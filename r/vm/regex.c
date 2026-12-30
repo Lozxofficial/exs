@@ -283,7 +283,6 @@ static void parse_piece(C *c) {
         }
         #undef PUT_ATOM
         free(atom);
-        start = start; // a quantifier applies to the result again (a**)
     }
 }
 

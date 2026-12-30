@@ -213,11 +213,6 @@ void encode_real(char *buf, double x, int w, int d, int e, const char *dec) {
     }
 }
 
-static int int_width(int x) {
-    if (x == NA_INT) return 2;
-    char b[16];
-    return snprintf(b, sizeof b, "%d", x);
-}
 
 // --- strings ---
 int display_width(const char *s) {
@@ -903,7 +898,7 @@ void deparse_to(Buf *b, Obj *e, int indent) {
             int lpar = lp < p || (lp == p && !strcmp(op, "^"));
             int rpar = rp < p || (rp == p && strcmp(op, "^") && strcmp(op, "<-") && strcmp(op, "="));
             int tight = !strcmp(op, "^") || !strcmp(op, ":") || !strcmp(op, "$") || !strcmp(op, "@") ||
-                        !strcmp(op, "::") || !strcmp(op, ":::");
+                        !strcmp(op, "::") || !strcmp(op, ":::") || !strcmp(op, "/");
             if (lpar) buf_puts(b, "(");
             deparse_to(b, l, indent);
             if (lpar) buf_puts(b, ")");

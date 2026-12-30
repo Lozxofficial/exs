@@ -293,4 +293,14 @@ int utf8_encode(int cp, char *out);
 Obj *mk_env_from_list(Obj *list, Obj *parent);
 #define ARRLEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
+double r_expm1(double), r_sin(double), r_cos(double), r_tan(double), r_sinh(double), r_cosh(double), r_tanh(double);
+
+// exactly rounded number formatting (fmt.c), the same on exs as on glibc
+int r_snprintf(char *buf, size_t n, const char *fmt, ...);
+int r_vsnprintf(char *buf, size_t n, const char *fmt, va_list ap);
+#ifndef R_FMT_IMPL
+#define snprintf r_snprintf
+#define vsnprintf r_vsnprintf
+#endif
+
 #endif

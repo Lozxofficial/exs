@@ -20,6 +20,8 @@
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
 #                 JVM and on the JDK, and compare what they print (programs for
 #                 Java 8 to 25; Java8.java is also compiled for every release)
+#   make r-test   run the R test programs (r/tests) on exs's R built for the host
+#                 and compare with what R 4.3 printed (UPDATE=1 reruns the real R)
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
 #   make docker   the package server as a Docker image (Dockerfile); make docker-run starts it
 #   make config   show the /etc files the settings in exs.conf produce
@@ -148,7 +150,7 @@ TEST_USB_FLAGS := -machine q35,i8042=off -device qemu-xhci,id=xhci -device usb-k
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline
+.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline r-test
 .SECONDARY:
 
 LIBC_SRCS     := $(filter-out libc/src/crt0.S,$(wildcard libc/src/*.c libc/src/*.S))
@@ -333,8 +335,43 @@ $(BUILD)/pkgbin/%: $(BUILD)/pkgobj/%.o $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
-$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
+$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(R_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(ESP)/repo $(PACKAGES)
+
+# --- R: exs's R (r/vm: parser, bytecode compiler and VM), the r package ---
+# Rscript and R are one program; the package also carries the test programs
+# (share/r/tests) that the boot test runs on exs.
+R_ROOT      := $(BUILD)/pkgbin/r/root
+R_OBJS      := $(patsubst %.c,$(BUILD)/%.o,$(wildcard r/vm/*.c))
+R_TESTS     := $(patsubst r/tests/%,$(R_ROOT)/share/r/tests/%,$(wildcard r/tests/*.R r/tests/*.out))
+R_PKG_FILES := $(R_ROOT)/bin/Rscript $(R_ROOT)/bin/R $(R_TESTS)
+
+$(BUILD)/r/vm/%.o: r/vm/%.c r/vm/r.h r/vm/bc.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(R_ROOT)/bin/Rscript: $(R_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(R_OBJS) $(LIBC)
+
+$(R_ROOT)/bin/R: $(R_ROOT)/bin/Rscript
+	cp $< $@
+
+$(R_ROOT)/share/r/tests/%: r/tests/%
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+# the part of the base library written in R
+r/vm/prelude.c: r/vm/prelude.R r/mkprelude.py
+	python3 r/mkprelude.py
+
+HOST_R := $(BUILD)/host/Rscript
+$(HOST_R): $(wildcard r/vm/*.c r/vm/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g $(WARN) -o $@ $(wildcard r/vm/*.c) -lm
+
+r-test: $(HOST_R)
+	python3 tools/r_test.py --r $(HOST_R) $(if $(UPDATE),--update)
 
 # --- compat: exwin and exlinux, for the compat package ---
 

@@ -56,7 +56,6 @@ static Obj *finish(Comp *c, Obj *src) {
     return code;
 }
 
-static int is_sym(Obj *e, Obj *s) { return e == s; }
 
 static int is_eager_builtin_name(Obj *sym) {
     if (sym->type != T_SYM) return 0;
