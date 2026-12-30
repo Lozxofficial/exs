@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_PWSH, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -160,6 +160,14 @@ static const struct lang langs[] = {
                "integer int real text blob numeric boolean varchar char float double date datetime",
                "null true false current_timestamp current_date current_time", "--", true, false, false, false,
                false, 'Q', HEX(0xD98FCB)},
+    [L_PWSH] = {"PowerShell", ".ps1 .psm1 .psd1", // matched in lower case, like PowerShell itself
+                "if elseif else switch foreach for while do until break continue return function filter param "
+                "begin process end try catch finally throw trap class enum static hidden exit in "
+                "-eq -ne -gt -ge -lt -le -like -notlike -match -notmatch -contains -notcontains -and -or -not "
+                "-replace -split -join -is -as -f",
+                "string int long double bool char byte decimal datetime hashtable array object void pscustomobject "
+                "scriptblock regex math ordered switch",
+                "$true $false $null true false null", "#", false, false, false, true, false, '>', HEX(0x5391FE)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -485,7 +493,7 @@ static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
             if (kind == T_TEXT) {
                 const char *w = s + i;
                 char lower[32];
-                if (lang == L_SQL && len < (int)sizeof(lower)) {
+                if ((lang == L_SQL || lang == L_PWSH) && len < (int)sizeof(lower)) {
                     for (int x = 0; x < len; x++) lower[x] = s[i + x] >= 'A' && s[i + x] <= 'Z' ? s[i + x] + 32 : s[i + x];
                     w = lower;
                 }
@@ -2290,6 +2298,7 @@ static void run(void) {
     const char *rel = rel_path(d->path), *dot = strrchr(base_name(d->path), '.');
     struct stat st;
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
+    else if (d->lang == L_PWSH) snprintf(cmd, sizeof(cmd), "pwsh -NoProfile -File '%s'", rel);
     else if (d->lang == L_SQL) // on a database in memory, unless the script opens one with .open
         snprintf(cmd, sizeof(cmd), "sql -header -table < '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);

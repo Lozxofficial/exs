@@ -371,7 +371,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(11 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(12 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -450,6 +450,28 @@ SQL = [
      "sql compiles queries to bytecode"),
     (f"sql {SQL_DB} .tables\n", "\nitems  sales\n", None),
     (f"sql {SQL_DB} 'SELEC 1'\n", "Error: near \"SELEC\": syntax error", "sql reports syntax errors"),
+]
+
+# pwsh (a package): PowerShell scripts with the object pipeline and common cmdlets.
+PWSH = [
+    ("pkg -y install pwsh\n", "installing pwsh 1.0... done", None),
+    ("pwsh -c '1..6 | Where-Object { $_ % 2 } | ForEach-Object { $_ * 10 }'\n", "\n10\n30\n50\n",
+     "pwsh passes objects down a pipeline of cmdlets and script blocks"),
+    ("pwsh -c '[pscustomobject]@{Name=\"fig\"; Qty=3}, [pscustomobject]@{Name=\"apple\"; Qty=10} | Sort-Object Qty -Descending' | cat\n",
+     "Name  Qty\n----  ---\napple  10\nfig     3\n", "pwsh sorts objects and shows them as a table"),
+    ("pwsh -c 'Get-ChildItem /usr/share/pwsh/examples -Filter *.ps1 | Select-Object -ExpandProperty Name'\n",
+     "\ndemo.ps1\nprocesses.ps1\n", "pwsh lists files as objects"),
+    ("pwsh /usr/share/pwsh/examples/demo.ps1 -Name tester\n", "circle  area 3.14\n",
+     "pwsh runs a script with classes, parameters and formatting"),
+    ("pwsh -c '(Get-Process | Where-Object ProcessName -eq pwsh).Count'\n", "\n1\n",
+     "pwsh lists processes as objects"),
+    ("pwsh -c '/bin/uname | ForEach-Object { $_.ToUpper() }; $LASTEXITCODE'\n", "\nEXS\n0\n",
+     "pwsh runs native programs and pipes their output"),
+    ("pwsh -c '@{ a = 1; b = @(2, 3) } | ConvertTo-Json -Compress'\n", '{"a":1,"b":[2,3]}',
+     "pwsh converts objects to JSON"),
+    ("pwsh -c 'try { Get-Item /nope -ErrorAction Stop } catch { \"caught: $_\" }'\n",
+     "caught: Cannot find path '/nope' because it does not exist.", "pwsh catches cmdlet errors"),
+    ("echo '$x = 6 * 7; \"answer $x\"' | pwsh\n", "answer 42", "pwsh reads commands from standard input"),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -1681,7 +1703,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(12 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(13 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1822,7 +1844,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + PWSH + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         linux(m, args.out, passed, args.linux)
