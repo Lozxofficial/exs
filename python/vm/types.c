@@ -71,6 +71,8 @@ static void add_staticmethod(Type *t, const char *name, CFunc fn) {
 
 int check_args(const char *fname, int argc, int min, int max) {
     if (argc < min || argc > max) {
+        if (min == 1 && max == 1)
+            return raise_i(TypeError, "%s() takes exactly one argument (%d given)", fname, argc);
         if (min == max)
             return raise_i(TypeError, "%s() takes exactly %d argument%s (%d given)", fname, min, min == 1 ? "" : "s", argc);
         if (argc < min)

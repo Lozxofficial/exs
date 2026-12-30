@@ -876,6 +876,19 @@ B(p_getsize) {
     return new_int(st.st_size);
 }
 
+B(os_getattr) {
+    ARGS("__getattr__", 1, 1);
+    if (IS(argv[0], str) && str_eqz(argv[0], "path")) {
+        Obj *m = import_module(intern("posixpath"), NULL, NULL, 0);
+        if (!m) return NULL;
+        Obj *os = dict_get_str(vm.modules, "os");
+        if (os) dict_set_str(mdict(os), "path", m);
+        dict_set_str(vm.modules, "os.path", m);
+        return m;
+    }
+    return raise(AttributeError, "module 'os' has no attribute '%s'", IS(argv[0], str) ? S(argv[0])->s : "?");
+}
+
 static void os_init(void) {
     Obj *d = mdict(module_new("os"));
     add_func(d, "getcwd", os_getcwd);
@@ -893,6 +906,7 @@ static void os_init(void) {
     add_func(d, "stat", os_stat);
     add_func(d, "system", os_system);
     add_func(d, "urandom", os_urandom);
+    add_func(d, "__getattr__", os_getattr);
     dict_set_str(d, "sep", intern("/"));
     dict_set_str(d, "linesep", intern("\n"));
     dict_set_str(d, "curdir", intern("."));
@@ -1242,7 +1256,16 @@ static Obj *import_one(Obj *full) {
         if (m) return m;
         path = getattr_opt(parent, N(__path__));
         if (vm.exc) clear_exc();
-        if (!path) return not_found(full);
+        if (!path) {
+            // a module that isn't a package but has a module attribute (os.path)
+            Obj *sub = getattr_opt(parent, intern(dot + 1));
+            if (vm.exc) clear_exc();
+            if (sub && IS(sub, module)) {
+                dict_set(vm.modules, full, sub);
+                return sub;
+            }
+            return not_found(full);
+        }
         shortname = dot + 1;
     }
     m = find_and_load(full, shortname, path);

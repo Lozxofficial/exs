@@ -29,6 +29,8 @@ Obj *exc_args(Obj *exc) {
 Obj *new_exception(Type *t, Obj *msg) {
     Obj *e = new_instance(t);
     dict_set_str(((InstanceObj *)e)->dict, "args", msg ? tuple_pack(1, msg) : new_tuple(0));
+    if (is_subtype(t, StopIteration)) dict_set_str(((InstanceObj *)e)->dict, "value", msg ? msg : None);
+    if (is_subtype(t, SystemExit)) dict_set_str(((InstanceObj *)e)->dict, "code", msg ? msg : None);
     return e;
 }
 

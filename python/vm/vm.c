@@ -957,7 +957,16 @@ static Obj *run(Frame *f, int throwing) {
             Obj *k, *v;
             while (dict_next(src, &pos, &k, &v)) {
                 if (dict_get(d, k)) {
-                    raise(TypeError, "got multiple values for keyword argument '%s'", IS(k, str) ? S(k)->s : "?");
+                    Obj *fn = f->sp >= arg + 3 ? PEEK(arg + 3) : NULL;
+                    const char *ks = IS(k, str) ? S(k)->s : "?";
+                    if (fn && IS(fn, method)) fn = ((MethodObj *)fn)->func;
+                    if (fn && IS(fn, func))
+                        raise(TypeError, "%s%s%s() got multiple values for keyword argument '%s'",
+                              F(fn)->module && IS(F(fn)->module, str) ? S(F(fn)->module)->s : "",
+                              F(fn)->module && IS(F(fn)->module, str) ? "." : "", S(F(fn)->qualname)->s, ks);
+                    else if (fn && IS(fn, builtin))
+                        raise(TypeError, "%s() got multiple values for keyword argument '%s'", ((BuiltinObj *)fn)->name, ks);
+                    else raise(TypeError, "got multiple values for keyword argument '%s'", ks);
                     goto error;
                 }
                 dict_set(d, k, v);

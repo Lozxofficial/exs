@@ -599,12 +599,15 @@ static int fstring_field(NodeList *parts, Buf *lit, const char *s, int n, int ra
         else if (c == '(' || c == '[' || c == '{') depth++;
         else if ((c == ')' || c == ']' || c == '}') && depth) depth--;
         else if (depth == 0 && (c == '}' || c == ':' || (c == '!' && s[i + 1] != '='))) break;
-        else if (depth == 0 && c == '=' && i + 1 < n && (s[i + 1] == '}' || s[i + 1] == '!' || s[i + 1] == ':') &&
-                 !(i > 0 && strchr("=!<>", s[i - 1]))) {
-            debug = 1;
-            expr_end = i;
-            i++;
-            break;
+        else if (depth == 0 && c == '=' && i + 1 < n && s[i + 1] != '=' && !(i > 0 && strchr("=!<>", s[i - 1]))) {
+            int k = i + 1;
+            while (k < n && isspace((unsigned char)s[k])) k++;
+            if (k < n && (s[k] == '}' || s[k] == '!' || s[k] == ':')) {
+                debug = 1;
+                expr_end = i;
+                i = k;
+                break;
+            }
         }
     }
     if (i >= n) synerr_at(SyntaxError, line, "f-string: expecting '}'");
@@ -615,11 +618,7 @@ static int fstring_field(NodeList *parts, Buf *lit, const char *s, int n, int ra
     Node *e = parse_sub_expr(s, expr_end, line);
     int conv = 0;
     if (debug) {
-        buf_add(lit, s, i);   // the text and the '=' (and spaces) appear as written
-        if (s[i] == '=') {
-            // i points at the char after '='
-        }
-        // the debug text includes up to and including '='
+        buf_add(lit, s, i);   // the text, the '=' and the spaces around it appear as written
     }
     if (s[i] == '!') {
         conv = s[i + 1];

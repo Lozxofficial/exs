@@ -152,9 +152,7 @@ static Obj *split_impl(Obj *self, int argc, Obj **argv, Obj *kw, int rev) {
                 while (i < n && is_ws((unsigned char)s[i])) i++;
                 if (i >= n) break;
                 if (maxsplit == 0) {
-                    int64_t e = n;
-                    while (e > i && is_ws((unsigned char)s[e - 1])) e--;
-                    list_append(out, new_str(s + i, e - i));
+                    list_append(out, new_str(s + i, n - i));
                     break;
                 }
                 int64_t j = i;
@@ -169,9 +167,7 @@ static Obj *split_impl(Obj *self, int argc, Obj **argv, Obj *kw, int rev) {
                 while (i > 0 && is_ws((unsigned char)s[i - 1])) i--;
                 if (i <= 0) break;
                 if (maxsplit == 0) {
-                    int64_t b = 0;
-                    while (b < i && is_ws((unsigned char)s[b])) b++;
-                    list_insert(out, 0, new_str(s + b, i - b));
+                    list_insert(out, 0, new_str(s, i));
                     break;
                 }
                 int64_t j = i;
@@ -627,8 +623,8 @@ M(str_maketrans) {
     while (i < S(a)->len) {
         uint32_t x = utf8_decode(S(a)->s, S(a)->len, &i);
         int64_t js = j;
-        utf8_decode(S(b)->s, S(b)->len, &j);
-        dict_set(d, new_int(x), new_str(S(b)->s + js, j - js));
+        (void)js;
+        dict_set(d, new_int(x), new_int(utf8_decode(S(b)->s, S(b)->len, &j)));
     }
     if (argc > 2) {
         i = 0;
