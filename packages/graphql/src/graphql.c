@@ -584,7 +584,7 @@ typedef struct {
 
 typedef struct {
     const char *name;
-    int line, col;
+    int line, col, name_line, name_col;
     TypeRef *type;
     Value *def;
     Vec dirs;
@@ -595,7 +595,7 @@ enum { OP_QUERY, OP_MUTATION, OP_SUBSCRIPTION };
 static const char *op_names[] = {"query", "mutation", "subscription"};
 
 typedef struct {
-    int kind, line, col;
+    int kind, line, col, name_line, name_col;
     const char *name; // NULL when anonymous
     Vec vars;         // VarDef*
     Vec dirs, sels;
@@ -669,6 +669,7 @@ typedef struct {
     Vec args; // InputValue*
     bool repeatable, builtin;
     unsigned locations;
+    int order[DL_COUNT], norder; // the locations as written
 } DirDef;
 
 typedef struct {
@@ -718,8 +719,8 @@ static const char *tok_desc(const Tok *t) {
     case T_NAME: return fmt("Name \"%s\"", t->text);
     case T_INT: return fmt("Int \"%s\"", t->text);
     case T_FLOAT: return fmt("Float \"%s\"", t->text);
-    case T_STRING: return "String";
-    default: return "BlockString";
+    case T_STRING: return fmt("String \"%s\"", t->text);
+    default: return fmt("BlockString \"%s\"", t->text);
     }
 }
 
@@ -1088,6 +1089,8 @@ static Sel *parse_selection(Lexer *L) {
     if (skip_punct(L, "...")) {
         if (L->tok.kind == T_NAME && strcmp(L->tok.text, "on")) {
             s->kind = S_SPREAD;
+            s->cond_line = L->tok.line; // where the fragment's name is
+            s->cond_col = L->tok.col;
             s->name = name(L);
             parse_dirs(L, &s->dirs, false);
             return s;
@@ -1136,13 +1139,19 @@ static Op *parse_operation(Lexer *L) {
     }
     const char *w = name(L);
     op->kind = !strcmp(w, "query") ? OP_QUERY : !strcmp(w, "mutation") ? OP_MUTATION : OP_SUBSCRIPTION;
-    if (L->tok.kind == T_NAME) op->name = name(L);
+    if (L->tok.kind == T_NAME) {
+        op->name_line = L->tok.line;
+        op->name_col = L->tok.col;
+        op->name = name(L);
+    }
     if (skip_punct(L, "(")) {
         do {
             VarDef *v = alloc(sizeof(*v));
             v->line = L->tok.line;
             v->col = L->tok.col;
             expect(L, "$");
+            v->name_line = L->tok.line;
+            v->name_col = L->tok.col;
             v->name = name(L);
             expect(L, ":");
             v->type = parse_type(L);
@@ -1253,6 +1262,7 @@ static void parse_type_def(Lexer *L, Doc *doc, const char *desc, bool extend) {
             int k = 0;
             while (k < DL_COUNT && strcmp(dl_names[k], loc)) k++;
             if (k == DL_COUNT) syntax_error(L, ll, lc, "Unexpected Name \"%s\".", loc);
+            if (!(d->locations & (1u << k))) d->order[d->norder++] = k;
             d->locations |= 1u << k;
         } while (skip_punct(L, "|"));
         push(&doc->dirdefs, d);
@@ -1310,7 +1320,7 @@ static void parse_type_def(Lexer *L, Doc *doc, const char *desc, bool extend) {
             e->col = L->tok.col;
             e->name = name(L);
             if (!strcmp(e->name, "true") || !strcmp(e->name, "false") || !strcmp(e->name, "null"))
-                syntax_error(L, e->line, e->col, "%s is reserved and cannot be used for an enum value.", e->name);
+                syntax_error(L, e->line, e->col, "Name \"%s\" is reserved and cannot be used for an enum value.", e->name);
             parse_dirs(L, &e->dirs, true);
             push(&t->values, e);
         } while (!skip_punct(L, "}"));
@@ -1371,7 +1381,7 @@ static bool parse_document(Lexer *L, const char *src, const char *file, Doc *doc
 typedef struct {
     const char *msg;
     int nloc;
-    struct loc locs[4];
+    struct loc locs[16];
     Json *path;
 } Error;
 
@@ -1401,6 +1411,81 @@ static void error_at2(int l1, int c1, int l2, int c2, const char *f, ...) {
     va_end(ap);
     e->locs[e->nloc++] = (struct loc){l1, c1};
     e->locs[e->nloc++] = (struct loc){l2, c2};
+}
+
+// --- suggestions ("Did you mean ...?") ------------------------------------------------------------
+
+// The optimal string alignment distance between two names, compared in lower
+// case (as graphql-js measures it), or -1 when over the threshold.
+static int lex_distance(const char *input, const char *option, int threshold) {
+    if (!strcmp(input, option)) return 0;
+    int la = (int)strlen(option), lb = (int)strlen(input);
+    char a[128], b[128];
+    if (la > 120 || lb > 120) return -1;
+    for (int i = 0; i < la; i++) a[i] = (char)tolower((unsigned char)option[i]);
+    for (int i = 0; i < lb; i++) b[i] = (char)tolower((unsigned char)input[i]);
+    if (la == lb && !memcmp(a, b, (size_t)la)) return 1;
+    const char *A = a, *B = b;
+    if (la < lb) {
+        A = b, B = a;
+        int t = la;
+        la = lb, lb = t;
+    }
+    if (la - lb > threshold) return -1;
+    int rows[3][128];
+    for (int j = 0; j <= lb; j++) rows[0][j] = j;
+    for (int i = 1; i <= la; i++) {
+        int *up = rows[(i - 1) % 3], *cur = rows[i % 3];
+        int smallest = cur[0] = i;
+        for (int j = 1; j <= lb; j++) {
+            int cost = A[i - 1] == B[j - 1] ? 0 : 1;
+            int c = up[j] + 1;
+            if (cur[j - 1] + 1 < c) c = cur[j - 1] + 1;
+            if (up[j - 1] + cost < c) c = up[j - 1] + cost;
+            if (i > 1 && j > 1 && A[i - 1] == B[j - 2] && A[i - 2] == B[j - 1] && rows[(i - 2) % 3][j - 2] + 1 < c)
+                c = rows[(i - 2) % 3][j - 2] + 1;
+            if (c < smallest) smallest = c;
+            cur[j] = c;
+        }
+        if (smallest > threshold) return -1;
+    }
+    int d = rows[la % 3][lb];
+    return d <= threshold ? d : -1;
+}
+
+static const char *quoted_or_list(const char *sub, Vec *names) {
+    if (!names->n) return "";
+    Buf b = {0};
+    put(&b, " Did you mean ");
+    if (sub) putf(&b, "%s ", sub);
+    int n = names->n < 5 ? names->n : 5;
+    for (int i = 0; i < n; i++) {
+        if (i) put(&b, n == 2 ? " or " : i == n - 1 ? ", or " : ", ");
+        putf(&b, "\"%s\"", (char *)names->v[i]);
+    }
+    putc_(&b, '?');
+    return b.s;
+}
+
+// " Did you mean ...?" for the options close to input, or "".
+static const char *did_you_mean(const char *sub, const char *input, Vec *options) {
+    int threshold = (int)strlen(input) * 2 / 5 + 1;
+    Vec hits = {0};
+    int dist[256];
+    for (int i = 0; i < options->n && hits.n < 256; i++) {
+        int d = lex_distance(input, options->v[i], threshold);
+        if (d < 0) continue;
+        int at = hits.n;
+        push(&hits, NULL);
+        while (at > 0 && (dist[at - 1] > d || (dist[at - 1] == d && strcmp(hits.v[at - 1], options->v[i]) > 0))) {
+            hits.v[at] = hits.v[at - 1];
+            dist[at] = dist[at - 1];
+            at--;
+        }
+        hits.v[at] = options->v[i];
+        dist[at] = d;
+    }
+    return quoted_or_list(sub, &hits);
 }
 
 // --- the schema ---------------------------------------------------------------------------------
@@ -1468,6 +1553,38 @@ static Arg *find_arg(Vec *args, const char *name) {
         if (!strcmp(a->name, name)) return a;
     }
     return NULL;
+}
+
+static Vec type_names(void) {
+    Vec v = {0};
+    for (int i = 0; i < S.types.n; i++) {
+        Type *t = S.types.v[i];
+        push(&v, (void *)t->name);
+    }
+    return v;
+}
+
+static Vec input_names(Vec *ivs) {
+    Vec v = {0};
+    for (int i = 0; i < ivs->n; i++) {
+        InputValue *iv = ivs->v[i];
+        push(&v, (void *)iv->name);
+    }
+    return v;
+}
+
+static Vec value_names(Type *t) {
+    Vec v = {0};
+    for (int i = 0; i < t->values.n; i++) {
+        EnumValue *e = t->values.v[i];
+        push(&v, (void *)e->name);
+    }
+    return v;
+}
+
+static const char *unknown_type(const char *name) {
+    Vec names = type_names();
+    return fmt("Unknown type \"%s\".%s", name, did_you_mean(NULL, name, &names));
 }
 
 static const char *inner_name(TypeRef *t) {
@@ -1571,6 +1688,20 @@ static bool subtype(TypeRef *a, TypeRef *b) {
     return ta && tb && is_abstract(tb) && (ta->kind == K_OBJECT || ta->kind == K_INTERFACE) && possible(tb, ta);
 }
 
+static TypeRef *mk_named(const char *n) {
+    TypeRef *t = alloc(sizeof(*t));
+    t->kind = TR_NAMED;
+    t->name = n;
+    return t;
+}
+
+static TypeRef *mk_wrap(int kind, TypeRef *of) {
+    TypeRef *t = alloc(sizeof(*t));
+    t->kind = kind;
+    t->of = of;
+    return t;
+}
+
 static void put_value(Buf *b, Value *v) {
     switch (v->kind) {
     case V_VAR: putf(b, "$%s", v->s); break;
@@ -1650,8 +1781,22 @@ static void check_value(Value *v, TypeRef *t, bool has_default) {
                               (char *)v->keys.v[i]);
                 }
             InputValue *iv = find_input(&ty->fields, v->keys.v[i]);
-            if (!iv) error_at(l->line, l->col, "Field \"%s\" is not defined by type \"%s\".", (char *)v->keys.v[i], ty->name);
+            if (!iv) {
+                Vec names = input_names(&ty->fields);
+                error_at(l->line, l->col, "Field \"%s\" is not defined by type \"%s\".%s", (char *)v->keys.v[i], ty->name,
+                         did_you_mean(NULL, v->keys.v[i], &names));
+            }
             else check_value(v->items.v[i], iv->type, iv->def != NULL);
+        }
+        if (find_dir(&ty->dirs, "oneOf")) {
+            if (v->keys.n != 1)
+                error_at(v->line, v->col, "OneOf Input Object \"%s\" must specify exactly one key.", ty->name);
+            else {
+                Value *x = v->items.v[0];
+                if (x->kind == V_NULL)
+                    error_at(v->line, v->col, "Field \"%s.%s\" must be non-null.", ty->name, (char *)v->keys.v[0]);
+                else if (x->kind == V_VAR) x->expected = mk_wrap(TR_NONNULL, x->expected);
+            }
         }
         for (int i = 0; i < ty->fields.n; i++) {
             InputValue *iv = ty->fields.v[i];
@@ -1665,9 +1810,14 @@ static void check_value(Value *v, TypeRef *t, bool has_default) {
     }
     if (ty->kind == K_ENUM) {
         if (v->kind != V_ENUM) {
-            error_at(v->line, v->col, "Enum \"%s\" cannot represent non-enum value: %s.", ty->name, value_str(v));
-        } else if (!find_enum_value(ty, v->s))
-            error_at(v->line, v->col, "Value \"%s\" does not exist in \"%s\" enum.", v->s, ty->name);
+            Vec names = value_names(ty);
+            error_at(v->line, v->col, "Enum \"%s\" cannot represent non-enum value: %s.%s", ty->name, value_str(v),
+                     did_you_mean("the enum value", value_str(v), &names));
+        } else if (!find_enum_value(ty, v->s)) {
+            Vec names = value_names(ty);
+            error_at(v->line, v->col, "Value \"%s\" does not exist in \"%s\" enum.%s", v->s, ty->name,
+                     did_you_mean("the enum value", v->s, &names));
+        }
         return;
     }
     if (ty->kind != K_SCALAR) return;
@@ -1693,7 +1843,7 @@ static void check_value(Value *v, TypeRef *t, bool has_default) {
 
 // Checks the arguments given to a field or directive: known names, no
 // duplicates, required ones present, values of the right types.
-static void check_args(Vec *given, Vec *defs, const char *what, int line, int col, bool is_dir) {
+static void check_args(Vec *given, Vec *defs, const char *what, const char *short_name, int line, int col, bool is_dir) {
     for (int i = 0; i < given->n; i++) {
         Arg *a = given->v[i];
         for (int j = 0; j < i; j++) {
@@ -1703,8 +1853,9 @@ static void check_args(Vec *given, Vec *defs, const char *what, int line, int co
         }
         InputValue *iv = find_input(defs, a->name);
         if (!iv) {
-            error_at(a->line, a->col, is_dir ? "Unknown argument \"%s\" on directive \"@%s\"." : "Unknown argument \"%s\" on field \"%s\".",
-                     a->name, what);
+            Vec names = input_names(defs);
+            error_at(a->line, a->col, is_dir ? "Unknown argument \"%s\" on directive \"@%s\".%s" : "Unknown argument \"%s\" on field \"%s\".%s",
+                     a->name, what, did_you_mean(NULL, a->name, &names));
             continue;
         }
         check_value(a->value, iv->type, iv->def != NULL);
@@ -1715,7 +1866,7 @@ static void check_args(Vec *given, Vec *defs, const char *what, int line, int co
             error_at(line, col,
                      is_dir ? "Directive \"@%s\" argument \"%s\" of type \"%s\" is required, but it was not provided."
                             : "Field \"%s\" argument \"%s\" of type \"%s\" is required, but it was not provided.",
-                     what, iv->name, type_str(iv->type));
+                     short_name, iv->name, type_str(iv->type));
     }
 }
 
@@ -1740,7 +1891,7 @@ static void check_dirs(Vec *dirs, int location) {
                     break;
                 }
             }
-        check_args(&d->args, &def->args, d->name, d->line, d->col, true);
+        check_args(&d->args, &def->args, d->name, d->name, d->line, d->col, true);
     }
 }
 
@@ -1751,6 +1902,7 @@ static const char *builtin_sdl =
     "directive @deprecated(reason: String = \"No longer supported\") on FIELD_DEFINITION | ARGUMENT_DEFINITION"
     " | INPUT_FIELD_DEFINITION | ENUM_VALUE\n"
     "directive @specifiedBy(url: String!) on SCALAR\n"
+    "directive @oneOf on INPUT_OBJECT\n"
     "\"Where a field's value is in the data (exs graphql).\"\n"
     "directive @from(path: String!, match: String = \"id\", by: String) on FIELD_DEFINITION\n"
     "type __Schema { description: String types: [__Type!]! queryType: __Type! mutationType: __Type\n"
@@ -1758,7 +1910,7 @@ static const char *builtin_sdl =
     "type __Type { kind: __TypeKind! name: String description: String specifiedByURL: String\n"
     "  fields(includeDeprecated: Boolean = false): [__Field!] interfaces: [__Type!] possibleTypes: [__Type!]\n"
     "  enumValues(includeDeprecated: Boolean = false): [__EnumValue!]\n"
-    "  inputFields(includeDeprecated: Boolean = false): [__InputValue!] ofType: __Type }\n"
+    "  inputFields(includeDeprecated: Boolean = false): [__InputValue!] ofType: __Type isOneOf: Boolean }\n"
     "enum __TypeKind { SCALAR OBJECT INTERFACE UNION ENUM INPUT_OBJECT LIST NON_NULL }\n"
     "type __Field { name: String! description: String args(includeDeprecated: Boolean = false): [__InputValue!]!\n"
     "  type: __Type! isDeprecated: Boolean! deprecationReason: String }\n"
@@ -1815,7 +1967,7 @@ static void check_input_values(Vec *ivs, const char *owner, bool is_field, int l
         }
         Type *t = named(iv->type);
         if (!t) {
-            error_at(iv->type->line, iv->type->col, "Unknown type \"%s\".", inner_name(iv->type));
+            error_at(iv->type->line, iv->type->col, "%s", unknown_type(inner_name(iv->type)));
             continue;
         }
         if (!is_input_type(t))
@@ -1835,7 +1987,7 @@ static void check_implements(Type *t) {
         NameRef *r = t->ifaces.v[i];
         Type *I = find_type(r->name);
         if (!I) {
-            error_at(r->line, r->col, "Unknown type \"%s\".", r->name);
+            error_at(r->line, r->col, "%s", unknown_type(r->name));
             continue;
         }
         if (I->kind != K_INTERFACE) {
@@ -1987,7 +2139,7 @@ static void build_schema(Doc *d) {
             if (sd->ops[k]) {
                 if (ops[k])
                     error_at(sd->ops[k]->line, sd->ops[k]->col,
-                             "Type for %s already defined in the schema. It cannot be redefined.", op_names[k]);
+                             "There can be only one %s type in schema.", op_names[k]);
                 else ops[k] = sd->ops[k];
             }
         check_dirs(&sd->dirs, DL_SCHEMA);
@@ -1998,17 +2150,17 @@ static void build_schema(Doc *d) {
     for (int k = 0; k < 3; k++) {
         if (ops[k]) {
             Type *t = find_type(ops[k]->name);
-            if (!t) error_at(ops[k]->line, ops[k]->col, "Unknown type \"%s\".", ops[k]->name);
+            if (!t) error_at(ops[k]->line, ops[k]->col, "%s", unknown_type(ops[k]->name));
             else if (t->kind != K_OBJECT)
-                error_at(ops[k]->line, ops[k]->col, "%c%s root type must be Object type, it cannot be %s.",
-                         toupper((unsigned char)op_names[k][0]), op_names[k] + 1, t->name);
+                error_at(ops[k]->line, ops[k]->col, "%c%s root type must be Object type%s, it cannot be %s.",
+                         toupper((unsigned char)op_names[k][0]), op_names[k] + 1, k ? " if provided" : "", t->name);
             else S.roots[k] = t;
         } else if (!defs) {
             Type *t = find_type(defaults[k]);
             if (t && t->kind == K_OBJECT) S.roots[k] = t;
             else if (t)
-                error_at(t->line, t->col, "%c%s root type must be Object type, it cannot be %s.",
-                         toupper((unsigned char)op_names[k][0]), op_names[k] + 1, t->name);
+                error_at(t->line, t->col, "%c%s root type must be Object type%s, it cannot be %s.",
+                         toupper((unsigned char)op_names[k][0]), op_names[k] + 1, k ? " if provided" : "", t->name);
         }
     }
     if (d->schemas.n) {
@@ -2037,7 +2189,7 @@ static void build_schema(Doc *d) {
                                   t->name, f->name);
                 }
                 Type *ft = named(f->type);
-                if (!ft) error_at(f->type->line, f->type->col, "Unknown type \"%s\".", inner_name(f->type));
+                if (!ft) error_at(f->type->line, f->type->col, "%s", unknown_type(inner_name(f->type)));
                 else if (!is_output_type(ft))
                     error_at(f->type->line, f->type->col, "The type of %s.%s must be Output Type but got: %s.",
                              t->name, f->name, type_str(f->type));
@@ -2056,7 +2208,7 @@ static void build_schema(Doc *d) {
                     NameRef *o = t->members.v[k];
                     again |= !strcmp(o->name, r->name);
                 }
-                if (!m) error_at(r->line, r->col, "Unknown type \"%s\".", r->name);
+                if (!m) error_at(r->line, r->col, "%s", unknown_type(r->name));
                 else if (m->kind != K_OBJECT)
                     error_at(r->line, r->col, "Union type %s can only include Object types, it cannot include %s.",
                              t->name, m->name);
@@ -2078,6 +2230,15 @@ static void build_schema(Doc *d) {
             }
             break;
         case K_INPUT: {
+            if (find_dir(&t->dirs, "oneOf"))
+                for (int j = 0; j < t->fields.n; j++) {
+                    InputValue *iv = t->fields.v[j];
+                    if (iv->type->kind == TR_NONNULL)
+                        error_at(iv->type->line, iv->type->col, "OneOf input field %s.%s must be nullable.", t->name, iv->name);
+                    if (iv->def)
+                        error_at(iv->def->line, iv->def->col, "OneOf input field %s.%s cannot have a default value.", t->name,
+                                 iv->name);
+                }
             if (!t->fields.n) error_at(t->line, t->col, "Input Object type %s must define one or more fields.", t->name);
             check_input_values(&t->fields, t->name, true, DL_INPUT_FIELD_DEFINITION);
             Vec stack = {0}, path = {0};
@@ -2207,12 +2368,7 @@ static void print_schema(FILE *out) {
         put_arg_defs(&b, &d->args, "");
         if (d->repeatable) put(&b, " repeatable");
         put(&b, " on ");
-        bool first = true;
-        for (int k = 0; k < DL_COUNT; k++)
-            if (d->locations & (1u << k)) {
-                putf(&b, "%s%s", first ? "" : " | ", dl_names[k]);
-                first = false;
-            }
+        for (int k = 0; k < d->norder; k++) putf(&b, "%s%s", k ? " | " : "", dl_names[d->order[k]]);
         putc_(&b, '\n');
     }
     for (int i = S.user_types; i < S.types.n; i++) {
@@ -2277,20 +2433,6 @@ static void print_schema(FILE *out) {
 
 static Doc *Q; // the executable document
 
-static TypeRef *mk_named(const char *n) {
-    TypeRef *t = alloc(sizeof(*t));
-    t->kind = TR_NAMED;
-    t->name = n;
-    return t;
-}
-
-static TypeRef *mk_wrap(int kind, TypeRef *of) {
-    TypeRef *t = alloc(sizeof(*t));
-    t->kind = kind;
-    t->of = of;
-    return t;
-}
-
 // Fields every type has, or the query root has, for introspection.
 static Field typename_field, schema_field, type_field;
 
@@ -2326,6 +2468,57 @@ static Frag *find_frag(const char *name) {
 
 static const char *resp_name(Sel *s) { return s->alias ? s->alias : s->name; }
 
+// For a field a type doesn't have: the types that have it, or close names.
+static const char *field_suggestion(Type *parent, const char *name) {
+    if (is_abstract(parent)) {
+        Vec pt = possible_types(parent), cand = {0};
+        int count[256] = {0};
+        for (int i = 0; i < pt.n; i++) {
+            Type *t = pt.v[i];
+            if (!find_field(t, name)) continue;
+            Vec all = {0};
+            push(&all, t);
+            for (int k = 0; k < t->ifaces.n; k++) {
+                NameRef *r = t->ifaces.v[k];
+                Type *it = find_type(r->name);
+                if (it && find_field(it, name)) push(&all, it);
+            }
+            for (int k = 0; k < all.n; k++) {
+                int at = 0;
+                while (at < cand.n && cand.v[at] != all.v[k]) at++;
+                if (at == cand.n && at < 256) push(&cand, all.v[k]);
+                if (at < 256) count[at]++;
+            }
+        }
+        // most used first, an interface before its types, then by name
+        for (int i = 1; i < cand.n; i++)
+            for (int j = i; j > 0; j--) {
+                Type *a = cand.v[j - 1], *b = cand.v[j];
+                int d = count[j] - count[j - 1];
+                bool swap = d > 0 || (!d && b->kind == K_INTERFACE && possible(b, a)) ||
+                            (!d && !(a->kind == K_INTERFACE && possible(a, b)) && strcmp(a->name, b->name) > 0);
+                if (!swap) break;
+                cand.v[j - 1] = b, cand.v[j] = a;
+                int c = count[j];
+                count[j] = count[j - 1], count[j - 1] = c;
+            }
+        if (cand.n) {
+            Vec names = {0};
+            for (int i = 0; i < cand.n; i++) {
+                Type *t = cand.v[i];
+                push(&names, (void *)t->name);
+            }
+            return quoted_or_list("to use an inline fragment on", &names);
+        }
+    }
+    Vec names = {0};
+    for (int i = 0; (parent->kind == K_OBJECT || parent->kind == K_INTERFACE) && i < parent->fields.n; i++) {
+        Field *f = parent->fields.v[i];
+        push(&names, (void *)f->name);
+    }
+    return did_you_mean(NULL, name, &names);
+}
+
 static void check_selections(Vec *sels, Type *parent) {
     for (int i = 0; i < sels->n; i++) {
         Sel *s = sels->v[i];
@@ -2333,12 +2526,13 @@ static void check_selections(Vec *sels, Type *parent) {
             check_dirs(&s->dirs, DL_FIELD);
             Field *def = field_def(parent, s->name);
             if (!def) {
-                error_at(s->line, s->col, "Cannot query field \"%s\" on type \"%s\".", s->name, parent->name);
+                error_at(s->line, s->col, "Cannot query field \"%s\" on type \"%s\".%s", s->name, parent->name,
+                         field_suggestion(parent, s->name));
                 continue;
             }
             s->def = def;
             s->parent = parent;
-            check_args(&s->args, &def->args, fmt("%s.%s", parent->name, s->name), s->line, s->col, false);
+            check_args(&s->args, &def->args, fmt("%s.%s", parent->name, s->name), s->name, s->line, s->col, false);
             Type *ft = named(def->type);
             if (!ft) continue;
             if (is_leaf(ft) && s->has_set)
@@ -2355,7 +2549,7 @@ static void check_selections(Vec *sels, Type *parent) {
             if (s->type_cond) {
                 t = find_type(s->type_cond);
                 if (!t) {
-                    error_at(s->cond_line, s->cond_col, "Unknown type \"%s\".", s->type_cond);
+                    error_at(s->cond_line, s->cond_col, "%s", unknown_type(s->type_cond));
                     continue;
                 }
                 if (!is_composite(t)) {
@@ -2373,7 +2567,7 @@ static void check_selections(Vec *sels, Type *parent) {
             check_dirs(&s->dirs, DL_FRAGMENT_SPREAD);
             Frag *f = find_frag(s->name);
             if (!f) {
-                error_at(s->line, s->col, "Unknown fragment \"%s\".", s->name);
+                error_at(s->cond_line, s->cond_col, "Unknown fragment \"%s\".", s->name);
                 continue;
             }
             Type *ft = find_type(f->type_cond);
@@ -2417,7 +2611,7 @@ static void frag_cycles(Frag *f, Vec *path, Vec *stack) {
             }
             Error *e = alloc(sizeof(*e));
             e->msg = fmt("Cannot spread fragment \"%s\" within itself%s.", g->name, buf_str(&b));
-            for (int j = first; j < path->n && e->nloc < 4; j++) {
+            for (int j = first; j < path->n && e->nloc < 16; j++) {
                 Sel *p = path->v[j];
                 e->locs[e->nloc++] = (struct loc){p->line, p->col};
             }
@@ -2517,49 +2711,66 @@ static bool same_args(Vec *a, Vec *b) {
     return true;
 }
 
-static void find_conflicts(Vec *fields, bool exclusive, int depth);
+typedef struct {
+    const char *name, *reason;
+    Vec f1, f2; // Sel*: the fields on each side
+} Conflict;
 
-static void conflict_pair(FieldAt *a, FieldAt *b, bool exclusive, int depth) {
+static Conflict *pair_conflict(FieldAt *a, FieldAt *b, bool exclusive, int depth) {
     Sel *x = a->sel, *y = b->sel;
-    if (x == y || !x->def || !y->def) return;
+    if (x == y || !x->def || !y->def) return NULL;
     exclusive = exclusive || (a->parent != b->parent && a->parent->kind == K_OBJECT && b->parent->kind == K_OBJECT);
-    const char *rn = resp_name(x);
-    const char *why = NULL;
+    Conflict *c = alloc(sizeof(*c));
+    c->name = resp_name(x);
+    push(&c->f1, x);
+    push(&c->f2, y);
     if (!exclusive) {
         if (strcmp(x->name, y->name))
-            why = fmt("\"%s\" and \"%s\" are different fields", x->name, y->name);
-        else if (!same_args(&x->args, &y->args)) why = "they have differing arguments";
+            c->reason = fmt("\"%s\" and \"%s\" are different fields", x->name, y->name);
+        else if (!same_args(&x->args, &y->args)) c->reason = "they have differing arguments";
     }
-    if (!why && types_conflict(x->def->type, y->def->type))
-        why = fmt("they return conflicting types \"%s\" and \"%s\"", type_str(x->def->type), type_str(y->def->type));
-    if (why) {
-        error_at2(x->line, x->col, y->line, y->col,
-                  "Fields \"%s\" conflict because %s. Use different aliases on the fields to fetch both if this was "
-                  "intentional.",
-                  rn, why);
-        return;
-    }
-    if (x->has_set && y->has_set && depth < 20) {
-        Type *tx = named(x->def->type), *ty = named(y->def->type);
-        if (!tx || !ty) return;
-        Vec sub = {0}, seen = {0};
-        collect_static(&x->sels, tx, &sub, &seen);
-        int nx = sub.n;
-        collect_static(&y->sels, ty, &sub, &seen);
-        // only pairs across the two fields: each side was checked on its own
-        for (int i = 0; i < nx; i++)
-            for (int j = nx; j < sub.n; j++) {
-                FieldAt *p = sub.v[i], *q = sub.v[j];
-                if (!strcmp(resp_name(p->sel), resp_name(q->sel))) conflict_pair(p, q, exclusive, depth + 1);
-            }
-    }
+    if (!c->reason && types_conflict(x->def->type, y->def->type))
+        c->reason = fmt("they return conflicting types \"%s\" and \"%s\"", type_str(x->def->type), type_str(y->def->type));
+    if (c->reason) return c;
+    if (!x->has_set || !y->has_set || depth > 20) return NULL;
+    Type *tx = named(x->def->type), *ty = named(y->def->type);
+    if (!tx || !ty) return NULL;
+    Vec sub = {0}, seen = {0};
+    collect_static(&x->sels, tx, &sub, &seen);
+    int nx = sub.n;
+    collect_static(&y->sels, ty, &sub, &seen);
+    Buf why = {0};
+    for (int i = 0; i < nx; i++)
+        for (int j = nx; j < sub.n; j++) {
+            FieldAt *p = sub.v[i], *q = sub.v[j];
+            if (strcmp(resp_name(p->sel), resp_name(q->sel))) continue;
+            Conflict *sc = pair_conflict(p, q, exclusive, depth + 1);
+            if (!sc) continue;
+            putf(&why, "%ssubfields \"%s\" conflict because %s", why.n ? " and " : "", sc->name, sc->reason);
+            for (int k = 0; k < sc->f1.n; k++) push(&c->f1, sc->f1.v[k]);
+            for (int k = 0; k < sc->f2.n; k++) push(&c->f2, sc->f2.v[k]);
+        }
+    if (!why.n) return NULL;
+    c->reason = why.s;
+    return c;
 }
 
-static void find_conflicts(Vec *fields, bool exclusive, int depth) {
+static void find_conflicts(Vec *fields) {
     for (int i = 0; i < fields->n; i++)
         for (int j = i + 1; j < fields->n; j++) {
             FieldAt *a = fields->v[i], *b = fields->v[j];
-            if (!strcmp(resp_name(a->sel), resp_name(b->sel))) conflict_pair(a, b, exclusive, depth);
+            if (strcmp(resp_name(a->sel), resp_name(b->sel))) continue;
+            Conflict *c = pair_conflict(a, b, false, 0);
+            if (!c) continue;
+            error_at(0, 0,
+                     "Fields \"%s\" conflict because %s. Use different aliases on the fields to fetch both if this was "
+                     "intentional.",
+                     c->name, c->reason);
+            Error *e = errs.v[errs.n - 1];
+            for (int k = 0; k < c->f1.n + c->f2.n && e->nloc < 16; k++) {
+                Sel *f = k < c->f1.n ? c->f1.v[k] : c->f2.v[k - c->f1.n];
+                e->locs[e->nloc++] = (struct loc){f->line, f->col};
+            }
         }
 }
 
@@ -2582,7 +2793,7 @@ static void overlap_children(Vec *sels, Type *parent) {
 static void overlapping(Vec *sels, Type *parent) {
     Vec fields = {0}, seen = {0};
     collect_static(sels, parent, &fields, &seen);
-    find_conflicts(&fields, false, 0);
+    find_conflicts(&fields);
     overlap_children(sels, parent);
 }
 
@@ -2637,7 +2848,8 @@ static void validate(void) {
         for (int j = 0; op->name && j < i; j++) {
             Op *o = Q->ops.v[j];
             if (o->name && !strcmp(o->name, op->name))
-                error_at2(o->line, o->col, op->line, op->col, "There can be only one operation named \"%s\".", op->name);
+                error_at2(o->name_line, o->name_col, op->name_line, op->name_col,
+                          "There can be only one operation named \"%s\".", op->name);
         }
     }
     (void)anonymous;
@@ -2650,7 +2862,7 @@ static void validate(void) {
         }
         check_dirs(&f->dirs, DL_FRAGMENT_DEFINITION);
         Type *t = find_type(f->type_cond);
-        if (!t) error_at(f->cond_line, f->cond_col, "Unknown type \"%s\".", f->type_cond);
+        if (!t) error_at(f->cond_line, f->cond_col, "%s", unknown_type(f->type_cond));
         else if (!is_composite(t))
             error_at(f->cond_line, f->cond_col, "Fragment \"%s\" cannot condition on non composite type \"%s\".", f->name,
                      f->type_cond);
@@ -2672,20 +2884,18 @@ static void validate(void) {
             for (int k = 0; k < j; k++) {
                 VarDef *o = op->vars.v[k];
                 if (!strcmp(o->name, v->name))
-                    error_at2(o->line, o->col, v->line, v->col, "There can be only one variable named \"$%s\".", v->name);
+                    error_at2(o->name_line, o->name_col, v->name_line, v->name_col,
+                              "There can be only one variable named \"$%s\".", v->name);
             }
             Type *t = named(v->type);
-            if (!t) error_at(v->type->line, v->type->col, "Unknown type \"%s\".", inner_name(v->type));
+            if (!t) error_at(v->type->line, v->type->col, "%s", unknown_type(inner_name(v->type)));
             else if (!is_input_type(t))
                 error_at(v->type->line, v->type->col, "Variable \"$%s\" cannot be non-input type \"%s\".", v->name,
                          type_str(v->type));
             else if (v->def) check_value(v->def, v->type, false);
             check_dirs(&v->dirs, DL_VARIABLE_DEFINITION);
         }
-        if (!root) {
-            error_at(op->line, op->col, "Schema is not configured to execute %s operation.", op_names[op->kind]);
-            continue;
-        }
+        if (!root) continue; // an error when it runs
         check_selections(&op->sels, root);
         if (op->kind == OP_SUBSCRIPTION) {
             Vec seen = {0};
@@ -2711,7 +2921,10 @@ static void validate(void) {
                 else error_at2(u->line, u->col, op->line, op->col, "Variable \"$%s\" is not defined.", u->s);
                 continue;
             }
-            vd->used = true;
+            for (int k = 0; k < op->vars.n; k++) {
+                VarDef *c = op->vars.v[k];
+                if (!strcmp(c->name, u->s)) c->used = true;
+            }
             if (!u->expected || !named(vd->type)) continue;
             TypeRef *want = u->expected;
             if (want->kind == TR_NONNULL && vd->type->kind != TR_NONNULL &&
@@ -2750,6 +2963,8 @@ static const char *jtext(Json *j) {
 }
 
 static char coerce_err[600];
+static Json *coerce_bad;      // the value that couldn't be coerced
+static const char *coerce_at; // where it is, as ".a[0]"
 
 static bool coerce_fail(const char *f, ...) {
     va_list ap;
@@ -2761,13 +2976,44 @@ static bool coerce_fail(const char *f, ...) {
 
 static bool int32_double(double d) { return d == floor(d) && d >= INT_MIN && d <= INT_MAX; }
 
+// A JSON value as graphql-js shows one in messages: { a: 1, b: "x" }.
+static void put_inspect(Buf *b, Json *v, int depth) {
+    if (v->kind == J_LIST) {
+        if (depth > 2) return put(b, "[Array]");
+        putc_(b, '[');
+        for (int i = 0; i < v->items.n; i++) {
+            if (i) put(b, ", ");
+            put_inspect(b, v->items.v[i], depth + 1);
+        }
+        putc_(b, ']');
+    } else if (v->kind == J_OBJECT) {
+        if (!v->keys.n) return put(b, "{}");
+        if (depth > 2) return put(b, "[Object]");
+        put(b, "{ ");
+        for (int i = 0; i < v->keys.n; i++) {
+            putf(b, "%s%s: ", i ? ", " : "", (char *)v->keys.v[i]);
+            put_inspect(b, v->items.v[i], depth + 1);
+        }
+        put(b, " }");
+    } else put_json(b, v, 0, 0);
+}
+
+static const char *inspect(Json *v) {
+    Buf b = {0};
+    put_inspect(&b, v, 0);
+    return b.s;
+}
+
 static Json *literal(Value *v, TypeRef *t, Json *vars);
 
-// Coerces a JSON value given for a variable to an input type.
-static bool coerce_input(Json *v, TypeRef *t, Json **out) {
+#define BAD(...) (coerce_bad = v, coerce_at = at, coerce_fail(__VA_ARGS__))
+
+// Coerces a JSON value given for a variable to an input type. at is where
+// the value is inside the variable, for messages.
+static bool coerce_input(Json *v, TypeRef *t, Json **out, const char *at) {
     if (t->kind == TR_NONNULL) {
-        if (v->kind == J_NULL) return coerce_fail("Expected non-nullable type \"%s\" not to be null.", type_str(t));
-        return coerce_input(v, t->of, out);
+        if (v->kind == J_NULL) return BAD("Expected non-nullable type \"%s\" not to be null.", type_str(t));
+        return coerce_input(v, t->of, out, at);
     }
     if (v->kind == J_NULL) {
         *out = JNULL;
@@ -2778,12 +3024,12 @@ static bool coerce_input(Json *v, TypeRef *t, Json **out) {
         if (v->kind == J_LIST) {
             for (int i = 0; i < v->items.n; i++) {
                 Json *x;
-                if (!coerce_input(v->items.v[i], t->of, &x)) return false;
+                if (!coerce_input(v->items.v[i], t->of, &x, fmt("%s[%d]", at, i))) return false;
                 push(&l->items, x);
             }
         } else {
             Json *x;
-            if (!coerce_input(v, t->of, &x)) return false;
+            if (!coerce_input(v, t->of, &x, at)) return false;
             push(&l->items, x);
         }
         *out = l;
@@ -2791,59 +3037,69 @@ static bool coerce_input(Json *v, TypeRef *t, Json **out) {
     }
     Type *ty = find_type(t->name);
     if (ty->kind == K_INPUT) {
-        if (v->kind != J_OBJECT) return coerce_fail("Expected type \"%s\" to be an object.", ty->name);
+        if (v->kind != J_OBJECT) return BAD("Expected type \"%s\" to be an object.", ty->name);
         Json *o = jnew(J_OBJECT);
-        for (int i = 0; i < v->keys.n; i++)
-            if (!find_input(&ty->fields, v->keys.v[i]))
-                return coerce_fail("Field \"%s\" is not defined by type \"%s\".", (char *)v->keys.v[i], ty->name);
         for (int i = 0; i < ty->fields.n; i++) {
             InputValue *iv = ty->fields.v[i];
             Json *fv = jget(v, iv->name), *x;
             if (!fv) {
-                if (iv->def) {
-                    jset(o, iv->name, literal(iv->def, iv->type, NULL));
-                } else if (iv->type->kind == TR_NONNULL)
-                    return coerce_fail("Field \"%s\" of required type \"%s\" was not provided.", iv->name,
-                                       type_str(iv->type));
+                if (iv->def) jset(o, iv->name, literal(iv->def, iv->type, NULL));
+                else if (iv->type->kind == TR_NONNULL)
+                    return BAD("Field \"%s\" of required type \"%s\" was not provided.", iv->name, type_str(iv->type));
                 continue;
             }
-            if (!coerce_input(fv, iv->type, &x)) {
-                char inner[600];
-                snprintf(inner, sizeof(inner), "%s", coerce_err);
-                return coerce_fail("%s (at field \"%s\")", inner, iv->name);
-            }
+            if (!coerce_input(fv, iv->type, &x, fmt("%s.%s", at, iv->name))) return false;
             jset(o, iv->name, x);
         }
+        if (find_dir(&ty->dirs, "oneOf")) {
+            if (v->keys.n != 1) return BAD("Exactly one key must be specified for OneOf type \"%s\".", ty->name);
+            Json *x = v->items.v[0];
+            if (x->kind == J_NULL) {
+                const char *k = v->keys.v[0];
+                coerce_bad = x;
+                coerce_at = fmt("%s.%s", at, k);
+                return coerce_fail("Field \"%s\" must be non-null.", k);
+            }
+        }
+        for (int i = 0; i < v->keys.n; i++)
+            if (!find_input(&ty->fields, v->keys.v[i])) {
+                Vec names = input_names(&ty->fields);
+                return BAD("Field \"%s\" is not defined by type \"%s\".%s", (char *)v->keys.v[i], ty->name,
+                           did_you_mean(NULL, v->keys.v[i], &names));
+            }
         *out = o;
         return true;
     }
     if (ty->kind == K_ENUM) {
-        if (v->kind != J_STRING || !find_enum_value(ty, v->s))
-            return coerce_fail("Value \"%s\" does not exist in \"%s\" enum.", v->kind == J_STRING ? v->s : jtext(v),
-                               ty->name);
+        if (v->kind != J_STRING) return BAD("Enum \"%s\" cannot represent non-string value: %s.", ty->name, inspect(v));
+        if (!find_enum_value(ty, v->s)) {
+            Vec names = value_names(ty);
+            return BAD("Value \"%s\" does not exist in \"%s\" enum.%s", v->s, ty->name,
+                       did_you_mean("the enum value", v->s, &names));
+        }
         *out = v;
         return true;
     }
     const char *n = ty->name;
     if (!strcmp(n, "Int")) {
         if (!is_number(v) || !int32_double(num(v)))
-            return coerce_fail(is_number(v) && num(v) == floor(num(v)) ? "Int cannot represent non 32-bit signed integer value: %s"
-                                                                        : "Int cannot represent non-integer value: %s",
-                               jtext(v));
+            return BAD(is_number(v) && num(v) == floor(num(v)) ? "Int cannot represent non 32-bit signed integer value: %s"
+                                                                 : "Int cannot represent non-integer value: %s",
+                       inspect(v));
         *out = jint((long long)num(v));
     } else if (!strcmp(n, "Float")) {
-        if (!is_number(v)) return coerce_fail("Float cannot represent non numeric value: %s", jtext(v));
+        if (!is_number(v)) return BAD("Float cannot represent non numeric value: %s", inspect(v));
         *out = v;
     } else if (!strcmp(n, "String")) {
-        if (v->kind != J_STRING) return coerce_fail("String cannot represent a non string value: %s", jtext(v));
+        if (v->kind != J_STRING) return BAD("String cannot represent a non string value: %s", inspect(v));
         *out = v;
     } else if (!strcmp(n, "Boolean")) {
-        if (v->kind != J_BOOL) return coerce_fail("Boolean cannot represent a non boolean value: %s", jtext(v));
+        if (v->kind != J_BOOL) return BAD("Boolean cannot represent a non boolean value: %s", inspect(v));
         *out = v;
     } else if (!strcmp(n, "ID")) {
         if (v->kind == J_STRING) *out = v;
         else if (v->kind == J_INT) *out = jstr(fmt("%lld", v->i));
-        else return coerce_fail("ID cannot represent value: %s", jtext(v));
+        else return BAD("ID cannot represent value: %s", inspect(v));
     } else *out = v;
     return true;
 }
@@ -2942,8 +3198,9 @@ static Json *coerce_variables(Op *op, Json *given) {
                      type_str(vd->type));
             continue;
         }
-        if (!coerce_input(v, vd->type, &x)) {
-            error_at(vd->line, vd->col, "Variable \"$%s\" got invalid value %s; %s", vd->name, jtext(v), coerce_err);
+        if (!coerce_input(v, vd->type, &x, "")) {
+            error_at(vd->line, vd->col, "Variable \"$%s\" got invalid value %s%s; %s", vd->name, inspect(coerce_bad),
+                     *coerce_at ? fmt(" at \"%s%s\"", vd->name, coerce_at) : "", coerce_err);
             continue;
         }
         jset(o, vd->name, x);
@@ -3058,6 +3315,7 @@ static Json *intro_schema(void) {
         jset(o, "enumValues", values);
         jset(o, "inputFields", inputs);
         jset(o, "ofType", JNULL);
+        jset(o, "isOneOf", t->kind == K_INPUT ? jbool(find_dir(&t->dirs, "oneOf") != NULL) : JNULL);
     }
     Json *s = jnew(J_OBJECT);
     jset(s, "description", JNULL);
@@ -3074,8 +3332,7 @@ static Json *intro_schema(void) {
         jset(o, "description", opt_str(d->desc));
         jset(o, "isRepeatable", jbool(d->repeatable));
         Json *locs = jnew(J_LIST);
-        for (int k = 0; k < DL_COUNT; k++)
-            if (d->locations & (1u << k)) push(&locs->items, jstr(dl_names[k]));
+        for (int k = 0; k < d->norder; k++) push(&locs->items, jstr(dl_names[d->order[k]]));
         jset(o, "locations", locs);
         jset(o, "args", intro_inputs(&d->args));
         push(&dirs->items, o);
@@ -3583,9 +3840,14 @@ static bool run_query(const char *text, const char *op_name, Json *given_vars, b
         respond(stdout, NULL, false, indent);
         return false;
     }
+    if (!S.roots[op->kind]) {
+        error_at(op->line, op->col, "Schema is not configured to execute %s operation.", op_names[op->kind]);
+        respond(stdout, NULL, true, indent);
+        return false;
+    }
     if (op->kind == OP_SUBSCRIPTION) {
         error_at(op->line, op->col, "Subscriptions need an event stream; graphql runs queries and mutations.");
-        respond(stdout, NULL, false, indent);
+        respond(stdout, NULL, true, indent);
         return false;
     }
     bool fail = false;
