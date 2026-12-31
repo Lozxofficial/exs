@@ -414,7 +414,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(13 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(15 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -509,6 +509,25 @@ SABLE = [
     ("echo 'data _null_; x = 6*7; put x=; run;' | sable -q\n", "\nx=42\n", "sable reads a program from stdin"),
     ("echo 'proc nosuch; run;' | sable -q\n", "ERROR: Procedure nosuch not found", "sable reports an unknown procedure"),
     ("pkg -y remove sable\n", "removing sable 1.0... done", None),
+]
+
+# prolog (a package): Prolog compiled to bytecode for its own abstract
+# machine, and plc, which makes a program file from Prolog source.
+PL_EX = "/usr/share/prolog/examples"
+PROLOG = [
+    ("pkg -y install prolog > /dev/null; echo prolog-installed\n", "\nprolog-installed\n", None),
+    ("prolog -g 'X is 2**100, write(X), nl' -t halt\n", "\n1267650600228229401496703205376\n",
+     "prolog evaluates arithmetic with big integers"),
+    (f"prolog {PL_EX}/queens.pl\n", "8 queens: [1,5,8,6,3,7,2,4]\n6 queens has 4 solutions\n",
+     "prolog runs a program from a file"),
+    (f"echo 'ancestor(X, carol).' | prolog -q {PL_EX}/family.pl\n", "\nX = bob.\n",
+     "prolog answers queries read from standard input"),
+    (f"prolog -g \"calc('2*(3+4)-5')\" -t halt {PL_EX}/dcg.pl\n", "\n2*(3+4)-5 = 9\n",
+     "prolog parses text with a DCG"),
+    (f"rm -f /mnt/nvme0/hello; plc -o /mnt/nvme0/hello {PL_EX}/hello.pl && /mnt/nvme0/hello exs\n",
+     "\nHello, exs!\n", "plc compiles Prolog into a program that runs by itself"),
+    ("prolog -g 'atom_length(X, 3)' -t halt\n", "Arguments are not sufficiently instantiated",
+     "prolog reports errors"),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -1754,7 +1773,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(15 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(16 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1895,7 +1914,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + PROLOG + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         m.run(ASSEMBLER, passed)

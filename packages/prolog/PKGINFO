@@ -1,0 +1,4 @@
+name: prolog
+version: 1.0
+description: Prolog: compiles to bytecode for its own abstract machine (prolog, plc file.pl)
+depends:

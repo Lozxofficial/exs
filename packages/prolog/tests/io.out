@@ -1,0 +1,13 @@
+line one
+[fact(a,'B c'),point(1,"two"),end_of_file]
+4
+[l,i,105]
+deleted
+existence_error(source_sink,'/no/such/file')
+got(term(1,[a]))
+['X','Y']
+"a plain line"
+'Z'
+end_of_file
+done
+inner

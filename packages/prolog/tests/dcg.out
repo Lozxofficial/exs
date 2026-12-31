@@ -1,0 +1,14 @@
+yes
+no
+11
+anbn_ok
+anbn_no
+[]/[x,y]
+[[]-[1,2],[1]-[2],[1,2]-[]]
+q
+notx_ok
+a(A, B) :-
+    b(A, C),
+    C=[c|D],
+    d,
+    B=D.

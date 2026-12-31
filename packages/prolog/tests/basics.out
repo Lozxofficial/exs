@@ -1,0 +1,34 @@
+unify: yes
+a-b
+not_unify: yes
+occurs: yes
+first: yes
+[small,one,big]
+neg_yes: yes
+neg_no: no
+[1,2,3]
+found(2)
+cut_local: no
+cut_through: yes
+[1]
+ignore: yes
+forall: yes
+hello
+call_n: yes
+[x,y]
+undefined: caught existence_error(procedure,no_such_predicate/1)
+undefined: no
+inst: caught instantiation_error
+inst: no
+type: caught type_error(callable,1)
+type: no
+right
+[1-[],2-[1],3-[1,2]]
+nested_findall: yes
+[1,2,3,4,5]
+between: yes
+not_eq: yes
+<
+8
+var_first
+done

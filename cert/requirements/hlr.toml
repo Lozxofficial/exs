@@ -642,6 +642,18 @@ kind = "functional"
 tests = ["as assembles a program that runs", "as reads Intel syntax", "as makes ELF object files",
          "as reports errors with their line", "Run (F5) in the IDE assembles an assembly file and runs it"]
 
+[[req]]
+id = "HLR-PKG-PROLOG-001"
+title = "Prolog"
+text = """exs shall provide prolog (in a package), which compiles Prolog clauses to bytecode for its
+own abstract machine and runs them: it shall load programs from files, answer queries read from
+standard input, evaluate arithmetic with unbounded integers, translate DCG rules, report errors
+with their ISO error terms, and (as plc) compile Prolog files into a program that runs by itself."""
+kind = "functional"
+tests = ["prolog evaluates arithmetic with big integers", "prolog runs a program from a file",
+         "prolog answers queries read from standard input", "prolog parses text with a DCG",
+         "plc compiles Prolog into a program that runs by itself", "prolog reports errors"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

@@ -331,7 +331,7 @@ Mono text.
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
 in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
-Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
+Makefiles, Markdown, JSON, SQL, Prolog and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
 
@@ -518,6 +518,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `csc` | a C# compiler making jars for the JVM (see above) |
 | `sql` | a SQL database kept in a file (see below) |
 | `sable` | a statistical data language: runs programs in the SAS language (see below) |
+| `prolog` | Prolog, compiled to bytecode for its own abstract machine; `plc` makes programs (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -567,6 +568,30 @@ list|table|csv|line`, `.headers on`, `.open FILE` and `.read FILE` work as in
 as tables.
 
 ![sql at its prompt on the text console](docs/screenshots/sql.png)
+
+### Prolog: `prolog` and `plc`
+
+`prolog` (the `prolog` package) is a Prolog system written for exs. Each
+clause is compiled to bytecode for a small WAM-style abstract machine (head
+unification instructions, inline arithmetic, first-argument indexing), and
+`plc` saves the compiled program as a file you run directly. It follows
+SWI-Prolog's behaviour and output: unbounded integers, strings, `format/2`,
+DCGs, `assert`/`retract` with the logical update view, `catch`/`throw` with
+ISO error terms, `findall`/`bagof`/`setof`, the lists, apply, pairs and assoc
+libraries, and yall lambdas.
+
+```sh
+prolog                                        # the top level: ?- member(X, [a,b]).
+prolog /usr/share/prolog/examples/queens.pl   # run a program (initialization(main, main))
+prolog -g 'X is 2**200, write(X), nl' -t halt # run a goal
+echo 'ancestor(X, carol).' | prolog -q family.pl   # queries from a pipe
+plc hello.pl && ./hello world                 # compile to a program
+prolog -g "vm_listing(append/3)" -t halt      # show a predicate's bytecode
+```
+
+Examples are in `/usr/share/prolog/examples`. In the IDE, Run (F5) on a
+`.pro` or `.prolog` file runs it (`.pl` is left to Perl). Host tests:
+`python3 packages/prolog/tests/run.py` (`--swi` compares with SWI-Prolog).
 
 ### Configuration
 
@@ -712,7 +737,7 @@ Tests:
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
 | `make test-arm` | the boot test on 64-bit ARM (see below) |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `prolog`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |

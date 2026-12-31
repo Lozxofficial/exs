@@ -1,0 +1,16 @@
+ERROR: errors.pl:3:
+ERROR:    Unknown procedure: foo/1
+Warning: errors.pl:4:
+Warning:    Goal (directive) failed: user:fail
+ERROR: errors.pl:5:
+ERROR:    is/2: Arithmetic: evaluation error: zero_divisor
+ERROR: errors.pl:6:
+ERROR:    Syntax error: expected , or ) in arguments (line 6)
+ERROR: Unknown procedure: atom_length/3
+ERROR: atom_length/2: Arguments are not sufficiently instantiated
+ERROR: atom_length/2: Type error: `atom' expected, found `f(x)' (a compound)
+ERROR: arg/3: Type error: `compound' expected, found `foo' (an atom)
+ERROR: Unhandled exception: Unknown message: custom(ball)
+ERROR: number_codes/2: Syntax error: illegal_number
+succ_failed
+good(1)
