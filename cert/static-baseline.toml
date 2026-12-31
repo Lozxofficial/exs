@@ -291,3 +291,24 @@ function = "run"
 checker = "core.UndefinedBinaryOperatorResult"
 status = "false-positive"
 reason = "the compiler (cexpr) emits every operand before the instruction that pops it, so the stack slots read are always ones a push filled"
+
+[[finding]]
+file = "packages/scheme/src/scheme.c"
+function = "bnorm"
+checker = "core.UndefinedBinaryOperatorResult"
+status = "false-positive"
+reason = "every bignum comes from bnew(), whose alloc() zeroes the limbs with memset, which the analyzer does not model under -fno-builtin"
+
+[[finding]]
+file = "packages/scheme/src/scheme.c"
+function = "big_mul"
+checker = "core.UndefinedBinaryOperatorResult"
+status = "false-positive"
+reason = "the result limbs come from bnew(), zeroed by alloc()'s memset, which the analyzer does not model under -fno-builtin"
+
+[[finding]]
+file = "packages/scheme/src/scheme.c"
+function = "vm_run"
+checker = "core.NullDereference"
+status = "false-positive"
+reason = "the compiler only emits a local-variable instruction with a frame depth inside the frames it opened, so env and the frames above it are never null there"

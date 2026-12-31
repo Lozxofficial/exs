@@ -1242,3 +1242,19 @@ errors with the file and line. The IDE shall build and run a C# file opened on i
 kind = "functional"
 tests = ["csc compiles a C# program and runs it", "the jar csc makes runs on its own with java -jar",
          "csc reports type errors with their line"]
+# --- Scheme ------------------------------------------------------------------
+
+[[req]]
+id = "HLR-CMD-SCHEME-001"
+title = "Scheme"
+text = """exs shall provide scheme (in a package), which compiles Scheme (R7RS-small) programs to
+bytecode and runs them: from a file, from expressions on its command line, or read from standard
+input. It shall compute with exact integers of any size, run tail calls in constant space, give
+first-class continuations, expand syntax-rules macros, define record types, show the bytecode a
+program compiles to, let a program catch errors with guard, and report an uncaught error."""
+kind = "functional"
+tests = ["scheme computes with exact integers of any size", "scheme runs tail calls in constant space",
+         "scheme has first-class continuations", "scheme expands hygienic syntax-rules macros",
+         "scheme runs a program file", "scheme shows the bytecode a program compiles to",
+         "scheme reads expressions from standard input", "scheme catches errors with guard",
+         "scheme reports an uncaught error"]

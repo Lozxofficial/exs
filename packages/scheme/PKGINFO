@@ -1,0 +1,4 @@
+name: scheme
+version: 1.0
+description: Scheme (R7RS-small) compiled to bytecode: scheme FILE, or a REPL
+depends:
