@@ -1,0 +1,278 @@
+// <string> for exs c++: a growable byte string
+#pragma once
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <utility>
+
+namespace std {
+class string {
+    char *d;
+    size_t n;
+    size_t cap;
+    void need(size_t want) {
+        if (want + 1 <= cap) return;
+        size_t c = cap ? cap * 2 : 16;
+        while (c < want + 1) c *= 2;
+        char *nd = (char *)malloc(c);
+        if (n) memcpy(nd, d, n);
+        nd[n] = 0;
+        free(d);
+        d = nd;
+        cap = c;
+    }
+    void set(const char *s, size_t len) {
+        n = 0;
+        need(len);
+        if (len) memcpy(d, s, len);
+        n = len;
+        d[n] = 0;
+    }
+
+public:
+    typedef char *iterator;
+    typedef const char *const_iterator;
+    typedef size_t size_type;
+    typedef char value_type;
+    static const size_t npos = (size_t)-1;
+
+    string() : d(0), n(0), cap(0) {}
+    string(const char *s) : d(0), n(0), cap(0) { set(s, strlen(s)); }
+    string(const char *s, size_t len) : d(0), n(0), cap(0) { set(s, len); }
+    string(size_t count, char c) : d(0), n(0), cap(0) {
+        need(count);
+        memset(d, c, count);
+        n = count;
+        d[n] = 0;
+    }
+    string(const string &o) : d(0), n(0), cap(0) { set(o.data(), o.n); }
+    string(string &&o) : d(o.d), n(o.n), cap(o.cap) {
+        o.d = 0;
+        o.n = 0;
+        o.cap = 0;
+    }
+    string(const char *b, const char *e) : d(0), n(0), cap(0) { set(b, e - b); }
+    ~string() { free(d); }
+
+    string &operator=(const string &o) {
+        if (this != &o) set(o.data(), o.n);
+        return *this;
+    }
+    string &operator=(const char *s) {
+        set(s, strlen(s));
+        return *this;
+    }
+    string &operator=(char c) {
+        set(&c, 1);
+        return *this;
+    }
+
+    const char *c_str() const { return d ? d : ""; }
+    const char *data() const { return d ? d : ""; }
+    size_t size() const { return n; }
+    size_t length() const { return n; }
+    size_t capacity() const { return cap; }
+    bool empty() const { return n == 0; }
+    void clear() {
+        n = 0;
+        if (d) d[0] = 0;
+    }
+    void reserve(size_t c) { need(c); }
+    void resize(size_t len, char c = 0) {
+        need(len);
+        if (len > n) memset(d + n, c, len - n);
+        n = len;
+        d[n] = 0;
+    }
+    char &operator[](size_t i) { return d[i]; }
+    const char &operator[](size_t i) const { return d[i]; }
+    char &at(size_t i) {
+        if (i >= n) {
+            fprintf(stderr, "string::at: index %zu out of range\n", i);
+            abort();
+        }
+        return d[i];
+    }
+    char &front() { return d[0]; }
+    char &back() { return d[n - 1]; }
+    char *begin() { return d; }
+    char *end() { return d + n; }
+    const char *begin() const { return d; }
+    const char *end() const { return d + n; }
+
+    string &append(const char *s, size_t len) {
+        need(n + len);
+        memcpy(d + n, s, len);
+        n += len;
+        d[n] = 0;
+        return *this;
+    }
+    string &append(const char *s) { return append(s, strlen(s)); }
+    string &append(const string &s) { return append(s.data(), s.n); }
+    string &append(size_t count, char c) {
+        need(n + count);
+        memset(d + n, c, count);
+        n += count;
+        d[n] = 0;
+        return *this;
+    }
+    void push_back(char c) { append(&c, 1); }
+    void pop_back() {
+        if (n) d[--n] = 0;
+    }
+    string &operator+=(const string &s) { return append(s); }
+    string &operator+=(const char *s) { return append(s); }
+    string &operator+=(char c) { return append(&c, 1); }
+
+    string substr(size_t pos = 0, size_t len = npos) const {
+        if (pos > n) pos = n;
+        if (len > n - pos) len = n - pos;
+        return string(data() + pos, len);
+    }
+    size_t find(const char *s, size_t pos = 0) const {
+        size_t m = strlen(s);
+        if (m == 0) return pos <= n ? pos : npos;
+        for (size_t i = pos; i + m <= n; i++)
+            if (!memcmp(d + i, s, m)) return i;
+        return npos;
+    }
+    size_t find(const string &s, size_t pos = 0) const { return find(s.c_str(), pos); }
+    size_t find(char c, size_t pos = 0) const {
+        for (size_t i = pos; i < n; i++)
+            if (d[i] == c) return i;
+        return npos;
+    }
+    size_t rfind(char c, size_t pos = npos) const {
+        if (n == 0) return npos;
+        size_t i = pos >= n ? n - 1 : pos;
+        for (;; i--) {
+            if (d[i] == c) return i;
+            if (i == 0) break;
+        }
+        return npos;
+    }
+    size_t rfind(const char *s) const {
+        size_t m = strlen(s);
+        if (m > n) return npos;
+        for (size_t i = n - m + 1; i-- > 0;)
+            if (!memcmp(d + i, s, m)) return i;
+        return npos;
+    }
+    size_t rfind(const string &s) const { return rfind(s.c_str()); }
+    size_t find_first_of(const char *set, size_t pos = 0) const {
+        for (size_t i = pos; i < n; i++)
+            if (strchr(set, d[i])) return i;
+        return npos;
+    }
+    size_t find_first_not_of(const char *set, size_t pos = 0) const {
+        for (size_t i = pos; i < n; i++)
+            if (!strchr(set, d[i])) return i;
+        return npos;
+    }
+    size_t find_last_not_of(const char *set) const {
+        for (size_t i = n; i-- > 0;)
+            if (!strchr(set, d[i])) return i;
+        return npos;
+    }
+    int compare(const string &o) const {
+        size_t m = n < o.n ? n : o.n;
+        int r = m ? memcmp(data(), o.data(), m) : 0;
+        if (r) return r;
+        return n < o.n ? -1 : n > o.n ? 1 : 0;
+    }
+    int compare(const char *s) const { return compare(string(s)); }
+    string &insert(size_t pos, const string &s) {
+        string t = substr(0, pos);
+        t.append(s);
+        t.append(substr(pos));
+        *this = t;
+        return *this;
+    }
+    string &insert(size_t pos, const char *s) { return insert(pos, string(s)); }
+    string &erase(size_t pos = 0, size_t len = npos) {
+        if (pos > n) pos = n;
+        if (len > n - pos) len = n - pos;
+        memmove(d + pos, d + pos + len, n - pos - len);
+        n -= len;
+        if (d) d[n] = 0;
+        return *this;
+    }
+    string &replace(size_t pos, size_t len, const string &s) {
+        string t = substr(0, pos);
+        t.append(s);
+        if (pos + len < n) t.append(substr(pos + len));
+        *this = t;
+        return *this;
+    }
+    bool starts_with(const char *s) const { return strncmp(c_str(), s, strlen(s)) == 0; }
+    bool ends_with(const char *s) const {
+        size_t m = strlen(s);
+        return m <= n && memcmp(d + n - m, s, m) == 0;
+    }
+};
+
+inline string operator+(const string &a, const string &b) {
+    string r(a);
+    r.append(b);
+    return r;
+}
+inline string operator+(const string &a, const char *b) {
+    string r(a);
+    r.append(b);
+    return r;
+}
+inline string operator+(const char *a, const string &b) {
+    string r(a);
+    r.append(b);
+    return r;
+}
+inline string operator+(const string &a, char c) {
+    string r(a);
+    r.push_back(c);
+    return r;
+}
+inline string operator+(char c, const string &b) {
+    string r(1, c);
+    r.append(b);
+    return r;
+}
+inline bool operator==(const string &a, const string &b) { return a.compare(b) == 0; }
+inline bool operator==(const string &a, const char *b) { return strcmp(a.c_str(), b) == 0; }
+inline bool operator==(const char *a, const string &b) { return strcmp(a, b.c_str()) == 0; }
+inline bool operator!=(const string &a, const string &b) { return a.compare(b) != 0; }
+inline bool operator!=(const string &a, const char *b) { return strcmp(a.c_str(), b) != 0; }
+inline bool operator<(const string &a, const string &b) { return a.compare(b) < 0; }
+inline bool operator>(const string &a, const string &b) { return a.compare(b) > 0; }
+inline bool operator<=(const string &a, const string &b) { return a.compare(b) <= 0; }
+inline bool operator>=(const string &a, const string &b) { return a.compare(b) >= 0; }
+
+inline string to_string(int v) {
+    char b[32];
+    snprintf(b, sizeof b, "%d", v);
+    return string(b);
+}
+inline string to_string(long v) {
+    char b[32];
+    snprintf(b, sizeof b, "%ld", v);
+    return string(b);
+}
+inline string to_string(unsigned v) {
+    char b[32];
+    snprintf(b, sizeof b, "%u", v);
+    return string(b);
+}
+inline string to_string(unsigned long v) {
+    char b[32];
+    snprintf(b, sizeof b, "%lu", v);
+    return string(b);
+}
+inline string to_string(double v) {
+    char b[64];
+    snprintf(b, sizeof b, "%f", v);
+    return string(b);
+}
+inline int stoi(const string &s) { return (int)strtol(s.c_str(), 0, 10); }
+inline long stol(const string &s) { return strtol(s.c_str(), 0, 10); }
+inline double stod(const string &s) { return strtod(s.c_str(), 0); }
+}

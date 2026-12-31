@@ -1,0 +1,121 @@
+// <map> for exs c++: a sorted array of pairs (iterators are pointers to the pairs).
+#pragma once
+#include <vector>
+#include <utility>
+
+namespace std {
+template <class K, class V> class map {
+    vector<pair<K, V> > v;
+    size_t lower(const K &k) const {
+        size_t lo = 0, hi = v.size();
+        while (lo < hi) {
+            size_t mid = (lo + hi) / 2;
+            if (v[mid].first < k) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+public:
+    typedef pair<K, V> value_type;
+    typedef pair<K, V> *iterator;
+    typedef const pair<K, V> *const_iterator;
+
+    map() {}
+    map(initializer_list<pair<K, V> > il) {
+        for (const pair<K, V> *p = il.begin(); p != il.end(); p++) insert(*p);
+    }
+    V &operator[](const K &k) {
+        size_t i = lower(k);
+        if (i == v.size() || k < v[i].first) v.insert(v.begin() + i, pair<K, V>(k, V()));
+        return v[i].second;
+    }
+    V &at(const K &k) {
+        size_t i = lower(k);
+        if (i == v.size() || k < v[i].first) {
+            fprintf(stderr, "map::at: key not found\n");
+            abort();
+        }
+        return v[i].second;
+    }
+    pair<K, V> *insert(const pair<K, V> &p) {
+        size_t i = lower(p.first);
+        if (i == v.size() || p.first < v[i].first) v.insert(v.begin() + i, p);
+        return v.begin() + i;
+    }
+    pair<K, V> *find(const K &k) {
+        size_t i = lower(k);
+        if (i == v.size() || k < v[i].first) return v.end();
+        return v.begin() + i;
+    }
+    const pair<K, V> *find(const K &k) const {
+        size_t i = lower(k);
+        if (i == v.size() || k < v[i].first) return v.end();
+        return v.begin() + i;
+    }
+    size_t count(const K &k) const {
+        size_t i = lower(k);
+        return i < v.size() && !(k < v[i].first);
+    }
+    bool contains(const K &k) const { return count(k) != 0; }
+    size_t erase(const K &k) {
+        size_t i = lower(k);
+        if (i == v.size() || k < v[i].first) return 0;
+        v.erase(v.begin() + i);
+        return 1;
+    }
+    pair<K, V> *erase(pair<K, V> *it) { return v.erase(it); }
+    size_t size() const { return v.size(); }
+    bool empty() const { return v.empty(); }
+    void clear() { v.clear(); }
+    pair<K, V> *begin() { return v.begin(); }
+    pair<K, V> *end() { return v.end(); }
+    const pair<K, V> *begin() const { return v.begin(); }
+    const pair<K, V> *end() const { return v.end(); }
+};
+
+template <class K> class set {
+    vector<K> v;
+    size_t lower(const K &k) const {
+        size_t lo = 0, hi = v.size();
+        while (lo < hi) {
+            size_t mid = (lo + hi) / 2;
+            if (v[mid] < k) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+public:
+    typedef const K *iterator;
+    set() {}
+    set(initializer_list<K> il) {
+        for (const K *p = il.begin(); p != il.end(); p++) insert(*p);
+    }
+    void insert(const K &k) {
+        size_t i = lower(k);
+        if (i == v.size() || k < v[i]) v.insert(v.begin() + i, k);
+    }
+    size_t count(const K &k) const {
+        size_t i = lower(k);
+        return i < v.size() && !(k < v[i]);
+    }
+    bool contains(const K &k) const { return count(k) != 0; }
+    size_t erase(const K &k) {
+        size_t i = lower(k);
+        if (i == v.size() || k < v[i]) return 0;
+        v.erase(v.begin() + i);
+        return 1;
+    }
+    const K *find(const K &k) const {
+        size_t i = lower(k);
+        if (i == v.size() || k < v[i]) return v.end();
+        return v.begin() + i;
+    }
+    size_t size() const { return v.size(); }
+    bool empty() const { return v.empty(); }
+    void clear() { v.clear(); }
+    const K *begin() const { return v.begin(); }
+    const K *end() const { return v.end(); }
+};
+}
