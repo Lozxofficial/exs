@@ -303,6 +303,22 @@ when it is installed, so that a new terminal greets the user with it."""
 kind = "functional"
 tests = ["a new interactive shell greets with exfetch", "/usr/etc/shrc replaces the greeting"]
 
+[[req]]
+id = "HLR-SH-BASH-001"
+title = "Bash"
+text = """exs shall provide bash, a shell that runs the GNU Bash language beside the default sh: loops,
+functions, indexed and associative arrays, ${...} expansions, [[ ]] with regular expressions,
+case, pipelines, here-documents and set -e. It shall run scripts given with -c, as a file, and
+through a #!/bin/bash line, report syntax errors, and work interactively with Tab completion
+and history."""
+kind = "functional"
+tests = ["bash runs loops", "bash runs recursive functions with command substitution",
+         "bash has indexed and associative arrays", "bash expands ${...} forms",
+         "bash matches regular expressions and case patterns", "bash pipes between programs and its own loops",
+         "bash runs a script file with a here-document", "a #!/bin/bash script runs as a program",
+         "bash stops on errors with set -e", "bash reports syntax errors", "bash runs interactively",
+         "interactive bash completes command names with Tab", "interactive bash recalls history with the arrow keys"]
+
 # --- processes and memory ------------------------------------------------------
 
 [[req]]

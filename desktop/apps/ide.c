@@ -2357,7 +2357,13 @@ static void run(void) {
     }
     const char *rel = rel_path(d->path), *dot = strrchr(base_name(d->path), '.');
     struct stat st;
-    if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
+    if (d->lang == L_SHELL) // Bash scripts (.bash, or bash on the #! line) with bash, the rest with sh
+        snprintf(cmd, sizeof(cmd), "%s '%s'",
+                 strstr(d->path, ".bash") || (!strncmp(d->s, "#!", 2) && strstr(d->s, "bash") &&
+                                              strstr(d->s, "bash") < d->s + line_end(d, 0))
+                     ? "bash"
+                     : "sh",
+                 rel);
     else if (d->lang == L_SQL) // on a database in memory, unless the script opens one with .open
         snprintf(cmd, sizeof(cmd), "sql -header -table < '%s'", rel);
     else if (d->lang == L_SAS) snprintf(cmd, sizeof(cmd), "sable '%s'", rel); // the sable package

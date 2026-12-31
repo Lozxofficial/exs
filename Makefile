@@ -17,6 +17,7 @@
 #   make test-usb USB mice and keyboards behind a hub and plugged in while exs runs
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /apps or /bin
 #   make win-test run the Windows test programs (tests/windows) on exwin built for the host
+#   make bash-test run the bash test scripts (tests/bash) on a host build of bash against GNU bash
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
 #                 JVM and on the JDK, and compare what they print (programs for
 #                 Java 8 to 25; Java8.java is also compiled for every release)
@@ -211,7 +212,7 @@ TEST_USB_FLAGS := $(if $(X86),-machine q35,i8042=off -device qemu-xhci,id=xhci -
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline as-test cc-test cs-test
+.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test bash-test cmdline as-test cc-test cs-test
 .SECONDARY:
 
 # (libc/src/*.S are the PC's; libc/src/aarch64 has ARM's, and the math the x87 does on a PC)
@@ -727,6 +728,14 @@ WINDOWS_TEST = --windows $(WINDOWS_DIR)
 
 win-test: $(HOST_EXWIN) $(WINDOWS_TEST_FILES)
 	python3 tools/winbins.py --run $(HOST_EXWIN) --out $(WINDOWS_DIR)
+
+# exs's bash (user/bin/bash.c) built for the host, each tests/bash script's
+# output compared with GNU bash's
+bash-test: $(BUILD)/host/bash
+	tools/bash_test.sh $(BUILD)/host/bash
+$(BUILD)/host/bash: user/bin/bash.c
+	@mkdir -p $(dir $@)
+	cc -O2 -g -o $@ $<
 
 test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
 	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)

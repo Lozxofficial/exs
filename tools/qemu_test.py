@@ -415,6 +415,7 @@ CONFIG = [
 
 PACKAGES = [
     ("pkg repos\n", "(15 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(14 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -508,6 +509,35 @@ SQL = [
      "sql compiles queries to bytecode"),
     (f"sql {SQL_DB} .tables\n", "\nitems  sales\n", None),
     (f"sql {SQL_DB} 'SELEC 1'\n", "Error: near \"SELEC\": syntax error", "sql reports syntax errors"),
+]
+
+# bash: a Bash-compatible shell beside /bin/sh. Scripts run with bash -c,
+# from a file and through a #! line; then bash runs interactively.
+BASH_SCRIPT = "/mnt/nvme0/hello.sh"
+BASH = [
+    ("bash -c 'for i in 1 2 3; do echo -n \"<$i>\"; done; echo'\n", "\n<1><2><3>\n", "bash runs loops"),
+    ("bash -c 'fact() { (( $1 <= 1 )) && { echo 1; return; }; echo $(( $1 * $(fact $(( $1 - 1 ))) )); }; fact 10'\n",
+     "\n3628800\n", "bash runs recursive functions with command substitution"),
+    ("bash -c 'a=(x y z); a+=(w); echo ${#a[@]} ${a[-1]} \"${a[*]:1:2}\"; declare -A m=([k]=v); echo ${m[k]}'\n",
+     "\n4 w y z\nv\n", "bash has indexed and associative arrays"),
+    ("bash -c 'p=/a/b/file.tar.gz; echo ${p##*/} ${p%%.*} ${p/file/doc} ${#p}'\n",
+     "\nfile.tar.gz /a/b/file /a/b/doc.tar.gz 16\n", "bash expands ${...} forms"),
+    ("bash -c '[[ abc-42 =~ ^([a-z]+)-([0-9]+)$ ]] && echo ${BASH_REMATCH[2]}; case x.sh in *.sh) echo shell;; esac'\n",
+     "\n42\nshell\n", "bash matches regular expressions and case patterns"),
+    ("bash -c 'printf \"b\\na\\nc\\n\" | sort | while read l; do echo \"<$l>\"; done'\n", "\n<a>\n<b>\n<c>\n",
+     "bash pipes between programs and its own loops"),
+    (f"rm -f {BASH_SCRIPT}; printf '#!/bin/bash\\nname=${{1:-world}}\\ncat <<EOF\\nhello $name from $0\\nEOF\\n' > {BASH_SCRIPT}\n",
+     None, None),
+    (f"bash {BASH_SCRIPT} exs\n", f"\nhello exs from {BASH_SCRIPT}\n", "bash runs a script file with a here-document"),
+    (f"{BASH_SCRIPT}\n", f"\nhello world from {BASH_SCRIPT}\n", "a #!/bin/bash script runs as a program"),
+    ("bash -c 'set -e; false; echo not here'; echo \"status $?\"\n", "\nstatus 1\n", "bash stops on errors with set -e"),
+    ("bash -c 'if then'\n", "syntax error near unexpected token `then'", "bash reports syntax errors"),
+    ("bash\n", None, None),
+    ("echo $BASH_VERSION\n", "\n5.2.0(1)-exs\n", "bash runs interactively"),
+    ("ech{tab}completed\n", "\ncompleted\n", "interactive bash completes command names with Tab"),
+    ("x=41; ((x++)); echo $x\n", "\n42\n", None),
+    ("{up}\n", "\n42\n", "interactive bash recalls history with the arrow keys"),
+    ("exit\n", "exit", None),
 ]
 
 # sable (a package): the statistical data language runs its example programs
@@ -1910,7 +1940,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + EMAT + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + BASH + DISK_RECOVER + STRESS + SABLE + EMAT + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         m.run(ASSEMBLER, passed)

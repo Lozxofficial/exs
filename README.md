@@ -106,6 +106,8 @@ The base system in `/bin` has:
   `rev`, `tee`, `diff`, `cmp`, `sha256sum`, `base64`
 - **Editing:** `nano`
 - **Development:** `as` (x86-64 assembler); `cc`, `c++` and `csc` come as packages
+- **Shells:** `sh` (the default), `bash`
+- **Development:** `as` (x86-64 assembler)
 - **Shell helpers:** `echo`, `printf`, `seq`, `yes`, `expr`, `test`,
   `xargs`, `which`, `env`, `sleep`, `clear`, `true`, `false`
 - **System:** `ps`, `kill`, `free`, `uptime`, `uname`, `date`, `hostname`,
@@ -147,6 +149,26 @@ them), `-v` opens a file read only and `-x` hides the help lines. Files with
 Windows line endings are kept that way.
 
 ![nano in the desktop Terminal](docs/screenshots/nano.png)
+
+### Bash
+
+`bash` runs Bash scripts and can be used at the prompt instead of `sh`, which
+stays the default. It is written from scratch for exs and reads the language
+of GNU Bash 5: `if`/`while`/`until`/`for`/`case`, functions with `local`,
+indexed and associative arrays, every `${var...}` expansion, `$(( ))` and
+`(( ))`, `[[ ]]` with `=~` regular expressions, brace and tilde expansion,
+globbing, here-documents and here-strings, `set -euo pipefail`, `trap`,
+`getopts`, `read`, `mapfile`, `printf -v` and the other builtins.
+
+```
+bash script.sh args      # a script (or #!/bin/bash at its top and run it)
+bash -c 'for f in *.txt; do wc -l "$f"; done'
+bash                     # interactive: Tab completes, Up/Down recall history
+```
+
+An interactive bash reads `/etc/bash.bashrc` and `~/.bashrc` and keeps its
+history in `~/.bash_history`. Not there yet: job control (`fg`, `bg`), process
+substitution `<( )`, coprocesses and `extglob` patterns.
 
 ### Disks: `lsblk` and `clone`
 
@@ -733,7 +755,7 @@ Tests:
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
 | `make test-arm` | the boot test on 64-bit ARM (see below) |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `bash`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
@@ -748,6 +770,7 @@ Tests:
 | `make cs-test` | C# test programs built with a host build of `csc`, on the host JVM and on the JDK |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
 | `make win-test` | Windows test programs on a host build of `exwin` |
+| `make bash-test` | the `tests/bash` scripts on a host build of `bash`, compared with GNU bash |
 | `make sable-test` | the `tests/sable` programs on `sable`, against their expected output |
 | `make verify-unit` | host unit tests of libc, pkg and kernel code |
 
