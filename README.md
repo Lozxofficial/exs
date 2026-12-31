@@ -33,6 +33,7 @@ hardware.
 | **Userland** | Its own libc with pthreads, a fish-style shell, over 60 commands. |
 | **Desktop** | `exsd`, a compositing window server and window manager, the `exsui` toolkit and a dozen built-in apps, among them an IDE that builds and runs projects. |
 | **Packages** | `pkg` with dependencies, checksums and HTTP repositories, plus a package server you can publish to. |
+| **Compilers** | `cc` and `c++` for C and C++ with exs's own headers and C library, and `csc` for C#, which makes jars for exs's JVM. All three are written from scratch, run on exs and build from the IDE. |
 | **Compatibility** | Unmodified Linux programs (static and dynamic), 64-bit Windows console programs (`exwin`), Java 8 to 25. |
 | **Verification** | Host unit tests, an automated QEMU boot test, MC/DC coverage and DO-178C-style traceability. |
 
@@ -104,7 +105,7 @@ The base system in `/bin` has:
 - **Text:** `head`, `tail`, `tac`, `wc`, `sort`, `uniq`, `tr`, `cut`, `nl`,
   `rev`, `tee`, `diff`, `cmp`, `sha256sum`, `base64`
 - **Editing:** `nano`
-- **Development:** `as` (x86-64 assembler)
+- **Development:** `as` (x86-64 assembler); `cc`, `c++` and `csc` come as packages
 - **Shell helpers:** `echo`, `printf`, `seq`, `yes`, `expr`, `test`,
   `xargs`, `which`, `env`, `sleep`, `clear`, `true`, `false`
 - **System:** `ps`, `kill`, `free`, `uptime`, `uname`, `date`, `hostname`,
@@ -387,6 +388,50 @@ directly (`write` is 1, `exit` is 60). Examples are in `/share/examples/asm`.
 
 ![The IDE running a project](docs/screenshots/ide.png)
 
+### C and C++: cc and c++
+
+The `cc` package has a C compiler (C11 with the usual GNU extensions) and a
+C++ compiler (classes, inheritance and virtual functions, templates,
+overloading, references, lambdas, namespaces, constructors and destructors,
+and the standard headers people reach for first: `<iostream>`, `<string>`,
+`<vector>`, `<map>`, `<algorithm>`, `<memory>` and friends). Both make x86-64
+assembly, assemble it with `as`'s library, and link it against exs's C library
+with their own linker, so a program is one command away:
+
+```
+pkg install cc
+cc hello.c -o hello && ./hello
+c++ primes.cpp -o primes && ./primes 30
+cc -S hello.c          # hello.s;  -c makes hello.o
+```
+
+`cc` builds every C program of exs, the JVM, and itself. It has no
+optimiser yet, `long double` is `double`, and C++ has no exceptions or RTTI.
+Examples are in `/usr/share/cc/examples`. In the IDE, Build and Run compile a
+`.c` or `.cpp` file that is open on its own.
+
+### C#: csc
+
+The `csc` package (it pulls in `java`) compiles C# to class files for exs's
+JVM and writes a jar with the runtime library it needs, so the jar also runs
+on any Java 8 or later. It covers classes, structs, records and `with`,
+interfaces, enums, generics with constraints, properties, indexers,
+operators, delegates and events, lambdas and local functions, LINQ,
+iterators (`yield`), pattern matching and `switch` expressions, nullable
+types, `ref`/`out`, multidimensional arrays, string interpolation and
+formats, exceptions, and the common parts of `System`,
+`System.Collections.Generic`, `System.Linq` and `System.Text` (`System.IO` has files and streams, less tested).
+
+```
+pkg install csc
+csc Hello.cs                  # Hello.jar
+java -jar Hello.jar
+csc -run Hello.cs -- exs      # compile and run, passing arguments
+```
+
+Not there yet: tuples, `async`/`await`, `dynamic`, unsafe code, and
+attributes beyond being parsed. Examples are in `/usr/share/csc/examples`.
+
 ## Packages
 
 ### pkg
@@ -469,6 +514,8 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `stress` | burn in the hardware: CPU work with known answers, memory patterns, disk reads (read only), an optional scratch-file write test, CPU temperature, and a pass/fail summary |
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
+| `cc` | C and C++ compilers with exs's headers and C library (see above) |
+| `csc` | a C# compiler making jars for the JVM (see above) |
 | `sql` | a SQL database kept in a file (see below) |
 | `sable` | a statistical data language: runs programs in the SAS language (see below) |
 | `pwsh` | PowerShell 7: scripts, the object pipeline and about 90 cmdlets (see below) |
@@ -727,6 +774,8 @@ Tests:
 | `make test-config` | the configuration generator, and a boot with a static address |
 | `make test-server` | the package server, without QEMU |
 | `make as-test` | the assembler against GNU `as` on test files and on every C file of exs compiled by clang |
+| `make cc-test` | C and C++ test programs built with a host build of `cc`, against gcc and g++ |
+| `make cs-test` | C# test programs built with a host build of `csc`, on the host JVM and on the JDK |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
 | `make win-test` | Windows test programs on a host build of `exwin` |
 | `make sable-test` | the `tests/sable` programs on `sable`, against their expected output |
@@ -857,6 +906,8 @@ program, and writes `build/verify/report/index.html`.
 | `libc/` | the C library |
 | `user/bin/` | base commands, one `.c` file each |
 | `user/as/` | the x86-64 assembler `as` |
+| `cc/` | the C and C++ compilers and the linker |
+| `csc/` | the C# compiler, and its runtime library in `csc/lib` |
 | `user/pkg/` | the package manager |
 | `packages/` | packages built into the repository |
 | `ui/` | the exsui toolkit, drawing, the window protocol, fonts |
