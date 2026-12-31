@@ -211,7 +211,7 @@ TEST_USB_FLAGS := $(if $(X86),-machine q35,i8042=off -device qemu-xhci,id=xhci -
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline as-test
+.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline as-test cc-test cs-test
 .SECONDARY:
 
 # (libc/src/*.S are the PC's; libc/src/aarch64 has ARM's, and the math the x87 does on a PC)
@@ -237,12 +237,25 @@ JAVAC      ?= javac
 # the Java test programs written for that release or an earlier one
 JAVAC_RELEASE := $(shell $(JAVAC) -version 2>&1 | awk '/^javac/ { split($$2, v, "."); print v[1] + 0 }')
 HAVE_JAVAC := $(shell [ 0$(JAVAC_RELEASE) -ge 21 ] && echo yes)
-# (compat runs x86-64 Linux and Windows programs, so it is for PCs only)
-PACKAGES   := $(filter-out $(if $(HAVE_JAVAC),,packages/java) $(if $(filter aarch64,$(ARCH)),packages/compat),$(wildcard packages/*))
+# (compat runs x86-64 Linux and Windows programs and cc makes x86-64 code, so
+# they are for PCs only; csc, the C# compiler, needs the java package)
+PACKAGES   := $(filter-out $(if $(HAVE_JAVAC),,packages/java packages/csc) $(if $(filter aarch64,$(ARCH)),packages/compat packages/cc),$(wildcard packages/*))
 JVM_OBJS   := $(patsubst %.c,$(BUILD)/%.o,$(wildcard java/vm/*.c)) $(BUILD)/user/pkg/inflate.o
 JAVA_ROOT  := $(BUILD)/pkgbin/java/root
 JAVA_PKG_FILES := $(if $(HAVE_JAVAC),$(JAVA_ROOT)/bin/java $(JAVA_ROOT)/lib/java/rt.jar)
 JAVA_LIB_SRCS  := $(shell find java/lib -name '*.java')
+# cc: the C and C++ compiler (cc/), which assembles with as's library and
+# links itself. The package carries libc's headers and libraries too.
+CC_ROOT      := $(BUILD)/pkgbin/cc/root
+CC_OBJS      := $(patsubst cc/%.c,$(BUILD)/cc/%.o,$(wildcard cc/*.c))
+CC_HEADERS   := $(shell find cc/include cc/include-fixed libc/include -type f)
+CC_PKG_FILES := $(if $(filter x86_64,$(ARCH)),$(CC_ROOT)/bin/cc $(CC_ROOT)/bin/c++ $(CC_ROOT)/lib/crt0.o $(CC_ROOT)/lib/libc.a $(CC_ROOT)/include/.stamp)
+# csc: the C# compiler (csc/), which makes jars for exs's JVM; its runtime
+# library (csc/lib, Java source) is compiled against the java package's rt.jar
+CSC_ROOT      := $(BUILD)/pkgbin/csc/root
+CSC_OBJS      := $(patsubst %.c,$(BUILD)/%.o,$(wildcard csc/*.c)) $(BUILD)/user/pkg/inflate.o
+CSC_LIB_SRCS  := $(shell find csc/lib -name '*.java')
+CSC_PKG_FILES := $(if $(HAVE_JAVAC),$(CSC_ROOT)/bin/csc $(CSC_ROOT)/lib/csc/System.jar)
 # compat: running other systems' programs. exwin (compat/win) loads Windows
 # .exe files, exlinux (compat/linux) Linux programs with their own Linux root.
 COMPAT_ROOT      := $(BUILD)/pkgbin/compat/root
@@ -422,6 +435,7 @@ $(BUILD)/pkgbin/%: $(BUILD)/pkgobj/%.o $(CRT0) $(LIBC)
 	@mkdir -p $(dir $@)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
+$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(CC_PKG_FILES) $(CSC_PKG_FILES) $(COMPAT_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
 # lisp.c pulls prelude.lisp in with .incbin, which -MD doesn't see
 $(BUILD)/pkgobj/lisp/src/lisp.o: packages/lisp/src/prelude.lisp
 
@@ -479,6 +493,91 @@ $(JAVA_ROOT)/lib/java/rt.jar: $(JAVA_LIB_SRCS) tools/mkjar.py
 	    -d $(BUILD)/java/classes @$(BUILD)/java/sources.txt
 	@mkdir -p $(dir $@)
 	python3 tools/mkjar.py $(BUILD)/java/classes/java.base $@
+
+# --- cc: C and C++ (cc/) ---
+# The package installs bin/cc and bin/c++ (the same program: the name picks the
+# language), include/ (libc's headers), lib/cc/ (cc's own headers), and
+# lib/crt0.o and lib/libc.a to link with.
+
+$(BUILD)/cc/%.o: cc/%.c $(wildcard cc/*.h) user/as/as.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(CC_ROOT)/bin/cc: $(CC_OBJS) $(filter-out %/main.o,$(AS_OBJS)) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(CC_OBJS) $(filter-out %/main.o,$(AS_OBJS)) $(LIBC)
+
+$(CC_ROOT)/bin/c++: $(CC_ROOT)/bin/cc
+	cp $< $@
+
+$(CC_ROOT)/lib/%: $(BUILD)/sysroot/lib/%
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+$(CC_ROOT)/include/.stamp: $(CC_HEADERS)
+	rm -rf $(CC_ROOT)/include $(CC_ROOT)/lib/cc
+	@mkdir -p $(CC_ROOT)/lib/cc
+	cp -r libc/include $(CC_ROOT)/include
+	cp -r cc/include cc/include-fixed $(CC_ROOT)/lib/cc/
+	touch $@
+
+# cc built for the host, with the same layout under build/host-cc/root, for
+# cc-test (tools/test_cc.sh compares its programs' output with gcc's and g++'s)
+HOST_CC_ROOT := $(BUILD)/host-cc/root
+HOST_CC      := $(BUILD)/host-cc/cc
+$(HOST_CC): $(wildcard cc/*.c cc/*.h) $(filter-out user/as/main.c,$(wildcard user/as/*.c)) user/as/as.h $(CRT0) $(LIBC) $(CC_HEADERS)
+	rm -rf $(HOST_CC_ROOT)
+	@mkdir -p $(HOST_CC_ROOT)/lib/cc
+	ln -s $(CURDIR)/libc/include $(HOST_CC_ROOT)/include
+	ln -s $(CURDIR)/cc/include $(HOST_CC_ROOT)/lib/cc/include
+	ln -s $(CURDIR)/cc/include-fixed $(HOST_CC_ROOT)/lib/cc/include-fixed
+	cp $(CRT0) $(LIBC) $(HOST_CC_ROOT)/lib/
+	$(CC) -std=gnu11 -O2 -g -w -DCC_PREFIX='"$(CURDIR)/$(HOST_CC_ROOT)"' -o $@ $(wildcard cc/*.c) $(filter-out user/as/main.c,$(wildcard user/as/*.c))
+
+cc-test: $(HOST_CC)
+	CC=$(HOST_CC) OUT=$(BUILD)/cc-test sh tools/test_cc.sh
+
+# --- csc: C# (csc/) ---
+# The package installs bin/csc and lib/csc/System.jar, the C# runtime that
+# csc copies into every jar it makes. csc finds it from its own path
+# (<prefix>/bin/csc), and the JVM's rt.jar in <prefix>/lib/java.
+
+$(BUILD)/csc/%.o: csc/%.c csc/csc.h csc/gen.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(CSC_ROOT)/bin/csc: $(CSC_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(CSC_OBJS) $(LIBC)
+
+# Java 8 class files (what csc reads), compiled against exs's class library
+$(CSC_ROOT)/lib/csc/System.jar: $(CSC_LIB_SRCS) $(JAVA_ROOT)/lib/java/rt.jar tools/mkjar.py
+	rm -rf $(BUILD)/csc/classes
+	@mkdir -p $(BUILD)/csc
+	$(file >$(BUILD)/csc/sources.txt,$(CSC_LIB_SRCS))
+	env -u JAVA_TOOL_OPTIONS -u _JAVA_OPTIONS $(JAVAC) -source 8 -target 8 -bootclasspath $(JAVA_ROOT)/lib/java/rt.jar \
+	    -nowarn -Xlint:none -d $(BUILD)/csc/classes @$(BUILD)/csc/sources.txt
+	@mkdir -p $(dir $@)
+	python3 tools/mkjar.py $(BUILD)/csc/classes $@
+
+# csc for the host, laid out like the package, for cs-test (tools/test_cs.sh
+# runs tests/cs/*.cs on the host JVM, and on the JDK's when there is one)
+HOST_CSC_ROOT := $(BUILD)/host-csc/root
+HOST_CSC      := $(HOST_CSC_ROOT)/bin/csc
+$(HOST_CSC): $(wildcard csc/*.c csc/*.h) user/pkg/inflate.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g -w -o $@ $(wildcard csc/*.c) user/pkg/inflate.c -lm
+
+$(HOST_CSC_ROOT)/lib/csc/System.jar: $(CSC_ROOT)/lib/csc/System.jar
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+$(HOST_CSC_ROOT)/lib/java/rt.jar: $(JAVA_ROOT)/lib/java/rt.jar
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+cs-test: $(HOST_CSC) $(HOST_CSC_ROOT)/lib/csc/System.jar $(HOST_CSC_ROOT)/lib/java/rt.jar $(HOST_JVM)
+	CSC=$(HOST_CSC) JVM=$(HOST_JVM) RT=$(HOST_CSC_ROOT)/lib/java/rt.jar OUT=$(BUILD)/cs-test $(if $(UPDATE),UPDATE=1) sh tools/test_cs.sh
 
 # The JVM built for the host, for java-test
 HOST_JVM := $(BUILD)/host/java

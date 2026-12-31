@@ -1,0 +1,182 @@
+// <vector> for exs c++. Elements are moved bitwise when the storage grows.
+#pragma once
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <initializer_list>
+#include <utility>
+
+namespace std {
+template <class T> class vector {
+    T *d;
+    size_t n;
+    size_t cap;
+    void grow(size_t want) {
+        if (want <= cap) return;
+        size_t c = cap ? cap * 2 : 4;
+        while (c < want) c *= 2;
+        T *nd = (T *)malloc(c * sizeof(T));
+        if (n) memcpy((void *)nd, (void *)d, n * sizeof(T));
+        free((void *)d);
+        d = nd;
+        cap = c;
+    }
+
+public:
+    typedef T value_type;
+    typedef T *iterator;
+    typedef const T *const_iterator;
+    typedef size_t size_type;
+    typedef T &reference;
+    typedef const T &const_reference;
+
+    vector() : d(0), n(0), cap(0) {}
+    explicit vector(size_t count) : d(0), n(0), cap(0) {
+        grow(count);
+        for (size_t i = 0; i < count; i++) new (d + i) T();
+        n = count;
+    }
+    vector(size_t count, const T &v) : d(0), n(0), cap(0) {
+        grow(count);
+        for (size_t i = 0; i < count; i++) new (d + i) T(v);
+        n = count;
+    }
+    vector(initializer_list<T> il) : d(0), n(0), cap(0) {
+        grow(il.size());
+        for (const T *p = il.begin(); p != il.end(); p++) new (d + n++) T(*p);
+    }
+    vector(const T *b, const T *e) : d(0), n(0), cap(0) {
+        grow(e - b);
+        for (; b != e; b++) new (d + n++) T(*b);
+    }
+    vector(const vector &o) : d(0), n(0), cap(0) {
+        grow(o.n);
+        for (size_t i = 0; i < o.n; i++) new (d + i) T(o.d[i]);
+        n = o.n;
+    }
+    vector(vector &&o) : d(o.d), n(o.n), cap(o.cap) {
+        o.d = 0;
+        o.n = 0;
+        o.cap = 0;
+    }
+    ~vector() {
+        clear();
+        free((void *)d);
+    }
+    vector &operator=(const vector &o) {
+        if (this == &o) return *this;
+        clear();
+        grow(o.n);
+        for (size_t i = 0; i < o.n; i++) new (d + i) T(o.d[i]);
+        n = o.n;
+        return *this;
+    }
+
+    size_t size() const { return n; }
+    size_t capacity() const { return cap; }
+    bool empty() const { return n == 0; }
+    T *data() { return d; }
+    const T *data() const { return d; }
+    T &operator[](size_t i) { return d[i]; }
+    const T &operator[](size_t i) const { return d[i]; }
+    T &at(size_t i) {
+        if (i >= n) {
+            fprintf(stderr, "vector::at: index %zu out of range (size %zu)\n", i, n);
+            abort();
+        }
+        return d[i];
+    }
+    T &front() { return d[0]; }
+    T &back() { return d[n - 1]; }
+    const T &front() const { return d[0]; }
+    const T &back() const { return d[n - 1]; }
+    T *begin() { return d; }
+    T *end() { return d + n; }
+    const T *begin() const { return d; }
+    const T *end() const { return d + n; }
+    const T *cbegin() const { return d; }
+    const T *cend() const { return d + n; }
+
+    void reserve(size_t c) { grow(c); }
+    void push_back(T &&v) {
+        grow(n + 1);
+        new (d + n) T(static_cast<T &&>(v));
+        n++;
+    }
+    void push_back(const T &v) {
+        if (n == cap) {
+            // v may be one of ours: copy it before the storage moves
+            T *tmp = (T *)malloc(sizeof(T));
+            new (tmp) T(v);
+            grow(n + 1);
+            memcpy((void *)(d + n), (void *)tmp, sizeof(T));
+            free((void *)tmp);
+            n++;
+            return;
+        }
+        new (d + n) T(v);
+        n++;
+    }
+    T &emplace_back() {
+        grow(n + 1);
+        new (d + n) T();
+        return d[n++];
+    }
+    void pop_back() {
+        n--;
+        d[n].~T();
+    }
+    void clear() {
+        for (size_t i = 0; i < n; i++) d[i].~T();
+        n = 0;
+    }
+    void resize(size_t m) {
+        while (n > m) pop_back();
+        grow(m);
+        while (n < m) {
+            new (d + n) T();
+            n++;
+        }
+    }
+    void resize(size_t m, const T &v) {
+        while (n > m) pop_back();
+        grow(m);
+        while (n < m) {
+            new (d + n) T(v);
+            n++;
+        }
+    }
+    T *insert(T *pos, const T &v) {
+        size_t i = pos - d;
+        T *tmp = (T *)malloc(sizeof(T));
+        new (tmp) T(v);
+        grow(n + 1);
+        memmove((void *)(d + i + 1), (void *)(d + i), (n - i) * sizeof(T));
+        memcpy((void *)(d + i), (void *)tmp, sizeof(T));
+        free((void *)tmp);
+        n++;
+        return d + i;
+    }
+    T *erase(T *pos) {
+        size_t i = pos - d;
+        d[i].~T();
+        memmove((void *)(d + i), (void *)(d + i + 1), (n - i - 1) * sizeof(T));
+        n--;
+        return d + i;
+    }
+    T *erase(T *first, T *last) {
+        size_t i = first - d, k = last - first;
+        for (T *p = first; p != last; p++) p->~T();
+        memmove((void *)(d + i), (void *)(d + i + k), (n - i - k) * sizeof(T));
+        n -= k;
+        return d + i;
+    }
+    bool operator==(const vector &o) const {
+        if (n != o.n) return false;
+        for (size_t i = 0; i < n; i++)
+            if (!(d[i] == o.d[i])) return false;
+        return true;
+    }
+};
+}
