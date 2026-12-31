@@ -1242,3 +1242,26 @@ errors with the file and line. The IDE shall build and run a C# file opened on i
 kind = "functional"
 tests = ["csc compiles a C# program and runs it", "the jar csc makes runs on its own with java -jar",
          "csc reports type errors with their line"]
+
+[[req]]
+id = "HLR-RUST-001"
+title = "Rust compiler"
+text = """The rust package shall provide rustc, which compiles a Rust program (one crate, Rust 2021)
+on exs into an exs program: structs, enums, traits with generics and dyn objects, closures,
+iterators, const generics, derive, pattern matching, ? and the standard library's collections,
+strings, formatting and standard input and output. make rust-test compiles the programs in
+rust/tests with rustc built for the host and compares what they print, their panics and exit
+status with the real rustc's build of them. Values are never dropped (Drop never runs) and
+there is no borrow checker or 128-bit integer."""
+kind = "functional"
+tests = ["pkg installs Rust", "rustc --version", "rustc compiles a Rust program that runs on exs",
+         "Rust: traits, dyn objects, closures and formatting", "Rust: standard input and HashMap"]
+
+[[req]]
+id = "HLR-RUST-002"
+title = "Rust errors"
+text = """rustc shall report a program it cannot compile with the file, line and column and exit
+with status 1; a compiled program that panics shall print the panic message with the line and
+column of the user's code (as rustc's builds do) and exit with status 101."""
+kind = "robustness"
+tests = ["rustc reports a type error", "a Rust panic prints where and exits with 101"]

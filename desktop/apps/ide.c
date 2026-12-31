@@ -10,8 +10,9 @@
 // on a "file:line" in it goes there.
 //
 // Build runs the project's build command: `build` in its .ide file, else
-// `sh build.sh`. Run runs `run` from .ide, else `sh run.sh`, else the file in
-// the editor (a script with sh, a .class or .jar with java, a program as it is).
+// `sh build.sh`, else rustc on an open .rs file. Run runs `run` from .ide, else
+// `sh run.sh`, else the file in the editor (a script with sh, a .class or .jar
+// with java, a .rs file compiled with rustc and run, a program as it is).
 #include <dirent.h>
 #include <errno.h>
 #include <exs/input.h>
@@ -84,7 +85,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_RUST, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -187,6 +188,12 @@ static const struct lang langs[] = {
                   "bool byte sbyte char decimal double float int uint long ulong short ushort object string void "
                   "dynamic Console List Dictionary HashSet Func Action Exception Math StringBuilder",
                   "true false null value", "//", true, false, false, false, false, '#', HEX(0x9B6FE0)},
+    [L_RUST] = {"Rust", ".rs",
+                "as async await break const continue crate dyn else enum extern fn for if impl in let loop match "
+                "mod move mut pub ref return static struct super trait type unsafe use where while",
+                "i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec Option "
+                "Result Box Rc RefCell HashMap HashSet BTreeMap Self",
+                "true false self None Some Ok Err", "//", true, false, false, false, false, 'R', HEX(0xDEA584)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -442,6 +449,14 @@ static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
             mark(k, i, i + 3, T_STRING);
             i += 3;
             state = c == '"' ? S_TRIPLE2 : S_TRIPLE1;
+            continue;
+        }
+        if (lang == L_RUST && c == '\'' && i + 2 < n && is_ident(s[i + 1]) && s[i + 2] != '\'') {
+            // a lifetime or loop label ('a, 'outer), not a char literal
+            int e = i + 1;
+            while (e < n && is_ident(s[e])) e++;
+            mark(k, i, e, T_TYPE);
+            i = e - 1;
             continue;
         }
         if (c == '"' || (c == '\'' && lang != L_MAKE && lang != L_CONF) || (c == '`' && lang == L_SHELL)) {
@@ -2317,6 +2332,11 @@ static void build(void) {
     } else if (d && d->lang == L_CSHARP) { // the csc package: a jar next to it
         snprintf(cmd, sizeof(cmd), "csc '%s'", rel_path(d->path));
         start_job("build", cmd);
+    } else if (d && d->lang == L_RUST) {
+        // a Rust file on its own: rustc makes the program next to it
+        const char *rel = rel_path(d->path);
+        snprintf(cmd, sizeof(cmd), "rustc '%s' -o '%.*s'", rel, (int)strlen(rel) - 3, rel);
+        start_job("build", cmd);
     } else {
         show_output(true);
         output_printf("Nothing to build: add a build.sh to the project, or set a build command with the gear "
@@ -2356,6 +2376,9 @@ static void run(void) {
         asm_program(rel, prog, sizeof(prog));
         snprintf(cmd, sizeof(cmd), "cc '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
     } else if (d->lang == L_CSHARP) snprintf(cmd, sizeof(cmd), "csc -run '%s'", rel);
+    else if (d->lang == L_RUST) // compile, then run
+        snprintf(cmd, sizeof(cmd), "rustc '%s' -o '%.*s' && '%s%.*s'", rel, (int)strlen(rel) - 3, rel,
+                 rel[0] == '/' ? "" : "./", (int)strlen(rel) - 3, rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];

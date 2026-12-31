@@ -414,7 +414,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(13 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(15 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -445,6 +445,28 @@ PACKAGES = [
     ("pkg remove fortune-data\n", "needed by fortune", "pkg refuses to break dependencies"),
     ("pkg -y remove fortune; pkg autoremove\n", "removing fortune-data 1.0... done", "pkg autoremove"),
     ("ls /usr/bin\n", "hexdump", None),
+]
+
+# rust (a package): rustc compiles the example programs it ships into exs
+# programs, which run like any other; a compile error names the line; a panic
+# exits with status 101. The programs go on the NVMe disk (FAT, kept between runs).
+RX = "/usr/share/rust/examples"
+RUST = [
+    ("pkg -y install rust\n", "(1/1) installing rust 1.0...", "pkg installs Rust", 120),
+    ("rustc --version\n", "rustc 1.0.0-exs", "rustc --version"),
+    (f"rustc {RX}/hello.rs -o /mnt/nvme0/hello && /mnt/nvme0/hello Rust\n",
+     "Hello, Rust! 1 + 2 + ... + 10 = 55", "rustc compiles a Rust program that runs on exs", 300),
+    (f"rustc {RX}/shapes.rs -o /mnt/nvme0/shapes && /mnt/nvme0/shapes\n",
+     "rect 2x3     area 6.000\nlargest: circle r=1.5\ntotal area 13.07",
+     "Rust: traits, dyn objects, closures and formatting", 300),
+    (f"rustc {RX}/wordcount.rs -o /mnt/nvme0/wc && echo the cat The dog a cat the | /mnt/nvme0/wc\n",
+     "  3 the\n  2 cat\n  1 a\n  1 dog", "Rust: standard input and HashMap", 300),
+    (f"rustc {RX}/panic.rs -o /mnt/nvme0/panic; /mnt/nvme0/panic; echo status $?\n",
+     "index out of bounds: the len is 3 but the index is 3\nnote: run with `RUST_BACKTRACE=1` "
+     "environment variable to display a backtrace\nstatus 101", "a Rust panic prints where and exits with 101", 300),
+    ("echo 'fn main() { let x: i32 = \"one\"; }' > /mnt/nvme0/bad.rs; rustc /mnt/nvme0/bad.rs; echo status $?\n",
+     "error: mismatched types", "rustc reports a type error", 120),
+    ("rm /mnt/nvme0/hello /mnt/nvme0/shapes /mnt/nvme0/wc /mnt/nvme0/panic /mnt/nvme0/bad.rs\n", None, None),
 ]
 
 # stress (a package): every test runs briefly and passes; the write test
@@ -1754,7 +1776,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(15 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(16 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1895,7 +1917,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + RUST + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         m.run(ASSEMBLER, passed)

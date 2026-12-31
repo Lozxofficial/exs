@@ -35,6 +35,7 @@ hardware.
 | **Packages** | `pkg` with dependencies, checksums and HTTP repositories, plus a package server you can publish to. |
 | **Compilers** | `cc` and `c++` for C and C++ with exs's own headers and C library, and `csc` for C#, which makes jars for exs's JVM. All three are written from scratch, run on exs and build from the IDE. |
 | **Compatibility** | Unmodified Linux programs (static and dynamic), 64-bit Windows console programs (`exwin`), Java 8 to 25. |
+| **Languages** | A Rust compiler (`rustc`) that runs on exs and builds exs programs. |
 | **Verification** | Host unit tests, an automated QEMU boot test, MC/DC coverage and DO-178C-style traceability. |
 
 ## Quick start
@@ -330,7 +331,7 @@ Mono text.
 
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
-in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
+in tabs with syntax highlighting for C, Rust, Java, Kotlin, Python, shell, XML,
 Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
@@ -348,8 +349,9 @@ run = sh run.sh
 
 Without one, Build runs `build.sh` and Run runs `run.sh`, else the file in the
 editor: a shell script with `sh`, a `.class`, `.java` (its compiled class) or
-`.jar` with `java`, and a program as it is. exs has no C compiler yet, so C
-code is edited here and built elsewhere.
+`.jar` with `java`, a `.rs` file compiled with `rustc` (with the `rust`
+package; Build compiles it alone), and a program as it is. exs has no C
+compiler yet, so C code is edited here and built elsewhere.
 
 Assembly files (`.s`, `.S`, `.asm`) are highlighted too, and with no build
 command Build assembles the open file with `as -x` and Run also starts it.
@@ -518,6 +520,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `csc` | a C# compiler making jars for the JVM (see above) |
 | `sql` | a SQL database kept in a file (see below) |
 | `sable` | a statistical data language: runs programs in the SAS language (see below) |
+| `rust` | `rustc`, a Rust compiler that runs on exs, with the standard library and examples |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -665,6 +668,26 @@ TRANSPOSE and SQL (joins, GROUP BY, HAVING, ORDER BY, CASE, INTO :macro).
 inside macros, ODS, graphs, and the statistics procedures such as REG and GLM.
 The IDE runs a `.sas` file with sable.
 
+### Rust
+
+`pkg install rust` brings `rustc`, a Rust compiler written for exs
+(`rust/rustc/`, in C) and run on exs itself. It compiles Rust 2021 programs
+(`mod name;` files included) straight to exs executables, with a standard
+library written in Rust (`rust/lib/`):
+
+```sh
+rustc /usr/share/rust/examples/shapes.rs -o shapes && ./shapes
+rustc main.rs        # makes ./main
+```
+
+It covers structs and enums, traits with generics and `dyn`, closures,
+iterators and their adapters, `derive`, pattern matching, `?`, const generics,
+`String`, `Vec`, `HashMap`, `BTreeMap`, `HashSet`, `VecDeque`, `Rc`/`RefCell`,
+`format!` with every option, and standard input and output. A panic prints
+the line and column like rustc's builds and exits with 101. Limits: values are
+never dropped (no `Drop`, memory is not freed), no borrow checker, no 128-bit
+integers, threads run one after another, and no external crates.
+
 ### Kotlin apps
 
 Kotlin programs are built with Kotlin/Native for `linux_x64` and linked
@@ -726,6 +749,7 @@ Tests:
 | `make cc-test` | C and C++ test programs built with a host build of `cc`, against gcc and g++ |
 | `make cs-test` | C# test programs built with a host build of `csc`, on the host JVM and on the JDK |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
+| `make rust-test` | Rust test programs built by the host build of `rustc`, against what the real rustc's builds print (`UPDATE=1` records that) |
 | `make win-test` | Windows test programs on a host build of `exwin` |
 | `make sable-test` | the `tests/sable` programs on `sable`, against their expected output |
 | `make verify-unit` | host unit tests of libc, pkg and kernel code |
@@ -865,6 +889,7 @@ program, and writes `build/verify/report/index.html`.
 | `desktop/bin/` | desktop commands (`wallpaper`) |
 | `compat/` | `win/` is exwin, `linux/` is exlinux |
 | `java/` | the JVM (`vm/`), class library (`lib/`) and tests |
+| `rust/` | the Rust compiler (`rustc/`), its runtime (`rt/`), standard library (`lib/`) and tests |
 | `kotlin/` | Kotlin bindings, Gradle plugin and samples |
 | `rootfs/` | files copied into the initrd; `apps/.list` lists the built-in apps |
 | `exs.conf` | build settings |

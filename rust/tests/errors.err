@@ -1,0 +1,5 @@
+about to fail
+
+thread 'main' panicked at errors.rs:253:20:
+index out of bounds: the len is 3 but the index is 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

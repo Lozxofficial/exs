@@ -211,7 +211,7 @@ TEST_USB_FLAGS := $(if $(X86),-machine q35,i8042=off -device qemu-xhci,id=xhci -
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline as-test cc-test cs-test
+.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test rust-test win-test cmdline as-test cc-test cs-test
 .SECONDARY:
 
 # (libc/src/*.S are the PC's; libc/src/aarch64 has ARM's, and the math the x87 does on a PC)
@@ -260,6 +260,14 @@ CSC_PKG_FILES := $(if $(HAVE_JAVAC),$(CSC_ROOT)/bin/csc $(CSC_ROOT)/lib/csc/Syst
 # .exe files, exlinux (compat/linux) Linux programs with their own Linux root.
 COMPAT_ROOT      := $(BUILD)/pkgbin/compat/root
 COMPAT_PKG_FILES := $(if $(filter x86_64,$(ARCH)),$(COMPAT_ROOT)/bin/exwin $(COMPAT_ROOT)/bin/exlinux)
+# Rust: rustc (rust/rustc, C) compiles Rust to exs programs: it appends the
+# program's code to the prelinked runtime rt.elf (rust/rt) and reads std's
+# Rust source (rust/lib) at every compile. The `rust` package installs
+# bin/rustc and lib/rust/.
+RUST_ROOT      := $(BUILD)/pkgbin/rust/root
+RUSTC_OBJS     := $(patsubst %.c,$(BUILD)/%.o,$(wildcard rust/rustc/*.c))
+RUST_LIB_FILES := $(patsubst rust/lib/%,$(RUST_ROOT)/lib/rust/%,$(wildcard rust/lib/*.rs)) $(RUST_ROOT)/lib/rust/rt.elf
+RUST_PKG_FILES := $(RUST_ROOT)/bin/rustc $(RUST_LIB_FILES)
 EXWIN_OBJS       := $(patsubst %,$(BUILD)/%.o,$(basename $(wildcard compat/win/*.c compat/win/*.S)))
 # the desktop: the UI toolkit library, the display server and the apps
 UI_SRCS       := $(wildcard ui/src/*.c ui/fonts/*.c)
@@ -436,6 +444,7 @@ $(BUILD)/pkgbin/%: $(BUILD)/pkgobj/%.o $(CRT0) $(LIBC)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
 $(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(CC_PKG_FILES) $(CSC_PKG_FILES) $(COMPAT_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
+$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(RUST_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(ESP)/repo $(PACKAGES)
 
 # --- compat: exwin and exlinux, for the compat package ---
@@ -465,6 +474,40 @@ HOST_EXWIN := $(BUILD)/host/exwin
 $(HOST_EXWIN): $(wildcard compat/win/*.c compat/win/*.S compat/win/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) -std=gnu11 -O2 -g -D_GNU_SOURCE $(WARN) -o $@ $(wildcard compat/win/*.c compat/win/*.S) -lm -lpthread
+
+# --- Rust: rustc, its runtime and std, for the rust package ---
+
+$(BUILD)/rust/rustc/%.o: rust/rustc/%.c $(wildcard rust/rustc/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(RUST_ROOT)/bin/rustc: $(RUSTC_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(RUSTC_OBJS) $(LIBC)
+
+# the runtime keeps all of libc: std calls into it by name
+$(BUILD)/rust/rt/rt.o: rust/rt/rt.c
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(RUST_ROOT)/lib/rust/rt.elf: $(BUILD)/rust/rt/rt.o $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< --whole-archive $(LIBC)
+
+$(RUST_ROOT)/lib/rust/%.rs: rust/lib/%.rs
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+# rustc built for the host; rust-test compiles rust/tests/*.rs with it and
+# runs the programs (exs executables run on Linux too), comparing their
+# output with the expected output recorded from the real rustc
+HOST_RUSTC := $(BUILD)/host/rustc
+$(HOST_RUSTC): $(wildcard rust/rustc/*.c rust/rustc/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g $(WARN) -o $@ $(wildcard rust/rustc/*.c) -lm
+
+rust-test: $(HOST_RUSTC) $(RUST_LIB_FILES)
+	python3 tools/rust_test.py --rustc $(HOST_RUSTC) --lib $(RUST_ROOT)/lib/rust --out $(BUILD)/rust-test $(if $(UPDATE),--update) $(if $(TESTS),--only $(TESTS))
 
 # --- Java: exs's JVM (java/vm) and its class library (java/lib) ---
 # The `java` package installs bin/java and lib/java/rt.jar. The library is
@@ -800,7 +843,7 @@ serve: server-repo
 
 # Just the packages, built into $(SERVE_REPO) without starting the server
 # (the Docker image is made from this).
-server-repo: $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES)
+server-repo: $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(RUST_PKG_FILES)
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(SERVE_REPO) --no-index $(PACKAGES)
 
 # The repository server as a Docker image (Dockerfile): the bundled packages

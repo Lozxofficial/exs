@@ -1,0 +1,27 @@
+// Operations the compiler implements itself (lower.c, lower_intrinsic).
+#[intrinsic] pub fn size_of<T>() -> usize;
+#[intrinsic] pub fn align_of<T>() -> usize;
+#[intrinsic] pub fn size_of_val<T: ?Sized>(v: &T) -> usize;
+#[intrinsic] pub fn type_name<T: ?Sized>() -> &'static str;
+#[intrinsic] pub fn ptr_read<T>(p: *const T) -> T;
+#[intrinsic] pub fn ptr_write<T>(p: *mut T, v: T);
+#[intrinsic] pub fn ptr_offset<T>(p: *const T, n: isize) -> *const T;
+#[intrinsic] pub fn transmute<T, U>(v: T) -> U;
+#[intrinsic] pub fn make_slice<T>(p: *const T, len: usize) -> &'static [T];
+#[intrinsic] pub fn make_slice_mut<T>(p: *mut T, len: usize) -> &'static mut [T];
+#[intrinsic] pub fn make_str(p: *const u8, len: usize) -> &'static str;
+#[intrinsic] pub fn fat_ptr<T: ?Sized>(p: &T) -> *const u8;
+#[intrinsic] pub fn fat_len<T: ?Sized>(p: &T) -> usize;
+#[intrinsic] pub fn discriminant<T>(v: &T) -> i64;
+#[intrinsic] pub fn is_signed<T>() -> bool;
+#[intrinsic] pub fn int_bits<T>() -> u32;
+#[intrinsic] pub fn abort() -> !;
+#[intrinsic] pub fn unreachable() -> !;
+#[intrinsic] pub fn needs_drop<T>() -> bool;
+#[intrinsic] pub fn forget<T>(v: T);
+#[intrinsic] pub fn drop<T>(v: T);
+#[intrinsic] pub fn f64_to_bits(v: f64) -> u64;
+#[intrinsic] pub fn f64_from_bits(v: u64) -> f64;
+#[intrinsic] pub fn f32_to_bits(v: f32) -> u32;
+#[intrinsic] pub fn f32_from_bits(v: u32) -> f32;
+#[intrinsic] pub fn volatile_nop();
