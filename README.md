@@ -518,6 +518,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `csc` | a C# compiler making jars for the JVM (see above) |
 | `sql` | a SQL database kept in a file (see below) |
 | `sable` | a statistical data language: runs programs in the SAS language (see below) |
+| `php` | PHP 8: scripts compiled to bytecode and run on its own VM (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -567,6 +568,34 @@ list|table|csv|line`, `.headers on`, `.open FILE` and `.read FILE` work as in
 as tables.
 
 ![sql at its prompt on the text console](docs/screenshots/sql.png)
+
+### PHP: `php`
+
+`php` (the `php` package) runs PHP 8 scripts. It is written for exs: a script
+is parsed, compiled to bytecode for a stack machine and run by its own VM,
+with reference-counted values and copy-on-write arrays like PHP's.
+
+```sh
+php script.php arg1 arg2                      # $argv holds the arguments
+php -r 'echo strtoupper("hi"), PHP_EOL;'       # code on the command line
+echo '<?php echo 6 * 7;' | php                 # a script on standard input
+php -l script.php                             # check the syntax only
+php /usr/share/php/examples/shapes.php        # examples: hello, shapes, generators, words
+```
+
+It covers most of the language: classes with interfaces, traits, abstract
+and static members, constructor promotion, magic methods, enums, closures and
+arrow functions, first-class callables, generators (`yield from` too),
+`match`, named and spread arguments, references, exceptions with
+`finally`, heredoc and string interpolation. About 390 built-in functions
+cover strings (`sprintf`, `number_format`, `mb_*`), arrays and sorting,
+math, `json_encode`/`json_decode`, `preg_*` regular expressions, files,
+`date`/`strtotime`, `serialize`, output buffering, and SPL classes such as
+`ArrayIterator`, `ArrayObject`, `SplStack` and `SplObjectStorage`. Warnings,
+uncaught exceptions with stack traces and parse errors print as PHP CLI
+prints them. Not there: extensions such as PDO or curl, `goto`, readonly
+checks, and namespaces beyond their names (`App\User` and `User` are the
+same class). In the IDE, Run (F5) on a `.php` file runs it.
 
 ### Configuration
 
@@ -712,7 +741,7 @@ Tests:
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
 | `make test-arm` | the boot test on 64-bit ARM (see below) |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `php`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
@@ -728,6 +757,7 @@ Tests:
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
 | `make win-test` | Windows test programs on a host build of `exwin` |
 | `make sable-test` | the `tests/sable` programs on `sable`, against their expected output |
+| `sh packages/php/tests/run.sh` | PHP test scripts on a host build of `php`, compared byte for byte with PHP 8.3 |
 | `make verify-unit` | host unit tests of libc, pkg and kernel code |
 
 The boot test (`tools/qemu_test.py`) needs QEMU and OVMF but no KVM; without

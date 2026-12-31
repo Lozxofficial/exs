@@ -414,7 +414,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(13 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(15 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -509,6 +509,26 @@ SABLE = [
     ("echo 'data _null_; x = 6*7; put x=; run;' | sable -q\n", "\nx=42\n", "sable reads a program from stdin"),
     ("echo 'proc nosuch; run;' | sable -q\n", "ERROR: Procedure nosuch not found", "sable reports an unknown procedure"),
     ("pkg -y remove sable\n", "removing sable 1.0... done", None),
+]
+
+# php (a package): PHP 8 scripts compiled to bytecode and run by its own VM.
+PHP = [
+    ("pkg -y install php > /dev/null; echo php-installed\n", "\nphp-installed\n", None),
+    ("php -v\n", "PHP 8.3.0 (cli)", "php reports its version"),
+    ("php -r 'echo array_sum(range(1, 100)), PHP_EOL;'\n", "\n5050\n", "php runs code given with -r"),
+    ("php /usr/share/php/examples/shapes.php\n", "circle   Red        7.07\nrect     Green      6.00\n",
+     "php runs classes, enums and closures"),
+    ("php /usr/share/php/examples/generators.php\n", "primes: 2 3 5 7 11 13 17 19 23 29\n",
+     "php runs generators"),
+    ("php /usr/share/php/examples/generators.php\n",
+     "InvalidArgumentException: age cannot be negative: -1\nchecked -1\n", "php catches exceptions"),
+    ("echo the cat and the dog and the bird | php /usr/share/php/examples/words.php\n",
+     "the          3 ###\n", "php reads standard input"),
+    ("php -r 'preg_match(\"/(\\\\d+)-(\\\\d+)/\", \"tel 555-0199\", $m); echo json_encode($m), PHP_EOL;'\n",
+     '\n["555-0199","555","0199"]\n', "php matches regular expressions and writes JSON"),
+    ("php -r 'throw new LogicException(\"oops\");'\n", "Fatal error: Uncaught LogicException: oops in Command line code:1",
+     "php reports an uncaught exception"),
+    ("php -r 'echo 1 +;'\n", "Parse error: syntax error", "php reports syntax errors"),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -1754,7 +1774,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(15 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(16 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1895,7 +1915,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + PHP + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         m.run(ASSEMBLER, passed)

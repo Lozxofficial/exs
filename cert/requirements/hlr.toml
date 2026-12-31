@@ -642,6 +642,20 @@ kind = "functional"
 tests = ["as assembles a program that runs", "as reads Intel syntax", "as makes ELF object files",
          "as reports errors with their line", "Run (F5) in the IDE assembles an assembly file and runs it"]
 
+[[req]]
+id = "HLR-PKG-PHP-001"
+title = "PHP"
+text = """exs shall provide php (in a package), which compiles PHP 8 scripts to bytecode and runs them on
+its own virtual machine: it shall run a script file, code given with -r, or a script on standard
+input; support classes, interfaces, traits, enums, closures, generators and exceptions; provide the
+common string, array, math, JSON, regular expression and file functions; and report syntax errors
+and uncaught exceptions the way PHP does."""
+kind = "functional"
+tests = ["php reports its version", "php runs code given with -r", "php runs classes, enums and closures",
+         "php runs generators", "php catches exceptions", "php reads standard input",
+         "php matches regular expressions and writes JSON", "php reports an uncaught exception",
+         "php reports syntax errors"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]
