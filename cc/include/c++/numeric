@@ -1,0 +1,23 @@
+// <numeric> for exs c++
+#pragma once
+namespace std {
+template <class It, class T> T accumulate(It first, It last, T init) {
+    for (; first != last; ++first) init = init + *first;
+    return init;
+}
+template <class It, class T, class F> T accumulate(It first, It last, T init, F f) {
+    for (; first != last; ++first) init = f(init, *first);
+    return init;
+}
+template <class It, class T> void iota(It first, It last, T v) {
+    for (; first != last; ++first, ++v) *first = v;
+}
+template <class T> T gcd(T a, T b) {
+    while (b) {
+        T t = a % b;
+        a = b;
+        b = t;
+    }
+    return a < 0 ? -a : a;
+}
+}

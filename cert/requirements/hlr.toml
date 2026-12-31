@@ -1239,3 +1239,27 @@ the JDK's message, helpful NullPointerException messages included, and stack tra
 and exit with status 1 without affecting the system."""
 kind = "robustness"
 tests = ["java reports a missing main class", "Java: standard input, files and an uncaught exception"]
+
+[[req]]
+id = "HLR-CC-001"
+title = "C and C++ compilers"
+text = """exs shall provide cc and c++, compilers for C (C11 with common GNU extensions) and C++ (classes,
+templates, overloading, lambdas, exceptions-free standard containers and streams), with exs's
+headers and C library. They shall compile, assemble and link a program on exs, write assembly
+(-S) and objects (-c), and report errors with the file, line and column. The IDE shall build and
+run a C or C++ file opened on its own."""
+kind = "functional"
+tests = ["cc compiles and links a C program that runs",
+         "c++ compiles a C++ program that uses the standard library",
+         "cc reports errors with their file, line and column", "cc -S writes the assembly it makes"]
+
+[[req]]
+id = "HLR-CSHARP-001"
+title = "C# compiler"
+text = """exs shall provide csc, a compiler for C# (classes, structs, records, interfaces, generics,
+lambdas, LINQ, iterators, pattern matching, exceptions) that makes a jar for exs's JVM with the
+runtime library it needs. It shall run the program after compiling when asked (-run), and report
+errors with the file and line. The IDE shall build and run a C# file opened on its own."""
+kind = "functional"
+tests = ["csc compiles a C# program and runs it", "the jar csc makes runs on its own with java -jar",
+         "csc reports type errors with their line"]
