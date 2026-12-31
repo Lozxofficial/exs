@@ -330,7 +330,7 @@ Mono text.
 
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
-in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
+in tabs with syntax highlighting for C, Java, Kotlin, Python, Ruby, shell, XML,
 Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
@@ -518,6 +518,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `csc` | a C# compiler making jars for the JVM (see above) |
 | `sql` | a SQL database kept in a file (see below) |
 | `sable` | a statistical data language: runs programs in the SAS language (see below) |
+| `ruby` | Ruby 3.4: a bytecode compiler and VM |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -665,6 +666,20 @@ TRANSPOSE and SQL (joins, GROUP BY, HAVING, ORDER BY, CASE, INTO :macro).
 inside macros, ODS, graphs, and the statistics procedures such as REG and GLM.
 The IDE runs a `.sas` file with sable.
 
+### Ruby
+
+`pkg install ruby` brings a Ruby written for exs (`packages/ruby/`): a parser
+and compiler to bytecode, a stack VM with a mark and sweep collector, and a
+core library in C plus a Ruby prelude. Run `ruby file.rb`, `ruby -e '...'`,
+`ruby -c` (syntax check) or `ruby --dump` (bytecode); `ruby` alone at a
+terminal is an interactive prompt. It covers
+classes, modules, blocks, procs, lambdas, exceptions, `catch`/`throw`,
+pattern matching, regexps, `Struct`, `Data`, `Set`, `Comparable`,
+`Enumerable`, enumerators and `File`/`Dir`, with Ruby 3.4 messages. Limits:
+no threads, fibers, gems or C extensions, and `system`/backticks are missing.
+`packages/ruby/test.sh` runs the tests on the host build (`--stress` forces a
+collection every few allocations).
+
 ### Kotlin apps
 
 Kotlin programs are built with Kotlin/Native for `linux_x64` and linked
@@ -712,7 +727,7 @@ Tests:
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
 | `make test-arm` | the boot test on 64-bit ARM (see below) |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `ruby`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |

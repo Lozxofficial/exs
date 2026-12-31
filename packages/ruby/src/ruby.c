@@ -1,0 +1,32 @@
+// ruby: runs Ruby programs on exs. The interpreter is in ../rb/*.c; they are
+// built as one unit so the package stays one source file per command.
+#include "../rb/gc.c"
+#include "../rb/parse.c"
+#include "../rb/compile.c"
+#include "../rb/vm.c"
+#include "../rb/object.c"
+#undef NARGS
+#undef UNUSED
+#include "../rb/numeric.c"
+#undef NARGS
+#undef UNUSED
+#include "../rb/string.c"
+#undef NARGS
+#undef UNUSED
+#undef MODIFY
+#include "../rb/array.c"
+#undef NARGS
+#undef UNUSED
+#undef MODIFY
+#include "../rb/hash.c"
+#undef NARGS
+#undef UNUSED
+#undef MODIFY
+#include "../rb/regex.c"
+#undef NARGS
+#undef UNUSED
+#include "../rb/core.c"
+#undef NARGS
+#undef UNUSED
+#include "../rb/io.c"
+#include "../rb/main.c"

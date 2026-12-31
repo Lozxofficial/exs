@@ -1,0 +1,56 @@
+NoMethodError: undefined method 'upcase' for nil
+TypeError: nil can't be coerced into Integer
+ZeroDivisionError: divided by 0
+ArgumentError: invalid value for Integer(): "abc"
+IndexError: index 10 outside of array bounds: -2...2
+KeyError: key not found: :b
+NameError: undefined local variable or method 'undefined_thing' for main
+NoMethodError: undefined method 'foo' for an instance of Object
+NoMethodError: undefined method 'frozen_thing' for an instance of String
+RuntimeError: plain
+ArgumentError: ArgumentError
+ArgumentError: wrong number of arguments (given 1, expected 2)
+ArgumentError: wrong number of arguments (given 0, expected 1)
+FrozenError: can't modify frozen String: "abc"
+NameError: uninitialized constant FOO_BAR
+ArgumentError: comparison of Integer with String failed
+NoMethodError: undefined method '+' for an instance of Symbol
+ArgumentError: invalid value for Float(): "1.5x"
+UncaughtThrowError: uncaught throw :nope
+loop done
+NoMethodError: undefined method 'call' for an instance of Integer
+TypeError: custom type
+ArgumentError: negative array size
+SystemExit: exit
+ghost ghost_walk(1,2)
+true
+false
+NoMethodError: undefined method 'other' for an instance of Foo
+5000
+SystemStackError: stack level too deep
+#<RuntimeError: boom>
+"boom"
+outer caused by inner
+42
+cleanup
+7
+200
+[1, 0, 3]
+false
+false
+true
+true
+[]
+""
+"nil"
+nil
+"method"
+"constant"
+nil
+"local-variable"
+[3, 1]
+[-4, 1]
+7
+-8
+3
+4
