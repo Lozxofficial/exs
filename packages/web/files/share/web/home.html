@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Web Viewer</title>
+<style>
+body { font-family: sans-serif; margin: 0; background: #f5f6f8; color: #1f2430; }
+header { background: #2563eb; color: white; padding: 28px 40px; }
+header h1 { margin: 0; font-size: 30px; }
+header p { margin: 6px 0 0; color: #dbeafe; }
+main { padding: 8px 40px 32px; max-width: 860px; }
+.card { background: white; border: 1px solid #d5dae1; border-radius: 8px; padding: 4px 20px 12px; margin: 16px 0; }
+code { background: #eef1f5; padding: 1px 4px; }
+td, th { padding: 4px 12px 4px 0; text-align: left; }
+</style>
+</head>
+<body>
+<header>
+<h1>Web Viewer</h1>
+<p>Web pages and HTML files on exs, drawn by exs's own HTML and CSS engine.</p>
+</header>
+<main>
+<div class="card">
+<h2>Open something</h2>
+<p>Type a file name or an address in the bar above and press Enter:</p>
+<ul>
+<li>a file: <code>/usr/share/web/demo.html</code> or <code>file:///mnt/sata0p1/page.html</code></li>
+<li>a web page over HTTP: <code>http://example.com</code> (https needs TLS, which exs doesn't have yet)</li>
+<li>a picture (PNG, BMP, PPM) or a text file</li>
+</ul>
+<p>Try the <a href="demo.html">demo page</a>: text, lists, tables, floats, forms and colours.</p>
+</div>
+<div class="card">
+<h2>Keys</h2>
+<table>
+<tr><th>Alt+Left, Backspace</th><td>Back</td></tr>
+<tr><th>Alt+Right</th><td>Forward</td></tr>
+<tr><th>F5, Ctrl+R</th><td>Reload</td></tr>
+<tr><th>Ctrl+L</th><td>Go to the address bar</td></tr>
+<tr><th>Ctrl+U</th><td>Show the page's source</td></tr>
+<tr><th>Space, Page Up/Down, Home, End</th><td>Scroll</td></tr>
+</table>
+</div>
+<div class="card">
+<h2>On the console</h2>
+<p><code>html2text page.html</code> prints a page as text: headings, lists, tables and numbered links.</p>
+</div>
+</main>
+</body>
+</html>

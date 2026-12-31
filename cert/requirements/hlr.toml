@@ -1164,6 +1164,20 @@ tests = ["the IDE opens a project with a file in the editor", "Run (F5) saves th
          "F8 opens the file and line that an error in the output names", "Ctrl+/ comments out a line",
          "the IDE finds and replaces text", "a script run from the IDE holds the typed line"]
 
+[[req]]
+id = "HLR-APPS-005"
+title = "Web Viewer and html2text"
+text = """The web package shall parse HTML into a document tree, style it with CSS and lay it out
+(blocks, lines, lists, tables, floats, flex boxes, positioned boxes, images and form controls).
+The Web Viewer desktop app shall show local files and http:// pages, follow links and go back
+and forward through the pages shown, and html2text shall print a page as text with its headings
+underlined, its tables as columns and its links numbered."""
+kind = "functional"
+tests = ["html2text prints an HTML page's table as columns",
+         "html2text underlines headings, decodes entities and lists links",
+         "the Web Viewer opens an HTML file", "the Web Viewer opens the page typed in its address bar",
+         "the Web Viewer goes back to the page before"]
+
 # --- Kotlin ------------------------------------------------------------------
 
 [[req]]

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Demo page</title>
+<style>
+.note { float: right; width: 200px; background: #fff7d6; border: 1px solid #e5c75b; padding: 8px; margin: 0 0 8px 12px; }
+.row { display: flex; gap: 12px; }
+.row div { flex: 1; background: #e8f0fe; border-radius: 6px; padding: 10px; text-align: center; }
+.pos { position: relative; height: 60px; background: #f1f1f1; }
+.pos span { position: absolute; right: 8px; bottom: 8px; background: #333; color: white; padding: 2px 6px; }
+</style>
+</head>
+<body>
+<h1 id="top">Demo page</h1>
+<div class="note">A <b>floated</b> note. The text beside it flows around it.</div>
+<p>This page shows what the Web Viewer can draw: <b>bold</b>, <i>italic</i>, <u>underlined</u>,
+<s>struck</s>, <code>code</code>, <mark>marked</mark>, H<sub>2</sub>O and E = mc<sup>2</sup>.
+Long paragraphs wrap at the window's edge and flow around floats, like this one does around the note.</p>
+<h2>Lists</h2>
+<ol><li>First</li><li>Second<ul><li>nested</li><li>items</li></ul></li><li>Third</li></ol>
+<h2>A table</h2>
+<table border="1" cellpadding="4">
+<tr><th>Package</th><th>What it does</th></tr>
+<tr><td>web</td><td>This viewer, and html2text</td></tr>
+<tr><td>grep</td><td>Search text</td></tr>
+<tr><td colspan="2" align="center">A cell across two columns</td></tr>
+</table>
+<h2>Boxes</h2>
+<div class="row"><div>One</div><div>Two</div><div>Three</div></div>
+<p></p>
+<div class="pos">A positioned box sits in the corner: <span>here</span></div>
+<h2>Forms</h2>
+<p><input type="text" value="Some text"> <input type="checkbox" checked> Checked
+<select><option>Option one</option><option selected>Option two</option></select>
+<input type="submit" value="Send"></p>
+<pre>Preformatted text
+    keeps   its   spaces.</pre>
+<p><a href="#top">Back to the top</a> &middot; <a href="home.html">Home</a></p>
+</body>
+</html>

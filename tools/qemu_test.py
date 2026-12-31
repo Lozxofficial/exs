@@ -414,7 +414,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(13 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(15 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -1143,6 +1143,43 @@ def ide(m, out, passed):
     m.run([(f"{a}/hello\n", "\nHello from x86-64 assembly on exs!\n", None), (f"rm -r {a}\n", None, None)], passed)
 
 
+def web(m, out, passed):
+    """The web package: html2text prints an HTML page as text (headings,
+    tables as columns, numbered links), and the Web Viewer on the desktop
+    opens a page, goes to another typed in the address bar, and back."""
+    demo = "/usr/share/web/demo.html"
+    m.run([("pkg -y install web\n", "installing web 1.0... done", None),
+           (f"html2text -w 60 {demo} | grep What\n", "\nPackage   What it does\n",
+            "html2text prints an HTML page's table as columns"),
+           ("echo '<h1>Hi</h1><p>a &amp; b <a href=http://x/y>z</a>' | html2text\n",
+            "Hi\n==\n\na & b z[1]\n\nLinks:\n   1. http://x/y\n",
+            "html2text underlines headings, decodes entities and lists links")], passed)
+
+    def step(label, expect, *actions, timeout=20):
+        m.current = label or expect
+        for a in actions:
+            if isinstance(a, tuple):
+                m.keys(*a)
+            else:
+                m.qmp.type(a)
+            time.sleep(0.3)
+        m.pos = wait_for(m.log, expect, m.pos, timeout)
+        if label:
+            passed.append(label)
+
+    step("the Web Viewer opens an HTML file", f"htmlview: showing {demo} (Demo page)",
+         f"exsd 'htmlview {demo}'\n", timeout=60)
+    time.sleep(2)
+    m.screenshot(out, "web-viewer")
+    step("the Web Viewer opens the page typed in its address bar",
+         "htmlview: showing /usr/share/web/home.html (Web Viewer)", ("ctrl", "l"), ("ctrl", "a"),
+         "/usr/share/web/home.html", ("ret",))
+    step("the Web Viewer goes back to the page before", f"htmlview: showing {demo} (Demo page)", ("alt", "left"))
+    time.sleep(1)
+    m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
+    m.pos = wait_for(m.log, "$ ", m.pos)
+
+
 def linux(m, out, passed, linux_dir):
     """The unmodified Linux programs tools/linuxbins.py could provide."""
     have = set(os.listdir(linux_dir)) if linux_dir and os.path.isdir(linux_dir) else set()
@@ -1754,7 +1791,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(15 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(16 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1876,6 +1913,8 @@ def main():
                     nano(m, args.out, passed)
                 elif g == "ide":
                     ide(m, args.out, passed)
+                elif g == "web":
+                    web(m, args.out, passed)
                 elif g == "linux":
                     linux(m, args.out, passed, args.linux)
                 elif g == "compat":
@@ -1907,6 +1946,7 @@ def main():
         network_tools(m, args.out, passed)
         publishing(m, args.out, passed, args.bins)
         ide(m, args.out, passed)
+        web(m, args.out, passed)
         desktop(m, args.out, passed)
         if args.kotlin:
             m.run(KOTLIN, passed)
