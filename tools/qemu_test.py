@@ -414,7 +414,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(13 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(15 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -509,6 +509,38 @@ SABLE = [
     ("echo 'data _null_; x = 6*7; put x=; run;' | sable -q\n", "\nx=42\n", "sable reads a program from stdin"),
     ("echo 'proc nosuch; run;' | sable -q\n", "ERROR: Procedure nosuch not found", "sable reports an unknown procedure"),
     ("pkg -y remove sable\n", "removing sable 1.0... done", None),
+]
+
+# js (a package): the JavaScript engine runs the test programs it ships with
+# and prints what Node prints for them (each .out was made with Node).
+JST = "/usr/share/js/tests"
+
+
+def js_program(name, label, timeout=120):
+    return (f"js {JST}/{name}.js 2>/dev/null < /dev/null | cmp - {JST}/{name}.out && echo same as Node: {name}\n",
+            f"\nsame as Node: {name}\n", label, timeout)
+
+
+JS = [
+    ("pkg -y install js\n", "installing js 1.0...", "pkg installs JavaScript"),
+    ("js --version\n", "\nv1.0\n", None),
+    ("js -e 'console.log([1, 2, 3].map((x) => x * 2), { a: 1 })'\n", "\n[ 2, 4, 6 ] { a: 1 }\n",
+     "js -e runs JavaScript from the command line"),
+    ("js -p '6 * 7'\n", "\n42\n", "js -p prints the value of an expression"),
+    ("echo 'console.log(40 + 2)' | js\n", "\n42\n", "js runs a program from standard input"),
+    js_program("basics", "JavaScript: operators, numbers, control flow and destructuring"),
+    js_program("functions", "JavaScript: closures, this, bind and deep recursion"),
+    js_program("classes", "JavaScript: classes, private fields, super and inheritance"),
+    js_program("iterators", "JavaScript: generators, iterators and spread"),
+    js_program("async", "JavaScript: promises, async/await, timers and the event loop"),
+    js_program("strings", "JavaScript: strings, regular expressions and console.log formats"),
+    js_program("objects", "JavaScript: objects, JSON and printing values as Node does"),
+    js_program("errors", "JavaScript: exceptions, finally and error messages"),
+    js_program("dates", "JavaScript: Date"),
+    js_program("collections", "JavaScript: arrays, Map and Set"),
+    js_program("modules", "JavaScript: require, fs, path, util, events and assert"),
+    js_program("misc", "JavaScript: larger programs and console grouping and tables"),
+    ("js -e 'null.x'; echo status $?\n", "\nstatus 1\n", "an uncaught error ends js with status 1"),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -1754,7 +1786,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(15 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(16 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1895,7 +1927,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + JS + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         m.run(ASSEMBLER, passed)

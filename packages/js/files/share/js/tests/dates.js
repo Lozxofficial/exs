@@ -1,0 +1,18 @@
+const d = new Date(Date.UTC(2024, 1, 29, 13, 45, 30, 123));
+console.log(d.toISOString(), d.getTime(), d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCDay(), d.getUTCHours(), d.getUTCMilliseconds());
+console.log(JSON.stringify({ d }), d.toJSON(), new Date(0).toISOString(), new Date(-1).toISOString());
+console.log(new Date('2020-05-17').getTime(), new Date('2020-05-17T10:20:30Z').toISOString(), new Date('2020-05-17T10:20:30.5+02:00').toISOString());
+console.log(Date.parse('2001-01-01T00:00:00.000Z'), isNaN(new Date('garbage')), String(new Date(NaN)), new Date(8.64e15 + 1).getTime());
+const e = new Date(Date.UTC(2000, 0, 31));
+e.setUTCMonth(1);
+console.log(e.toISOString());
+e.setUTCDate(0);
+console.log(e.toISOString());
+e.setUTCHours(25, 61, 61);
+console.log(e.toISOString());
+console.log(new Date(Date.UTC(1969, 11, 31, 23, 59, 59)).toISOString(), new Date(Date.UTC(-1, 0, 1)).toISOString(), new Date(Date.UTC(10000, 0)).toISOString());
+console.log(Date.UTC(99, 0), Date.UTC(2024), typeof Date.now(), Date.now() > 1.7e12);
+console.log([new Date(Date.UTC(2021, 6, 4))], { when: new Date(0) });
+console.log(new Date(Date.UTC(2023, 0, 1)) < new Date(Date.UTC(2023, 0, 2)), new Date(5) - new Date(2), +new Date(7));
+const days = (a, b) => Math.round((b - a) / 864e5);
+console.log(days(new Date('2024-01-01'), new Date('2024-12-25')));

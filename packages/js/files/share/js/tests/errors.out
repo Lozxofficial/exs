@@ -1,0 +1,35 @@
+ReferenceError: undefinedVar is not defined
+TypeError: Cannot read properties of null (reading 'x')
+TypeError: Cannot read properties of undefined (reading 'foo')
+TypeError: 1 is not a function
+TypeError: Assignment to constant variable.
+ReferenceError: Cannot access 'tdz' before initialization
+RangeError: Invalid array length
+RangeError: Invalid count value: -1
+Error: custom
+SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+ReferenceError: Cannot access 'x' before initialization
+TypeError: Cannot convert a Symbol value to a string
+SyntaxError: in ctor
+TypeError: Reduce of empty array with no initial value
+TypeError: Cannot read properties of undefined (reading 'y')
+ReferenceError: BigIntNotHere is not defined
+URIError: URI malformed
+TypeError: Cannot assign to read only property 'a' of object '#<Object>'
+TypeError: Object.defineProperty called on non-object
+TypeError: Promise resolver 1 is not a function
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+inner true [object Error] TypeError: tt
+finally runs
+try
+finally 2
+catch
+f 1
+f 2
+2
+inner finally
+outer caught inner
+second wins 2
+RangeError r [ 'extra' ] RangeError: r
+[ 1, 2 ] true true
+exit event 0

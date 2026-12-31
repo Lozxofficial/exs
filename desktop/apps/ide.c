@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_JS, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -187,6 +187,13 @@ static const struct lang langs[] = {
                   "bool byte sbyte char decimal double float int uint long ulong short ushort object string void "
                   "dynamic Console List Dictionary HashSet Func Action Exception Math StringBuilder",
                   "true false null value", "//", true, false, false, false, false, '#', HEX(0x9B6FE0)},
+    [L_JS] = {"JavaScript", ".js .mjs .cjs",
+              "async await break case catch class const continue debugger default delete do else export extends "
+              "finally for function if import in instanceof let new of return static super switch this throw try "
+              "typeof var void while with yield get set",
+              "Array Object String Number Boolean Symbol Map Set WeakMap Promise Date RegExp Error JSON Math",
+              "true false null undefined NaN Infinity console process require module exports", "//", true, false,
+              false, false, false, 'S', HEX(0xF0DB4F)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -444,7 +451,7 @@ static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
             state = c == '"' ? S_TRIPLE2 : S_TRIPLE1;
             continue;
         }
-        if (c == '"' || (c == '\'' && lang != L_MAKE && lang != L_CONF) || (c == '`' && lang == L_SHELL)) {
+        if (c == '"' || (c == '\'' && lang != L_MAKE && lang != L_CONF) || (c == '`' && (lang == L_SHELL || lang == L_JS))) {
             int end = string_end(s, n, i, !(lang == L_SHELL && c == '\''));
             int kind = T_STRING;
             if (lang == L_JSON) { // a key?
@@ -2356,6 +2363,7 @@ static void run(void) {
         asm_program(rel, prog, sizeof(prog));
         snprintf(cmd, sizeof(cmd), "cc '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
     } else if (d->lang == L_CSHARP) snprintf(cmd, sizeof(cmd), "csc -run '%s'", rel);
+    else if (d->lang == L_JS) snprintf(cmd, sizeof(cmd), "js '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];

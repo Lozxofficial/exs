@@ -1,0 +1,27 @@
+start
+end of script
+tick
+micro 1
+micro 2
+immediate
+timeout 0
+timeout 10
+done b
+done a
+all [ 'A', 'B', 5 ]
+race fast
+[ 'fulfilled', 'rejected', 'fulfilled' ] no
+any ok
+AggregateError [ 1 ]
+caught async throw
+handled plain
+finally
+2
+agen 0
+agen 1
+agen 2
+fa x
+fa y
+thenable!
+resolved later
+interval done 3

@@ -54,7 +54,7 @@ def load_reqs(cert):
 def system_checks(path="tools/qemu_test.py"):
     """Labels of the checks in the boot test, found without running it: the
     third element of each (typed, expected, label[, timeout]) tuple, the
-    label of each java_program(name, label, ...) and every passed.append("...")."""
+    label of each java_program or js_program(name, label, ...) and every passed.append("...")."""
     with open(path) as f:
         src = f.read()
     labels = {}
@@ -70,7 +70,7 @@ def system_checks(path="tools/qemu_test.py"):
                 and isinstance(node.func.value, ast.Name) and node.func.value.id == "passed" and node.args
                 and isinstance(node.args[0], ast.Constant)):
             labels.setdefault(node.args[0].value, f"{path}:{node.lineno}")
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "java_program"
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("java_program", "js_program")
                 and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)):
             labels.setdefault(node.args[1].value, f"{path}:{node.lineno}")
     return labels

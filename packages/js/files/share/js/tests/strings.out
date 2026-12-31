@@ -1,0 +1,25 @@
+HELLO, WORLD hello, world 4 8 true true true
+World llo,  ell [ 'Hello', 'World' ] [
+  'H', 'e', 'l', 'l',
+  'o', ',', ' ', 'W',
+  'o', 'r', 'l', 'd'
+] [ 'a', 'b' ]
+pad| abax x  | ababab 101 Hi 72
+a+b-c a+b+c 012 Smith, John
+[ '2024', '01', '15' ] [ '1', '2', '3' ] null 2
+2025 07 0 (?<year>\d{4})-(?<month>\d{2}) u /(?<year>\d{4})-(?<month>\d{2})/u
+[ '1@1', '22@3', '333@6' ]
+true 2 true 3 false
+[ 'one', 'two', 'three' ] [ 'Camel', 'Case', 'String' ] [ '', 'x', '' ]
+true true true true
+1 [ 'a', 'b', 'c' ] 1 true
+"quote\"and\\slash\n" multi
+line a\nb1 tab	here
+a%20b%26c%2Fd%3F%C3%A9 ✓ http://x.y/a%20b
+c true cba TCM
+Al is 42.5 years and 7 extra { a: 1 }
+[ 1 ] and {"b":2} and %
+[ 'b', undefined, 'b', index: 0, input: 'b', groups: undefined ]
+1 5 x12 STRASSE
+[a]b aacb$c 246
+true true 7

@@ -1,0 +1,24 @@
+const s = 'Hello, World';
+console.log(s.toUpperCase(), s.toLowerCase(), s.indexOf('o'), s.lastIndexOf('o'), s.includes('World'), s.startsWith('Hell'), s.endsWith('ld'));
+console.log(s.slice(-5), s.substring(7, 2), s.substr(1, 3), s.split(', '), s.split(''), 'a,b,,c'.split(',', 2));
+console.log('  pad '.trim() + '|', 'x'.padStart(4, 'ab'), 'x'.padEnd(3) + '|', 'ab'.repeat(3), s.charCodeAt(1), String.fromCharCode(72, 105), s.codePointAt(0));
+console.log('a-b-c'.replace('-', '+'), 'a-b-c'.replaceAll('-', '+'), 'aaa'.replace(/a/g, (m, i) => i), 'John Smith'.replace(/(\w+)\s(\w+)/, '$2, $1'));
+console.log('2024-01-15'.match(/(\d+)-(\d+)-(\d+)/).slice(1), 'a1b2c3'.match(/\d/g), 'none'.match(/x/), 'abc'.search(/c/));
+const re = /(?<year>\d{4})-(?<month>\d{2})/u;
+const m = '2025-07'.match(re);
+console.log(m.groups.year, m.groups.month, m.index, re.source, re.flags, String(re));
+console.log([...'a1b22c333'.matchAll(/\d+/g)].map((x) => x[0] + '@' + x.index));
+const g = /o/g; console.log(g.test('foo'), g.lastIndex, g.test('foo'), g.lastIndex, g.test('foo'));
+console.log('one  two\tthree'.split(/\s+/), 'CamelCaseString'.split(/(?=[A-Z])/), 'x'.split(/(x)/));
+console.log(/^[\w.]+@[\w.]+\.\w+$/.test('me@example.com'), /colou?r/i.test('COLOR'), /a.c/s.test('a\nc'), /^b/m.test('a\nb'));
+console.log('aBc'.localeCompare('abc'), ['b', 'a', 'c'].sort((x, y) => x.localeCompare(y)), 'ß'.length, 'é'.normalize('NFC') === 'é');
+console.log(JSON.stringify('quote"and\\slash\n'), `multi
+line`, String.raw`a\nb${1}`, 'tab\there');
+console.log(encodeURIComponent('a b&c/d?é'), decodeURIComponent('%E2%9C%93'), encodeURI('http://x.y/a b'));
+console.log('abc'.at(-1), 'abc'.charAt(5) === '', [...'abc'].reverse().join(''), 'Title Case Me'.split(' ').map((w) => w[0]).join(''));
+console.log('%s is %d years and %i', 'Al', 42.5, 7.9, 'extra', { a: 1 });
+console.log('%O and %j and %%', [1], { b: 2 });
+console.log(/(a)|(b)/.exec('b'));
+console.log('aaa'.lastIndexOf('a', 1), 'abcabc'.indexOf('c', 3), 'x'.concat(1, 2), 'Straße'.toUpperCase());
+console.log('ab'.replace(/(?<first>a)/, '[$<first>]'), 'abc'.replace(/b/, "$`$'$&$$"), '123'.replace(/\d/g, (d) => d * 2));
+console.log(/\bfoo\b/.test('a foo b'), /(\d+)\s\1/.test('12 12'), /(?<!\$)\d+/.exec('$5 7')[0]);
