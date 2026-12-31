@@ -348,7 +348,7 @@ run = sh run.sh
 
 Without one, Build runs `build.sh` and Run runs `run.sh`, else the file in the
 editor: a shell script with `sh`, a `.class`, `.java` (its compiled class) or
-`.jar` with `java`, and a program as it is. exs has no C compiler yet, so C
+`.jar` with `java`, a `.py` file with `python`, and a program as it is. exs has no C compiler yet, so C
 code is edited here and built elsewhere.
 
 Assembly files (`.s`, `.S`, `.asm`) are highlighted too, and with no build
@@ -518,6 +518,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `csc` | a C# compiler making jars for the JVM (see above) |
 | `sql` | a SQL database kept in a file (see below) |
 | `sable` | a statistical data language: runs programs in the SAS language (see below) |
+| `python` | Python 3: a compiler to bytecode, a VM and a library (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -567,6 +568,34 @@ list|table|csv|line`, `.headers on`, `.open FILE` and `.read FILE` work as in
 as tables.
 
 ![sql at its prompt on the text console](docs/screenshots/sql.png)
+
+### Python: `python`
+
+`python` (the `python` package) is Python 3 written for exs, from scratch in
+C (`python/vm`). A program is compiled to bytecode, which a VM with a garbage
+collector runs; `python --dis app.py` shows that bytecode instead of running it.
+
+```sh
+python app.py arg1 arg2        # run a program
+python                         # the >>> prompt
+python -c 'print(2 ** 100)'    # one line
+python -m mymodule             # run a module found on sys.path
+python < app.py                # a program on standard input
+python --dis app.py            # show the bytecode
+```
+
+The language is Python 3.12's: classes (with properties, `super()`,
+metaclasses and subclasses of `list`, `dict`, `str`, `int` and the other
+built-in types), generators and `yield from`, closures, decorators,
+comprehensions, f-strings, `match`, `with`, exceptions with
+tracebacks and chaining, big integers, and CPython's string, hashing and float
+formatting, so programs print what CPython prints. The library
+(`python/lib`, in Python) has `collections`, `itertools`, `functools`,
+`operator`, `re`, `json`, `random` (same numbers as CPython for the same
+seed), `math`, `os`, `os.path`, `sys`, `time`, `string`, `textwrap`, `io`,
+`contextlib`, `copy`, `bisect`, `heapq`, `dataclasses`, `enum`, `typing`,
+`abc` and `types`. `async`, C extensions, threads and sockets are not there yet. In the
+IDE, Run (F5) on a `.py` file runs it with `python`.
 
 ### Configuration
 
@@ -725,6 +754,7 @@ Tests:
 | `make as-test` | the assembler against GNU `as` on test files and on every C file of exs compiled by clang |
 | `make cc-test` | C and C++ test programs built with a host build of `cc`, against gcc and g++ |
 | `make cs-test` | C# test programs built with a host build of `csc`, on the host JVM and on the JDK |
+| `make python-test` | Python test programs on a host build of `python` against CPython (`UPDATE=1` rewrites their expected output) |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
 | `make win-test` | Windows test programs on a host build of `exwin` |
 | `make sable-test` | the `tests/sable` programs on `sable`, against their expected output |

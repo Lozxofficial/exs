@@ -1,0 +1,29 @@
+Dog('Rex') Rex makes a sound (woof) dog animal 1 8 True (<class '__main__.Dog'>, <class '__main__.Animal'>, <class 'object'>)
+Dog Dog Dog (<class '__main__.Animal'>,) True 5
+Vec(4, 6) Vec(-2, -2) Vec(3, 6) Vec(3, 6) Vec(-1, -2) 5.0 True True True [Vec(1, 2), Vec(3, 4)] 2 2 [1, 2]
+False 13 True {Vec(1, 2)} <003, 004> Vec(3, 4) 1 2
+3 4
+100 212.0
+ValueError too cold
+AttributeError property 'f' of 'Temp' object has no setter
+DBCA ['D', 'B', 'C', 'A', 'object']
+{'h': 1, 'e': 1, 'l': 2, 'o': 1} 4 0 True Counter [('e', 1), ('h', 1), ('l', 2), ('o', 1)]
+[1, 2, 3] 3 3 mine [1, 2, 3, 4] True 6
+bob BOB! bobx 3 True 'bob' 1 Bob
+5 USD 6 10 USD True 5 USD 5 USD     5
+(3, 4) 3 4 2 True True
+['Base', 'Sub'] Meta True
+unset
+40 40
+HELLO
+[('S1', 'one'), ('S2', 'none')]
+enter
+inside
+exit KeyError
+after with
+{'_c': 0} animal x
+TypeError unhashable type: 'Cmp'
+True True
+{'b': 2} False
+<object  None <class 'type'> True 
+Num(6) Num(16) 3

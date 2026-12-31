@@ -17,6 +17,8 @@
 #   make test-usb USB mice and keyboards behind a hub and plugged in while exs runs
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /apps or /bin
 #   make win-test run the Windows test programs (tests/windows) on exwin built for the host
+#   make python-test run the Python test programs (python/tests) on a host
+#                 build of exs's Python and compare with CPython's output
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
 #                 JVM and on the JDK, and compare what they print (programs for
 #                 Java 8 to 25; Java8.java is also compiled for every release)
@@ -211,7 +213,7 @@ TEST_USB_FLAGS := $(if $(X86),-machine q35,i8042=off -device qemu-xhci,id=xhci -
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline as-test cc-test cs-test
+.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test python-test win-test cmdline as-test cc-test cs-test
 .SECONDARY:
 
 # (libc/src/*.S are the PC's; libc/src/aarch64 has ARM's, and the math the x87 does on a PC)
@@ -256,6 +258,12 @@ CSC_ROOT      := $(BUILD)/pkgbin/csc/root
 CSC_OBJS      := $(patsubst %.c,$(BUILD)/%.o,$(wildcard csc/*.c)) $(BUILD)/user/pkg/inflate.o
 CSC_LIB_SRCS  := $(shell find csc/lib -name '*.java')
 CSC_PKG_FILES := $(if $(HAVE_JAVAC),$(CSC_ROOT)/bin/csc $(CSC_ROOT)/lib/csc/System.jar)
+# Python: exs's Python 3 (python/vm compiles .py to bytecode and runs it) and
+# its library (python/lib), for the `python` package
+PY_OBJS        := $(patsubst %.c,$(BUILD)/%.o,$(wildcard python/vm/*.c))
+PY_ROOT        := $(BUILD)/pkgbin/python/root
+PY_LIB_SRCS    := $(shell find python/lib -name '*.py')
+PY_PKG_FILES   := $(PY_ROOT)/bin/python $(patsubst python/lib/%,$(PY_ROOT)/lib/python/%,$(PY_LIB_SRCS))
 # compat: running other systems' programs. exwin (compat/win) loads Windows
 # .exe files, exlinux (compat/linux) Linux programs with their own Linux root.
 COMPAT_ROOT      := $(BUILD)/pkgbin/compat/root
@@ -436,6 +444,7 @@ $(BUILD)/pkgbin/%: $(BUILD)/pkgobj/%.o $(CRT0) $(LIBC)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
 $(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(CC_PKG_FILES) $(CSC_PKG_FILES) $(COMPAT_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
+$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(PY_PKG_FILES) $(COMPAT_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(ESP)/repo $(PACKAGES)
 
 # --- compat: exwin and exlinux, for the compat package ---
@@ -584,6 +593,46 @@ $(HOST_JVM): $(wildcard java/vm/*.c java/vm/*.h) user/pkg/inflate.c
 java-test: $(HOST_JVM) $(JAVA_ROOT)/lib/java/rt.jar
 	python3 tools/java_test.py --jvm $(HOST_JVM) --rt $(JAVA_ROOT)/lib/java/rt.jar --out $(BUILD)/java-test $(if $(UPDATE),--update)
 
+# --- Python: exs's Python 3 (python/vm) and its library (python/lib) ---
+# The `python` package installs bin/python and lib/python/*.py.
+
+$(BUILD)/python/vm/%.o: python/vm/%.c $(wildcard python/vm/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(PY_ROOT)/bin/python: $(PY_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(PY_OBJS) $(LIBC)
+
+$(PY_ROOT)/lib/python/%.py: python/lib/%.py
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+# Python built for the host, for python-test: each python/tests/*.py must print
+# what CPython prints (python/tests/*.out, written by `make python-test UPDATE=1`)
+HOST_PYTHON := $(BUILD)/host/python
+$(HOST_PYTHON): $(wildcard python/vm/*.c python/vm/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g $(WARN) -o $@ $(wildcard python/vm/*.c) -lm -lpthread
+
+python-test: $(HOST_PYTHON)
+	python3 tools/python_test.py --python $(HOST_PYTHON) --lib python/lib --out $(BUILD)/python-test $(if $(UPDATE),--update)
+
+# The Python test programs for the boot test, on the boot disk, with the
+# output CPython gives (python/tests/*.out), its file names made the ones on exs
+PY_TEST_DIR   := $(ESP)/python-tests
+PY_TEST_SRCS  := $(wildcard python/tests/*.py python/tests/*.in)
+PY_TEST_FILES := $(patsubst python/tests/%,$(PY_TEST_DIR)/%,$(PY_TEST_SRCS) $(wildcard python/tests/*.out))
+$(PY_TEST_DIR)/%.py: python/tests/%.py
+	@mkdir -p $(dir $@)
+	cp $< $@
+$(PY_TEST_DIR)/%.in: python/tests/%.in
+	@mkdir -p $(dir $@)
+	cp $< $@
+$(PY_TEST_DIR)/%.out: python/tests/%.out
+	@mkdir -p $(dir $@)
+	sed 's|^  File "\([a-z_]*\.py\)"|  File "/mnt/sata0p1/python-tests/\1"|' $< > $@
+
 # The test programs for the boot test, on the boot disk: compiled into a jar,
 # with their input and the output the JDK gives (java/tests/*.out, written by
 # `make java-test UPDATE=1`)
@@ -728,11 +777,11 @@ WINDOWS_TEST = --windows $(WINDOWS_DIR)
 win-test: $(HOST_EXWIN) $(WINDOWS_TEST_FILES)
 	python3 tools/winbins.py --run $(HOST_EXWIN) --out $(WINDOWS_DIR)
 
-test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
+test: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(PY_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
 	python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(BUILD)/test $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
 
 # (with the e1000e card instead, so both network cards are covered)
-test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
+test-ps2: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(PY_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
 	python3 tools/qemu_test.py --qemu "$(subst model=e1000,model=e1000e,$(TEST_QEMU))" --out $(BUILD)/test-ps2 $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
 
 # The boot test on 64-bit ARM (QEMU virt, AAVMF): one boot running the check
@@ -748,7 +797,7 @@ test-arm:
 # One boot running only the named check groups: make test-only GROUPS=ipc
 # (TEST_KEYS: the keys it holds while exs starts, Ctrl for the text console)
 TEST_KEYS ?= ctrl
-test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
+test-only: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(PY_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
 	python3 tools/qemu_test.py --qemu "$(TEST_QEMU)" --out $(BUILD)/test-only --bins $(BUILD)/pkgbin --only $(GROUPS) --boot-hold "$(TEST_KEYS)" $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
 
 # --- verification (cert/README.md) ---
@@ -774,7 +823,7 @@ verify-unit:
 	python3 tools/test_covtools.py $(VERIFY)/covtools
 	$(MAKE) -f tests/unit/unit.mk OUT=$(VERIFY)/unit
 
-verify-system: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
+verify-system: all $(BUILD)/ovmf_vars.fd $(TEST_DISKS) test-data-disk $(JAVA_TEST_FILES) $(PY_TEST_FILES) $(LINUX_TEST_FILES) $(WINDOWS_TEST_FILES)
 	@mkdir -p $(VERIFY)/system
 	-python3 tools/qemu_test.py --qemu "$(TEST_QEMU) $(TEST_USB_FLAGS)" --out $(VERIFY)/system \
 	    --bins $(BUILD)/pkgbin --results $(VERIFY)/system/results.json $(if $(GROUPS),--only $(GROUPS)) $(if $(filter 1,$(COVERAGE)),--coverage) $(KOTLIN_TEST) $(JAVA_TEST) $(LINUX_TEST) $(WINDOWS_TEST)
@@ -800,7 +849,7 @@ serve: server-repo
 
 # Just the packages, built into $(SERVE_REPO) without starting the server
 # (the Docker image is made from this).
-server-repo: $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES)
+server-repo: $(PKG_BINS) $(JAVA_PKG_FILES) $(PY_PKG_FILES) $(COMPAT_PKG_FILES)
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(SERVE_REPO) --no-index $(PACKAGES)
 
 # The repository server as a Docker image (Dockerfile): the bundled packages

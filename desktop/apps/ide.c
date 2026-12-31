@@ -2357,6 +2357,7 @@ static void run(void) {
         snprintf(cmd, sizeof(cmd), "cc '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
     } else if (d->lang == L_CSHARP) snprintf(cmd, sizeof(cmd), "csc -run '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
+    else if (dot && !strcmp(dot, ".py")) snprintf(cmd, sizeof(cmd), "python '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];
         snprintf(cls, sizeof(cls), "%.*s", (int)(dot - base_name(d->path)), base_name(d->path));

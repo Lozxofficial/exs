@@ -1,0 +1,3 @@
+name: python
+version: 3.12
+description: Python 3: exs's Python compiler and VM with its library (python app.py, python --dis)
