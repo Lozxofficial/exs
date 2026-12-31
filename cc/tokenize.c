@@ -1,5 +1,6 @@
 // Reading source files into tokens.
 #include "cc.h"
+#include <strings.h>
 
 static File *current_file;
 static File **input_files;

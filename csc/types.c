@@ -45,6 +45,8 @@ void types_init(void) {
 Type *class_type(Class *c, Type **args, int nargs) {
     if (!nargs && ty_object && c == ty_object->cls) return ty_object;
     if (!nargs && ty_string && c == ty_string->cls) return ty_string;
+    // library classes are read when first named, so that flags like C_INTERFACE are known
+    if (c->from_lib && !c->loaded) load_members(c);
     Type *t = new_type(c->flags & C_ENUM ? T_ENUM : T_CLASS);
     t->cls = c;
     t->args = args;

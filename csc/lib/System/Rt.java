@@ -352,6 +352,9 @@ public final class Rt {
     public static void Unhandled(Throwable t) {
         Console.Out.Flush();
         java.lang.System.err.println("Unhandled exception. " + ExceptionString(t));
+        for (StackTraceElement e : t.getStackTrace())
+            java.lang.System.err.println("   at " + e.getClassName() + "." + e.getMethodName() + "()" +
+                                         (e.getLineNumber() > 0 ? " in " + e.getFileName() + ":line " + e.getLineNumber() : ""));
         java.lang.System.err.flush();
         java.lang.System.exit(134);
     }

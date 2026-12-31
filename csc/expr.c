@@ -116,6 +116,7 @@ static void num_convert(Type *from, Type *to) {
 }
 
 static bool needs_wrap(Type *from, Type *to) {
+    if (to->kind == T_CLASS) load_members(to->cls);
     return (from->kind == T_ARRAY || is_string(from)) && to->kind == T_CLASS && to->cls != ty_object->cls &&
            (to->cls->flags & C_INTERFACE);
 }
