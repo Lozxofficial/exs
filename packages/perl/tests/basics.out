@@ -1,0 +1,34 @@
+n=10 f=3.5 sum=13.5 prod=35
+div=3.5 int=3 mod=1 neg mod=2
+pow=1024 sqrt=4
+12 HELLO, WORLD hello, world Perl
+repeat: ----------
+substr: Hello world
+index: 7 8
+join: 1,2,3,4,5
+reverse: cba
+sprintf: 03.14|ab   |   cd|ff|10|1.234568e+04| 50%
+4: a b  c
+ord/chr: 65 B
+num compare: 1 -1 -1
+string inc: ab0 Ba aaa
+1e3 = 1000 0x1f = 31 0b101 = 5 0o17 = 15 1_000 = 1000
+big: 9.00719925474099e+15 9007199254740993 0.333333333333333 1e+21 0
+numeric string: 30 3
+chained: 2 6 10 14 18
+one
+two
+other 3
+k=3
+k=0
+j0 j1 j2 
+11 21 31 
+unless ok
+last: 5 3 
+ternary big
+swap 2 1
+default 7
+chop/chomp: line
+lc in interp: abc
+list has 4 items
+last expr

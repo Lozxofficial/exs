@@ -1,0 +1,33 @@
+a=3 1 4 1 5 9 2 6 5 first=0 last=3 count=9 max index=8
+sorted=1 1 2 3 4 5 5 6 9
+rev sorted=9 6 5 5 4 3 2 1 1
+str sorted=apple fig pear
+slice=1 4 1 neg=5
+spliced=4 1 5 rest=3 1 9 2 6 5
+inserted=3 x y 1 9 2 6 5
+exists: yes
+reverse=4 3 2 1
+wantarray list: <4>|<3>|<2>|<1>
+keys: apple,banana,cherry,date
+values: 3,5,7,9
+apple=3;banana=5;cherry=7;date=9;
+exists banana: 0 count: 3
+hash slice: 3 7
+apple=30,cherry=70,date=90
+inverted: 30=apple,70=cherry,90=date
+nested: 3 v 1 2 3
+list: 1 2 3 4 more: auto count 4
+autoviv: b
+code: 42 10 12
+sref: scalar SCALAR ARRAY HASH CODE REF
+aoa: 1,2;3,4
+list assign from ref: 10 20
+count=4
+copy indep: 2
+interp expr: 1 4 9 16
+hash in list: true
+empty: '' 0
+array functions: 1 2
+map hashes: 1,2,3
+exists sub: 0
+a-b-c!

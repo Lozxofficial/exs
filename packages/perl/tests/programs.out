@@ -1,0 +1,28 @@
+the    4
+dog    2
+fox    2
+15 moves: A->B A->C B->C A->B C->A ...
+primes: 2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59 61 67 71 73 79 83 89 97
+{"age":30,"name":"Ann \"A\"","nested":{"ok":1},"none":null,"tags":["x","y"]}
+calc: 6.5 -20
+matrix: 19,22 | 43,50
+The Rain In Spain Stays Mainly In The Plain
+top letters: i n a
+palindromes: level,radar,noon
+name=Ann age=30 city=Paris
+name=Bob age=25 city=Rome
+apple      1.50 x   3 =    4.50
+banana     0.25 x  12 =    3.00
+cherry    10.00 x   1 =   10.00
+total                     17.50
+level 0
+  level 1
+    level 2
+unique: 5 3 1 9 sorted: 9 5 3 1
+1: a e; 2: bb cc; 3: ddd fff
+keys: host exists: 1
+ctx: list scalar
+neg zero(unless) pos 
+ 1  2  3  4  5
+ 2  4  6  8 10
+ 3  6  9 12 15

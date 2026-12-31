@@ -1,0 +1,29 @@
+5 3628800
+list scalar
+last=3 count=3 scalar=3
+changed
+got none got 5
+56107
+10,20,30
+fib(20)=6765
+x=1 y=10 rest=
+x=1 y=2 rest=3 4
+eval: undef err=oops
+die ref: 42
+string eval: 14
+caught: yes
+div zero: yes
+after evals ok
+local global
+2 4 10 33
+fig kiwi pear banana
+Abc Def 
+x x x
+1-2
+4 9
+defined sub: 1
+x=6
+yesno
+IBM
+x1x2
+main main::who from line 96

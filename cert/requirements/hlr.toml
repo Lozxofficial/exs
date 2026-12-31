@@ -642,6 +642,20 @@ kind = "functional"
 tests = ["as assembles a program that runs", "as reads Intel syntax", "as makes ELF object files",
          "as reports errors with their line", "Run (F5) in the IDE assembles an assembly file and runs it"]
 
+[[req]]
+id = "HLR-PKG-PERL-001"
+title = "Perl"
+text = """exs shall provide perl (in a package), which compiles Perl 5 programs to bytecode and runs
+them on its own virtual machine: it shall run a program from a file, from -e, or wrapped in a
+loop over input lines (-n, -p, -l, -a); support scalars, arrays, hashes, references, closures,
+packages with inheritance and operator overloading, regular expressions, eval and die, and the
+List::Util and Data::Dumper modules; and report a program it cannot read as a syntax error."""
+kind = "functional"
+tests = ["perl runs a program given with -e", "perl has hashes, map and sort", "perl matches regular expressions",
+         "perl -lane splits standard input into fields", "perl runs classes with inheritance and overloading",
+         "perl runs Data::Dumper and List::Util", "perl reads files given on standard input",
+         "perl catches die with eval", "perl reports syntax errors"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

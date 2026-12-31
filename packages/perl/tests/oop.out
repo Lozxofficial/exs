@@ -1,0 +1,21 @@
+Rex the dog says Woof
+Tom the cat says Meow (purr)
+unknown the animal says generic
+tricks: sit, roll
+isa: 101
+can: 10
+ref: Dog Cat
+dynamic: Rex Woof
+class var: Kit
+counter: 2 instances: 2
+after scope: 0
+point: (4, 6)
+minus: (4, 3)
+equal: yes
+stringify in join: (0, 0) (9, 9)
+auto:hello(1 2)
+stack: 3 2 2
+UNIVERSAL::isa: 11
+error: ok
+N1 N2 N5 N9
+N9 N5 N2 N1

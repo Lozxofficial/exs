@@ -331,7 +331,7 @@ Mono text.
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
 in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
-Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
+Makefiles, Markdown, JSON, SQL, Perl and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
 
@@ -518,6 +518,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `csc` | a C# compiler making jars for the JVM (see above) |
 | `sql` | a SQL database kept in a file (see below) |
 | `sable` | a statistical data language: runs programs in the SAS language (see below) |
+| `perl` | Perl 5, compiled to bytecode for its own virtual machine (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -567,6 +568,36 @@ list|table|csv|line`, `.headers on`, `.open FILE` and `.read FILE` work as in
 as tables.
 
 ![sql at its prompt on the text console](docs/screenshots/sql.png)
+
+### Perl: `perl`
+
+`perl` (the `perl` package) runs Perl 5 programs. It is written for exs from
+scratch: the program is parsed and compiled to bytecode for a stack machine,
+which then runs it; `perl -D` prints the bytecode. It runs a file, code given
+with `-e`, or a loop over input lines with `-n`, `-p`, `-l`, `-a` and `-F`,
+and `-c` checks the syntax.
+
+```sh
+perl /usr/share/perl/examples/hello.pl           # examples: hello, wordfreq, shapes, dumper
+perl -e 'print "hello\n"'
+perl -lane 'print $F[0]' /etc/passwd          # the first field of each line
+ls | perl -ne 'print if /\.txt$/'
+```
+
+It has scalars, arrays, hashes, references and nested data, closures,
+`local`, string `eval`, `eval`/`die` with objects, packages, classes with
+`@ISA`, `SUPER::`, `AUTOLOAD`, `DESTROY` and `use overload`, Perl's regular
+expressions (captures, named groups, lookaround, `/gimsxe`, `s///`, `tr///`,
+`split`), `sprintf`, `sort`/`map`/`grep`, here-documents, `__DATA__`, files,
+directories, pipes and `system`. Built in are `strict`, `warnings`,
+`constant`, `parent`, `List::Util`, `Scalar::Util`, `POSIX`, `Data::Dumper`,
+`Carp`, `Cwd`, `File::Basename`, `File::Spec`, `File::Path`, `File::Copy`,
+`Getopt::Long`, `Storable` (`dclone`), `Time::HiRes`, `Time::Local`,
+`Term::ANSIColor` and `Text::Wrap`; other modules are loaded from `@INC`
+(`/usr/lib/perl5`, `/lib/perl5`, `.`). Strings are bytes (no Unicode
+character semantics), and formats are not supported. In the IDE, Run (F5) on a
+`.pl` file runs it. `packages/perl/tests/run.sh` compares its output with the
+real perl's on the build machine.
 
 ### Configuration
 
@@ -712,7 +743,7 @@ Tests:
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
 | `make test-arm` | the boot test on 64-bit ARM (see below) |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `perl`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |

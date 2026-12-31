@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_PERL, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -188,6 +188,14 @@ static const struct lang langs[] = {
                   "dynamic Console List Dictionary HashSet Func Action Exception Math StringBuilder",
                   "true false null value", "//", true, false, false, false, false, '#', HEX(0x9B6FE0)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
+    [L_PERL] = {"Perl", ".pl .pm .t",
+                "my our local state sub return if elsif else unless while until for foreach last next redo do eval "
+                "package use no require BEGIN END and or not xor eq ne lt gt le ge cmp x qw q qq m s tr y print say "
+                "printf die warn bless ref defined undef wantarray",
+                "scalar shift unshift push pop splice keys values each delete exists map grep sort reverse join "
+                "split length substr index sprintf open close chomp lc uc",
+                "__PACKAGE__ __FILE__ __LINE__ __DATA__ __END__ STDIN STDOUT STDERR", "#", false, false, false, true,
+                false, 'P', HEX(0x5E8FD8)},
 };
 
 static bool word_in(const char *list, const char *w, int n) {
@@ -1592,6 +1600,7 @@ static bool load_into(struct doc *d, const char *path, char *err, int errlen) {
     if (d->lang == L_TEXT && d->len > 2 && !memcmp(d->s, "#!", 2) && line_end(d, 0) > 2) {
         if (strstr(d->s, "sh") && strstr(d->s, "sh") < d->s + line_end(d, 0)) d->lang = L_SHELL;
         if (strstr(d->s, "python") && strstr(d->s, "python") < d->s + line_end(d, 0)) d->lang = L_PYTHON;
+        if (strstr(d->s, "perl") && strstr(d->s, "perl") < d->s + line_end(d, 0)) d->lang = L_PERL;
     }
     return true;
 }
@@ -2344,6 +2353,7 @@ static void run(void) {
     const char *rel = rel_path(d->path), *dot = strrchr(base_name(d->path), '.');
     struct stat st;
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
+    else if (d->lang == L_PERL) snprintf(cmd, sizeof(cmd), "perl '%s'", rel);
     else if (d->lang == L_SQL) // on a database in memory, unless the script opens one with .open
         snprintf(cmd, sizeof(cmd), "sql -header -table < '%s'", rel);
     else if (d->lang == L_SAS) snprintf(cmd, sizeof(cmd), "sable '%s'", rel); // the sable package
