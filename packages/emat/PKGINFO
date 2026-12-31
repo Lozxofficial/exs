@@ -1,0 +1,4 @@
+name: emat
+version: 1.0
+description: Runs programs in the MATLAB language: emat file.m, or an interactive >> prompt
+depends:
