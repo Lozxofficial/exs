@@ -277,6 +277,8 @@ static Class *class_ref(const char *jname) {
     return c;
 }
 
+static void unsigned_view(Class *c, Method *m);
+
 static Type *sig_class(Sig *g) {
     // after 'L'
     const char *s = g->s;
@@ -314,6 +316,8 @@ static Type *sig_class(Sig *g) {
     if (!strcmp(name, "java/lang/Object")) return ty_object;
     if (!strcmp(name, "java/lang/String")) return ty_string;
     Class *c = class_ref(name);
+    // runtime enums (StringSplitOptions) must be known as enums before use
+    if (!strncmp(name, "System/", 7) && !c->loaded) load_members(c);
     return class_type(c, args.data, args.len);
 }
 
@@ -561,6 +565,7 @@ static void parse_class_file(Class *c, const uint8_t *data, size_t len) {
         me->ret = fix_tvars(sig_type(&g), &c->tparams, c->tbounds, &me->tparams, me->tbounds);
         me->params = ps.data;
         me->nparams = ps.len;
+        unsigned_view(c, me);
         // inner (non-static) class constructors take the outer instance: skip those
         vpush(c->methods, me);
     }
@@ -568,6 +573,23 @@ static void parse_class_file(Class *c, const uint8_t *data, size_t len) {
     if (c->super) c->super = fix_tvars(c->super, &c->tparams, c->tbounds, NULL, NULL);
     for (int i = 0; i < c->ifaces.len; i++)
         c->ifaces.data[i] = fix_tvars(c->ifaces.data[i], &c->tparams, c->tbounds, NULL, NULL);
+}
+
+// System/UInt32 and UInt64 hold uint and ulong values in int and long
+static Type *unsigned_of(Class *c, Type *t) {
+    if (t->kind == T_ARRAY) {
+        Type *e = unsigned_of(c, t->elem);
+        return e == t->elem ? t : array_of(e);
+    }
+    if (!strcmp(c->name, "System/UInt32") && t == ty_int) return ty_uint;
+    if (!strcmp(c->name, "System/UInt64") && t == ty_long) return ty_ulong;
+    return t;
+}
+
+static void unsigned_view(Class *c, Method *m) {
+    if (strncmp(c->name, "System/UInt", 11)) return;
+    for (int i = 0; i < m->nparams; i++) m->params[i] = unsigned_of(c, m->params[i]);
+    if (!strcmp(m->name, "Parse") || !strcmp(m->name, "GetValueOrDefault")) m->ret = unsigned_of(c, m->ret);
 }
 
 void load_members(Class *c) {

@@ -478,12 +478,12 @@ static Node *primary(void) {
     case TK_INT:
         n = new_node(t->is_long ? E_LONG : E_INT);
         n->ival = t->ival;
-        if (t->is_unsigned && !t->is_long && (uint64_t)t->ival > 0x7FFFFFFF) n->kind = E_LONG;
-        if (t->is_unsigned && !t->is_long) n->flag = true; // uint
+        if (t->is_unsigned) n->flag = true; // uint, ulong
         pos++;
         return n;
     case TK_REAL:
         n = new_node(t->is_float ? E_FLOAT : E_REAL);
+        n->flag = t->is_decimal;
         n->dval = t->dval;
         pos++;
         return n;
@@ -762,9 +762,10 @@ static Node *unary(void) {
         return unary();
     }
     if (is("^")) {
-        error_at(T->line, "index-from-end (^) is not supported");
+        Node *n = new_node(E_FROMEND);
         pos++;
-        return unary();
+        n->lhs = unary();
+        return n;
     }
     Node *n = postfix(primary());
     return n;

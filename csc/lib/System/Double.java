@@ -72,4 +72,8 @@ public final class Double {
         if (s.isEmpty() || s.endsWith("d") || s.endsWith("D") || s.endsWith("f") || s.endsWith("F")) throw new NumberFormatException();
         return s;
     }
+
+    // Nullable<double>.GetValueOrDefault on a box
+    public static double GetValueOrDefault(java.lang.Double v) { return v == null ? 0 : v; }
+    public static double GetValueOrDefault(java.lang.Double v, double d) { return v == null ? d : v; }
 }

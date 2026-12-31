@@ -186,6 +186,7 @@ static Type **with_placeholders(Method *m, Type **targs) {
 }
 
 bool lambda_fits(Node *lam, Type *dtype, Type **ret_out);
+static Node *group_lambda(Node *e, int nparams);
 
 static bool is_functional(Type *t) {
     return t->kind == T_CLASS && (is_delegate(t) || sam_method(t->cls));
@@ -261,7 +262,7 @@ static bool bind_candidate(Method *m, Type *recv, Arg *args, int n, Type **expli
                 // lambdas whose parameter types are known give their return types
                 bool progress = false;
                 for (int i = 0; i < n; i++) {
-                    if (!args[i].type || args[i].type->kind != T_LAMBDA) continue;
+                    if (!args[i].type || (args[i].type->kind != T_LAMBDA && args[i].type->kind != T_GROUP)) continue;
                     Type *p = m->params[c->map[i]];
                     if (recv && !m->is_static) p = member_type(recv, m->owner, p);
                     if (!is_functional(p)) continue;
@@ -275,7 +276,8 @@ static bool bind_candidate(Method *m, Type *recv, Arg *args, int n, Type **expli
                     Type *sret = member_type(ps, sm->owner, sm->ret);
                     if (!has_placeholder(sret)) continue;
                     Type *rt = NULL;
-                    if (!lambda_fits(args[i].node, ps, &rt) || !rt) continue;
+                    Node *lamnode = args[i].type->kind == T_GROUP ? group_lambda(args[i].node, sm->nparams) : args[i].node;
+                    if (!lambda_fits(lamnode, ps, &rt) || !rt) continue;
                     // unify the SAM's declared return with rt
                     Type *declared = member_type(p, sm->owner, sm->ret);
                     Type **before = xcalloc(m->tparams.len + 1, sizeof(Type *));
@@ -333,7 +335,10 @@ static bool bind_candidate(Method *m, Type *recv, Arg *args, int n, Type **expli
             continue;
         }
         int k = conversion_cost(a, p, args[i].node);
-        if (k < 0) return false;
+        if (k < 0) {
+            if (getenv("CSC_DEBUG")) fprintf(stderr, "  %s: argument %d: %s to %s\n", m->name, i, type_name(a), type_name(p));
+            return false;
+        }
         cost += k;
     }
     if (expanded) cost += 1;
@@ -1129,12 +1134,36 @@ Type *gen_lambda(Node *e, Type *dtype) {
 
 // A method group (or local function) converted to a delegate: a lambda
 // that calls it.
+// (p0, p1) => group(p0, p1): how a method group becomes a delegate
+static Node *group_lambda(Node *e, int nparams) {
+    Node *lam = xcalloc(1, sizeof(Node));
+    lam->kind = E_LAMBDA;
+    lam->line = e->line;
+    Node *call = xcalloc(1, sizeof(Node));
+    call->kind = E_CALL;
+    call->line = e->line;
+    call->lhs = e;
+    for (int i = 0; i < nparams; i++) {
+        Param *p = xcalloc(1, sizeof(Param));
+        p->name = fmt("$p%d", i);
+        vpush(lam->params, p);
+        Node *a = xcalloc(1, sizeof(Node));
+        a->kind = E_NAME;
+        a->line = e->line;
+        a->name = p->name;
+        vpush(call->args, a);
+    }
+    lam->lhs = call;
+    return lam;
+}
+
 Type *gen_group_to_delegate(Node *e, Type *dtype) {
     Method *sm = sam_of(dtype);
     if (!sm) {
         type_error(e->line, "cannot convert method group to '%s'", type_name(dtype));
         return ty_error;
     }
+    return gen_lambda(group_lambda(e, sm->nparams), dtype);
     Node *lam = xcalloc(1, sizeof(Node));
     lam->kind = E_LAMBDA;
     lam->line = e->line;

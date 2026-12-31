@@ -53,4 +53,8 @@ public final class Int32 {
     public static int GetHashCode(int v) {
         return java.lang.Integer.hashCode(v);
     }
+
+    // Nullable<int>.GetValueOrDefault on a box
+    public static int GetValueOrDefault(Integer v) { return v == null ? 0 : v; }
+    public static int GetValueOrDefault(Integer v, int d) { return v == null ? d : v; }
 }

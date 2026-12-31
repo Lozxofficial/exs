@@ -78,6 +78,15 @@ static void num_convert(Type *from, Type *to) {
     bool fi = !fl && !fd && !ff, ti = !tl && !td && !tf;
     if (fl && tl) return;
     if (fd && td) return;
+    if (f == T_UINT && (tl || tf || td)) {
+        // uint widens without its sign
+        op(I2L);
+        push_long(0xFFFFFFFFLL);
+        op(LAND);
+        if (tf) op(L2F);
+        else if (td) op(L2D);
+        return;
+    }
     if (fi && tl) op(I2L);
     else if (fi && tf) op(I2F);
     else if (fi && td) op(I2D);
@@ -803,6 +812,9 @@ static void classify_member(Node *e, Ref *r) {
         }
         if (member_ref(look, e->name, r, true, false, e->line) ||
             (h && member_ref(t, e->name, r, true, false, e->line))) {
+            // uint.MaxValue is a uint, though the JVM field is an int
+            if (h && is_prim(t) && r->kind == R_FIELD && !strcmp(descriptor(r->field->type), descriptor(t)))
+                r->type = t;
             r->recv = look;
             r->recv_mode = RV_NONE;
             r->static_cls = look->kind == T_CLASS || look->kind == T_ENUM ? look->cls : NULL;
@@ -837,6 +849,19 @@ static void classify_member(Node *e, Ref *r) {
     }
     // Nullable<T> members on boxes
     Type *u = unbox_type(t);
+    if (u && !strcmp(e->name, "GetValueOrDefault")) {
+        MethodVec v = {0};
+        Class *hc = helper_class(u);
+        if (hc) collect_methods(class_type(hc, NULL, 0), e->name, true, false, &v);
+        if (v.len) {
+            r->kind = R_GROUP;
+            r->group = v;
+            r->name = e->name;
+            r->static_cls = hc;
+            r->ext = true;
+            return;
+        }
+    }
     if (u && (!strcmp(e->name, "HasValue") || !strcmp(e->name, "Value"))) {
         r->kind = R_VALUE;
         if (!strcmp(e->name, "HasValue")) {
@@ -959,6 +984,35 @@ static void classify_member(Node *e, Ref *r) {
 static void classify_index(Node *e, Ref *r) {
     r->line = e->line;
     Type *t = gen_expr(e->lhs, NULL);
+    if (e->args.len == 1 && e->args.data[0]->kind == E_FROMEND) {
+        // a[^k] is a[a.Length - k] (Count for collections)
+        Local *tmp = temp_local(t);
+        op(DUP);
+        store_slot(t, tmp->slot);
+        Local *alias = add_local("$fromend", t);
+        alias->slot = tmp->slot;
+        Node *base = xcalloc(1, sizeof(Node));
+        base->kind = E_NAME;
+        base->name = "$fromend";
+        base->line = e->line;
+        Node *len = xcalloc(1, sizeof(Node));
+        len->kind = E_MEMBER;
+        len->line = e->line;
+        len->lhs = base;
+        len->name = t->kind == T_ARRAY || is_string(t) ? "Length" : "Count";
+        Node *idx = xcalloc(1, sizeof(Node));
+        idx->kind = E_BINARY;
+        idx->op = OP_SUB;
+        idx->line = e->line;
+        idx->lhs = len;
+        idx->rhs = e->args.data[0]->lhs;
+        Node *copy = xcalloc(1, sizeof(Node));
+        *copy = *e;
+        copy->args.data = NULL;
+        copy->args.len = copy->args.cap = 0;
+        vpush(copy->args, idx);
+        e = copy;
+    }
     r->recv = t;
     r->recv_mode = RV_STACK;
     r->idx = &e->args;
@@ -1097,7 +1151,7 @@ static Type *lv_load(Ref *r) {
             return r->type;
         }
         get_field(r->field);
-        adapt_load(r->field->type, r->type);
+        if (!(r->field->is_static && (r->field->owner->flags & C_ENUM))) adapt_load(r->field->type, r->type);
         return r->type;
     case R_PROP:
         if (!r->getter) {
@@ -2200,8 +2254,8 @@ static Type *gen_expr_inner(Node *e, Type *expected) {
         }
         push_int(e->ival);
         return e->flag ? ty_uint : ty_int;
-    case E_LONG: push_long(e->ival); return ty_long;
-    case E_REAL: push_double(e->dval); return ty_double;
+    case E_LONG: push_long(e->ival); return e->flag ? ty_ulong : ty_long;
+    case E_REAL: push_double(e->dval); return e->flag ? ty_decimal : ty_double;
     case E_FLOAT: push_float(e->dval); return ty_float;
     case E_CHAR: push_int(e->ival); return ty_char;
     case E_STRING: push_string(e->str, e->len); return ty_string;
@@ -2426,6 +2480,7 @@ static Type *gen_expr_inner(Node *e, Type *expected) {
     case E_OUTVAR: type_error(e->line, "out variable declaration outside an argument list"); return ty_error;
     case E_ARGMOD: return gen_expr(e->lhs, expected);
     case E_DISCARD: type_error(e->line, "'_' is not a value"); return ty_error;
+    case E_FROMEND: type_error(e->line, "'^' is only supported as an index"); return ty_error;
     case E_INITOBJ: type_error(e->line, "unexpected initializer"); return ty_error;
     }
     type_error(e->line, "unsupported expression");

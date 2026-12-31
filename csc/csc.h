@@ -86,7 +86,7 @@ typedef struct {
     int len;
     int64_t ival;
     double dval;
-    bool is_long, is_float, is_unsigned, verbatim;
+    bool is_long, is_float, is_unsigned, is_decimal, verbatim;
     int line;
     int pos; // offset in the source: `>` `>` with nothing between is a shift
 } Token;
@@ -145,6 +145,7 @@ enum {
     E_ARGMOD,  // ref/out wrapper: ival = 1 ref, 2 out
     E_DISCARD, // _
     E_WITH,    // lhs with { init }
+    E_FROMEND, // ^lhs (index from the end)
     // patterns
     P_CONST,   // lhs = constant expression
     P_TYPE,    // type [name]

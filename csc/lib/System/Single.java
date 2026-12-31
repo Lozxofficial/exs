@@ -61,4 +61,8 @@ public final class Single {
 
     public static boolean IsNaN(float v) { return java.lang.Float.isNaN(v); }
     public static boolean IsInfinity(float v) { return java.lang.Float.isInfinite(v); }
+
+    // Nullable<float>.GetValueOrDefault on a box
+    public static float GetValueOrDefault(Float v) { return v == null ? 0 : v; }
+    public static float GetValueOrDefault(Float v, float d) { return v == null ? d : v; }
 }

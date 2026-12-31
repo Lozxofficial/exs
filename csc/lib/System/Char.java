@@ -51,4 +51,8 @@ public final class Char {
     public static boolean Equals(char a, char b) { return a == b; }
     public static int GetHashCode(char c) { return c | (c << 16); }
     public static String ConvertFromUtf32(int cp) { return new String(Character.toChars(cp)); }
+
+    // Nullable<char>.GetValueOrDefault on a box
+    public static char GetValueOrDefault(Character v) { return v == null ? '\0' : v; }
+    public static char GetValueOrDefault(Character v, char d) { return v == null ? d : v; }
 }

@@ -396,7 +396,8 @@ Class *helper_class(Type *t) {
     case T_CHAR: n = "System/Char"; break;
     case T_BYTE: case T_SBYTE: case T_SHORT: case T_USHORT: case T_INT: n = "System/Int32"; break;
     case T_UINT: n = "System/UInt32"; break;
-    case T_LONG: case T_ULONG: n = "System/Int64"; break;
+    case T_LONG: n = "System/Int64"; break;
+    case T_ULONG: n = "System/UInt64"; break;
     case T_FLOAT: n = "System/Single"; break;
     case T_DOUBLE: case T_DECIMAL: n = "System/Double"; break;
     case T_CLASS:

@@ -344,7 +344,8 @@ Token *lex(const char *src, int *ntok) {
                 if (c == 'l') t.is_long = true;
                 else if (c == 'u') t.is_unsigned = true;
                 else if (c == 'f') real = true, t.is_float = true;
-                else if (c == 'd' || c == 'm') real = true;
+                else if (c == 'd') real = true;
+                else if (c == 'm') real = true, t.is_decimal = true;
                 else break;
                 p++;
             }

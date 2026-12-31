@@ -59,4 +59,8 @@ public final class Int64 {
         if (s.startsWith("+")) s = s.substring(1);
         return s.replace(",", "");
     }
+
+    // Nullable<long>.GetValueOrDefault on a box
+    public static long GetValueOrDefault(Long v) { return v == null ? 0 : v; }
+    public static long GetValueOrDefault(Long v, long d) { return v == null ? d : v; }
 }

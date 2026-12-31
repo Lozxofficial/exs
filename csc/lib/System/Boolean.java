@@ -28,4 +28,8 @@ public final class Boolean {
     public static int CompareTo(boolean a, boolean b) { return a == b ? 0 : a ? 1 : -1; }
     public static boolean Equals(boolean a, boolean b) { return a == b; }
     public static int GetHashCode(boolean b) { return b ? 1 : 0; }
+
+    // Nullable<boolean>.GetValueOrDefault on a box
+    public static boolean GetValueOrDefault(java.lang.Boolean v) { return v == null ? false : v; }
+    public static boolean GetValueOrDefault(java.lang.Boolean v, boolean d) { return v == null ? d : v; }
 }
