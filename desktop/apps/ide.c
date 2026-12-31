@@ -2331,6 +2331,7 @@ static void build(void) {
         start_job("build", cmd);
     } else if (d && d->lang == L_CSHARP) { // the csc package: a jar next to it
         snprintf(cmd, sizeof(cmd), "csc '%s'", rel_path(d->path));
+        start_job("build", cmd);
     } else if (d && d->lang == L_RUST) {
         // a Rust file on its own: rustc makes the program next to it
         const char *rel = rel_path(d->path);
