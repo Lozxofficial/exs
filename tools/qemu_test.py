@@ -1950,7 +1950,8 @@ def main():
             kotlin_desktop(m, args.out, passed)
         if args.java:
             m.run(JAVA, passed)
-        m.run(CSHARP + PYTHON, passed)
+            m.run(CSHARP, passed)
+        m.run(PYTHON, passed)
         m.qmp.type("pkg list -a")  # leave a listing on screen for the screenshot
         m.qmp.type("\n")
         time.sleep(2)
