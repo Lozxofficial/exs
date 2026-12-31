@@ -1,0 +1,139 @@
+// <algorithm> for exs c++ (iterators are pointers or classes with * ++ != and -).
+#pragma once
+#include <utility>
+
+namespace std {
+template <class T> const T &min(const T &a, const T &b) { return b < a ? b : a; }
+template <class T> const T &max(const T &a, const T &b) { return a < b ? b : a; }
+template <class T> T abs_diff(T a, T b) { return a < b ? b - a : a - b; }
+
+template <class It, class Cmp> void __insertion_sort(It first, It last, Cmp cmp) {
+    if (first == last) return;
+    for (It i = first + 1; i != last; ++i)
+        for (It j = i; j != first && cmp(*j, *(j - 1)); --j) swap(*j, *(j - 1));
+}
+
+template <class It, class Cmp> void __sort(It first, It last, Cmp cmp) {
+    while (last - first > 16) {
+        It mid = first + (last - first) / 2;
+        // median of three to the front
+        if (cmp(*mid, *first)) swap(*mid, *first);
+        if (cmp(*(last - 1), *first)) swap(*(last - 1), *first);
+        if (cmp(*(last - 1), *mid)) swap(*(last - 1), *mid);
+        swap(*first, *mid);
+        It i = first + 1, j = last - 1;
+        for (;;) {
+            while (i <= j && cmp(*i, *first)) ++i;
+            while (i <= j && cmp(*first, *j)) --j;
+            if (i >= j) break;
+            swap(*i, *j);
+            ++i;
+            --j;
+        }
+        swap(*first, *j);
+        if (j - first < last - j) {
+            __sort(first, j, cmp);
+            first = j + 1;
+        } else {
+            __sort(j + 1, last, cmp);
+            last = j;
+        }
+    }
+    __insertion_sort(first, last, cmp);
+}
+
+struct __less {
+    template <class T> bool operator()(const T &a, const T &b) const { return a < b; }
+};
+
+template <class It> void sort(It first, It last) { __sort(first, last, __less()); }
+template <class It, class Cmp> void sort(It first, It last, Cmp cmp) { __sort(first, last, cmp); }
+template <class It> void stable_sort(It first, It last) { __insertion_sort(first, last, __less()); }
+template <class It, class Cmp> void stable_sort(It first, It last, Cmp cmp) { __insertion_sort(first, last, cmp); }
+
+template <class It> void reverse(It first, It last) {
+    while (first != last && first != --last) {
+        swap(*first, *last);
+        ++first;
+    }
+}
+template <class It, class T> It find(It first, It last, const T &v) {
+    for (; first != last; ++first)
+        if (*first == v) return first;
+    return last;
+}
+template <class It, class P> It find_if(It first, It last, P p) {
+    for (; first != last; ++first)
+        if (p(*first)) return first;
+    return last;
+}
+template <class It, class T> long count(It first, It last, const T &v) {
+    long n = 0;
+    for (; first != last; ++first)
+        if (*first == v) n++;
+    return n;
+}
+template <class It, class P> long count_if(It first, It last, P p) {
+    long n = 0;
+    for (; first != last; ++first)
+        if (p(*first)) n++;
+    return n;
+}
+template <class It, class P> bool all_of(It first, It last, P p) {
+    for (; first != last; ++first)
+        if (!p(*first)) return false;
+    return true;
+}
+template <class It, class P> bool any_of(It first, It last, P p) {
+    for (; first != last; ++first)
+        if (p(*first)) return true;
+    return false;
+}
+template <class It, class P> bool none_of(It first, It last, P p) { return !any_of(first, last, p); }
+template <class It, class F> F for_each(It first, It last, F f) {
+    for (; first != last; ++first) f(*first);
+    return f;
+}
+template <class It, class T> void fill(It first, It last, const T &v) {
+    for (; first != last; ++first) *first = v;
+}
+template <class It> It min_element(It first, It last) {
+    It best = first;
+    for (; first != last; ++first)
+        if (*first < *best) best = first;
+    return best;
+}
+template <class It> It max_element(It first, It last) {
+    It best = first;
+    for (; first != last; ++first)
+        if (*best < *first) best = first;
+    return best;
+}
+template <class It> It unique(It first, It last) {
+    if (first == last) return last;
+    It out = first;
+    for (It i = first + 1; i != last; ++i)
+        if (!(*i == *out)) *++out = *i;
+    return ++out;
+}
+template <class It, class T> It lower_bound(It first, It last, const T &v) {
+    while (first < last) {
+        It mid = first + (last - first) / 2;
+        if (*mid < v) first = mid + 1;
+        else last = mid;
+    }
+    return first;
+}
+template <class It, class T> bool binary_search(It first, It last, const T &v) {
+    It i = lower_bound(first, last, v);
+    return i != last && !(v < *i);
+}
+template <class In, class Out> Out copy(In first, In last, Out out) {
+    for (; first != last; ++first, ++out) *out = *first;
+    return out;
+}
+template <class In, class Out, class F> Out transform(In first, In last, Out out, F f) {
+    for (; first != last; ++first, ++out) *out = f(*first);
+    return out;
+}
+}
