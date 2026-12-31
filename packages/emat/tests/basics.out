@@ -1,0 +1,63 @@
+x = 5
+y =
+   1   2   3
+   4   5   6
+
+   1   4
+   2   5
+   3   6
+hello world 42
+b =
+    1    4    9   16   25
+
+c =
+  1x3 cell array
+    {[1]}        {'two'}      {[3 4]}
+
+st =
+  struct with fields:
+    name: 'Ada'
+     age: 36
+
+ans = 10
+odd 1
+even
+odd 3
+k = 3
+matched
+bad 7
+my:id
+v =
+   10   20   30   40
+
+m = 9
+idx = 2
+A =
+   16    2    3   13
+    5   11   10    8
+    9    7    6   12
+    4   14   15    1
+
+ans =
+   34   34   34   34
+
+ans =
+    0.6000   -0.2000
+   -0.2000    0.4000
+
+x =
+   1.3333
+   1.6667
+
+ans = '3.1416'
+ans = ' 1.50| 2.25|'
+ans = '[1 2;3 4]'
+ans =
+  1x3 cell array
+    {'a'}        {'b'}        {'c'}
+
+ans = 'ABC'
+ans = "Hi 3"
+ans = 1
+ans = 3.1416
+ans = 3.14159265358979
