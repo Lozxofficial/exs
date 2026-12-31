@@ -414,7 +414,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(15 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(16 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -445,6 +445,21 @@ PACKAGES = [
     ("pkg remove fortune-data\n", "needed by fortune", "pkg refuses to break dependencies"),
     ("pkg -y remove fortune; pkg autoremove\n", "removing fortune-data 1.0... done", "pkg autoremove"),
     ("ls /usr/bin\n", "hexdump", None),
+]
+
+# emat (a package): programs in the MATLAB language. The examples it installs
+# use scripts, functions from other files, cell arrays, errors and A\b. The
+# install waits for its own marker: keys typed while pkg runs are lost.
+EMAT_EX = "/usr/share/emat/examples"
+EMAT = [
+    ("pkg -y install emat > /dev/null; echo emat-installed\n", "\nemat-installed\n", None),
+    ("emat -e 'm = magic(3); disp(sum(m))'\n", "15   15   15", "emat runs MATLAB-language code"),
+    (f"emat {EMAT_EX}/hello.m\n", "Every row, column and diagonal adds up to 34.", "emat runs a script file"),
+    (f"emat {EMAT_EX}/stats.m\n", "The longest word is \"kernel\" (6 letters).\nCaught: describe needs",
+     "emat calls functions in other files and catches errors"),
+    (f"emat {EMAT_EX}/solve.m\n", "Best line: y = 1.990*x + 0.050", "emat solves linear systems"),
+    ("echo 'y = 6 * 7' | emat\n", "y = 42", "emat reads statements from its input"),
+    ("emat -e 'x = [1 2 3]; x(5)'\n", "Error: Index exceeds the number of array elements", "emat reports errors"),
 ]
 
 # stress (a package): every test runs briefly and passes; the write test
@@ -1791,7 +1806,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(16 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(17 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1934,7 +1949,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + EMAT + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         m.run(ASSEMBLER, passed)
