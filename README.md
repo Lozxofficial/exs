@@ -331,7 +331,7 @@ Mono text.
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
 in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
-Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
+Makefiles, Markdown, JSON, SQL, PowerShell and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
 
@@ -518,6 +518,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `csc` | a C# compiler making jars for the JVM (see above) |
 | `sql` | a SQL database kept in a file (see below) |
 | `sable` | a statistical data language: runs programs in the SAS language (see below) |
+| `pwsh` | PowerShell 7: scripts, the object pipeline and about 90 cmdlets (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -567,6 +568,56 @@ list|table|csv|line`, `.headers on`, `.open FILE` and `.read FILE` work as in
 as tables.
 
 ![sql at its prompt on the text console](docs/screenshots/sql.png)
+
+### PowerShell: `pwsh`
+
+`pwsh` (the `pwsh` package) runs PowerShell scripts on exs. It was written
+for exs from scratch in C and follows PowerShell 7.4: objects, not text, go
+down a pipeline, and the console shows them as tables and lists the way
+PowerShell does.
+
+```powershell
+pwsh                                          # the PS /path> prompt, with history and Tab
+pwsh script.ps1 -Name value                   # run a script with parameters
+pwsh -c 'Get-ChildItem /bin | Sort-Object Length -Descending | Select-Object -First 5 Name, Length'
+pwsh -c 'Get-Process | Where-Object WorkingSet -gt 1mb | Format-Table Id, ProcessName'
+pwsh /usr/share/pwsh/examples/demo.ps1        # a tour: classes, JSON, native programs
+```
+
+The language: variables and scopes, strings with `$(...)` and here-strings,
+arrays, hashtables (`[ordered]` too), script blocks, `if`/`switch` (with
+`-regex`/`-wildcard`)/`for`/`foreach`/`while`/`do`, functions and filters
+with `param()` blocks, `[CmdletBinding()]`, `[Parameter()]` (mandatory,
+pipeline input, by property name), validation, splatting, `begin`/`process`/
+`end`, `try`/`catch`/`finally` and `throw`, classes with inheritance and
+static members, enums, `-f` formatting, .NET-style regular expressions, the
+`?:`, `??` and `??=` operators, casts, and members of strings, arrays,
+dates and common .NET types (`[math]`, `[IO.File]`, `[Convert]`, `[regex]`,
+`[datetime]`, `[guid]`, `StringBuilder`, `List[T]`...).
+
+The cmdlets: `Get-ChildItem`, `Get-Item`, `Get-Content`, `Set-Content`,
+`Add-Content`, `New-Item`, `Copy-Item`, `Move-Item`, `Rename-Item`,
+`Remove-Item`, `Test-Path`, `Join-Path`, `Split-Path`, `Resolve-Path`,
+`Set-Location`/`Push-Location`/`Pop-Location`, `Where-Object`,
+`ForEach-Object`, `Select-Object`, `Sort-Object`, `Group-Object`,
+`Measure-Object`, `Compare-Object`, `Select-String`, `Get-Member`,
+`Format-Table`/`-List`/`-Wide`, `Out-String`/`-File`/`-Null`/`-Host`,
+`ConvertTo-`/`ConvertFrom-Json`, `-Csv`, `Export-`/`Import-Csv`,
+`Tee-Object`, `Join-String`, `New-Object`, `Add-Member`, `Get-Date`,
+`New-TimeSpan`, `Get-Random`, `Start-Sleep`, `Measure-Command`,
+`Get-Process`, `Stop-Process`, `Start-Process`, `Invoke-Expression`,
+`Invoke-Command`, `Read-Host`, `Write-Host`/`-Output`/`-Error`/`-Warning`/
+`-Verbose`, `Get-Command`, `Get-Help`, the alias and variable cmdlets, and
+providers for `env:`, `variable:`, `function:` and `alias:`. Native programs
+run in pipelines too: their lines become strings, and `$LASTEXITCODE` holds
+their exit status. Errors look like PowerShell's (with the line and a
+`~~~` marker), `$ErrorActionPreference` and `-ErrorAction` work, and
+`$PROFILE` runs at the prompt. Not there: modules, remoting, jobs and
+runspaces, and the rest of .NET.
+
+On the host, `gcc -O2 packages/pwsh/src/pwsh.c -lm` builds the same
+interpreter for comparing with Microsoft's `pwsh`. In the IDE, Run (F5) on a
+`.ps1` file runs it with `pwsh`.
 
 ### Configuration
 

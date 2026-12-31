@@ -642,6 +642,22 @@ kind = "functional"
 tests = ["as assembles a program that runs", "as reads Intel syntax", "as makes ELF object files",
          "as reports errors with their line", "Run (F5) in the IDE assembles an assembly file and runs it"]
 
+[[req]]
+id = "HLR-PWSH-001"
+title = "PowerShell"
+text = """exs shall provide pwsh (in a package), a PowerShell interpreter: it shall pass objects (not
+text) down pipelines of cmdlets and script blocks, show them as tables and lists, run scripts with
+parameters, classes and error handling, list files and processes as objects, run native programs
+inside pipelines, convert objects to JSON, and read commands from its arguments, a file or
+standard input."""
+kind = "functional"
+tests = ["pwsh passes objects down a pipeline of cmdlets and script blocks",
+         "pwsh sorts objects and shows them as a table", "pwsh lists files as objects",
+         "pwsh runs a script with classes, parameters and formatting", "pwsh lists processes as objects",
+         "pwsh runs native programs and pipes their output", "pwsh converts objects to JSON",
+         "pwsh catches cmdlet errors", "pwsh reads commands from standard input"]
+
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]
