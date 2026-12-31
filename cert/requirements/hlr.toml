@@ -1242,3 +1242,19 @@ errors with the file and line. The IDE shall build and run a C# file opened on i
 kind = "functional"
 tests = ["csc compiles a C# program and runs it", "the jar csc makes runs on its own with java -jar",
          "csc reports type errors with their line"]
+# --- web pages: CSS ----------------------------------------------------------
+
+[[req]]
+id = "HLR-WEB-CSS-001"
+title = "Styling web pages with CSS"
+text = """Programs that show HTML pages shall style them with CSS: a built-in user-agent style
+sheet with the usual HTML defaults, the page's style sheets, style attributes and
+presentational attributes (bgcolor, align, width ...), applied with CSS selectors, the
+cascade (origin, !important, specificity, order) and inheritance, @media queries against
+the window size, custom properties (var()) and ::before / ::after content. Lengths shall
+be given to layout in pixels (em, rem, pt, vw, calc() ...) with percentages kept for the
+containing block. Bad CSS shall be skipped the way browsers skip it, never failing the page."""
+kind = "functional"
+tests = []
+verification = ["make verify-unit"]
+note = "Verified through its low-level requirements (LLR-UI-CSS-*) by the host unit tests; the HTML viewer adds the system checks."

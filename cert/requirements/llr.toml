@@ -825,3 +825,115 @@ text = """acpi_device_adr shall give the _ADR integer declared directly in the D
 name, and acpi_device_mmio the non-zero base of the first Memory32Fixed descriptor directly
 in it; both shall return false when there is none."""
 code = ["kernel/arch/acpi_i2c.c:acpi_device_adr", "kernel/arch/acpi_i2c.c:acpi_device_mmio"]
+
+# --- UI library: the CSS engine (ui/src/css.c) -------------------------------
+
+[[req]]
+id = "LLR-UI-CSS-001"
+parents = ["HLR-WEB-CSS-001"]
+text = """css_add_sheet_text shall read a style sheet into rules, skipping comments, HTML comment
+markers, @import/@charset statements and @font-face/@keyframes/@page blocks; a rule whose
+selector list has a selector it can't read, a declaration it can't read and an unknown
+property shall be skipped without affecting the rest, an unterminated string shall end at
+the end of its line, and no input shall make it read outside the text. css_new shall
+refuse a css_dom without its required callbacks."""
+code = ["ui/src/css.c:css_add_sheet_text", "ui/src/css.c:add_sheet", "ui/src/css.c:parse_rules",
+        "ui/src/css.c:strip_comments", "ui/src/css.c:find_at_depth", "ui/src/css.c:parse_decls",
+        "ui/src/css.c:css_new", "ui/src/css.c:css_free"]
+
+[[req]]
+id = "LLR-UI-CSS-002"
+parents = ["HLR-WEB-CSS-001"]
+text = """Selectors shall match by type, universal, class, id, attribute ([a], =, ~=, |=, ^=, $=, *=,
+with the i flag), the descendant, child, next-sibling and subsequent-sibling combinators, and
+the pseudo-classes :first-child, :last-child, :only-child, :nth-child(), :nth-last-child(),
+the -of-type forms, :empty, :root, :not(), :is(), :where(), :link, :visited, :hover, :active,
+:focus and :checked (from the css_dom state callback), :disabled, :enabled, :required,
+:optional and :lang(); an unknown pseudo-class shall never match."""
+code = ["ui/src/css.c:parse_selector_list", "ui/src/css.c:parse_complex", "ui/src/css.c:parse_nth",
+        "ui/src/css.c:match_complex", "ui/src/css.c:match_compound", "ui/src/css.c:attr_match",
+        "ui/src/css.c:has_class", "ui/src/css.c:sibling_index", "ui/src/css.c:nth_match"]
+
+[[req]]
+id = "LLR-UI-CSS-003"
+parents = ["HLR-WEB-CSS-001"]
+text = """css_compute shall apply the declarations that match an element in cascade order, lowest
+first: user agent, presentational attributes, author sheets, the style attribute, author
+!important, style attribute !important, user agent !important; within one level by
+specificity (ids, then classes/attributes/pseudo-classes, then types), then source order."""
+code = ["ui/src/css.c:collect", "ui/src/css.c:add_decls", "ui/src/css.c:cmp_match", "ui/src/css.c:compute",
+        "ui/src/css.c:css_compute"]
+
+[[req]]
+id = "LLR-UI-CSS-004"
+parents = ["HLR-WEB-CSS-001"]
+text = """Inherited properties (color, font, line-height, text-align, white-space, visibility, list-style,
+custom properties ...) shall take the parent's value unless set, the others their initial
+value; inherit, initial and unset shall work on every property; currentColor shall be the
+element's color; borders with style none shall be 0 wide; floated and absolutely positioned
+elements and the root shall be made block-level; text decorations shall reach in-flow
+descendants but not inline blocks, floats or positioned boxes. css_inherit shall give an
+anonymous box's style."""
+code = ["ui/src/css.c:css_inherit", "ui/src/css.c:initial_style", "ui/src/css.c:copy_field",
+        "ui/src/css.c:apply_global", "ui/src/css.c:blockify"]
+
+[[req]]
+id = "LLR-UI-CSS-005"
+parents = ["HLR-WEB-CSS-001"]
+text = """Lengths shall be given in pixels for px, em (the parent's font size for font-size), rem, ex,
+ch, pt, pc, in, cm, mm, Q, vw, vh, vmin and vmax, and for calc(), min(), max() and clamp();
+a percentage shall be kept apart (px + pct) except in font-size and line-height; a negative
+value shall be refused where CSS forbids it and a unitless non-zero number refused as a
+length. The shorthands margin, padding, inset, border (and its sides, widths, styles and
+colours), background, font, list-style, flex, flex-flow, gap and text-decoration shall set
+their longhands. css_resolve shall give a length's pixels against a reference."""
+code = ["ui/src/css.c:parse_len", "ui/src/css.c:parse_dimension", "ui/src/css.c:calc_expr",
+        "ui/src/css.c:calc_term", "ui/src/css.c:calc_factor", "ui/src/css.c:parse_number",
+        "ui/src/css.c:css_resolve", "ui/src/css.c:apply_decl", "ui/src/css.c:apply_longhand",
+        "ui/src/css.c:set_sides", "ui/src/css.c:apply_border_side", "ui/src/css.c:apply_font",
+        "ui/src/css.c:apply_background", "ui/src/css.c:apply_flex", "ui/src/css.c:apply_list_style",
+        "ui/src/css.c:font_size_value", "ui/src/css.c:line_height_value", "ui/src/css.c:family_kind"]
+
+[[req]]
+id = "LLR-UI-CSS-006"
+parents = ["HLR-WEB-CSS-001"]
+text = """css_parse_color shall read #rgb, #rgba, #rrggbb, #rrggbbaa, rgb()/rgba() and hsl()/hsla() with
+commas or spaces, percentages and a / alpha, the 148 CSS named colours, the system colours and
+transparent, giving 0xAARRGGBB, and fail on anything else."""
+code = ["ui/src/css.c:css_parse_color", "ui/src/css.c:color_n", "ui/src/css.c:hue_to_rgb"]
+
+[[req]]
+id = "LLR-UI-CSS-007"
+parents = ["HLR-WEB-CSS-001"]
+text = """The engine shall hold a user-agent style sheet with the HTML defaults (block and hidden
+elements, heading sizes and margins, lists, tables, links, pre, form controls), and turn
+bgcolor, background, text, font color/face/size, align, valign, width, height, border,
+cellspacing, cellpadding and nowrap into declarations below the author's."""
+code = ["ui/src/css.c:hints", "ui/src/css.c:hint"]
+
+[[req]]
+id = "LLR-UI-CSS-008"
+parents = ["HLR-WEB-CSS-001"]
+text = """Rules inside @media shall apply only while the query list holds for a screen of the
+viewport size (all/screen/print types, not and only, min-/max-width and -height, orientation,
+prefers-color-scheme: light); css_set_viewport shall evaluate them again. @supports, @layer and
+@container blocks shall apply."""
+code = ["ui/src/css.c:media_eval", "ui/src/css.c:media_feature", "ui/src/css.c:add_media",
+        "ui/src/css.c:css_set_viewport"]
+
+[[req]]
+id = "LLR-UI-CSS-009"
+parents = ["HLR-WEB-CSS-001"]
+text = """Custom properties (--name) shall be inherited and var(--name, fallback) replaced in any
+value, the fallback used when the property is missing; a value with a missing property and
+no fallback shall be ignored. css_clear_computed shall free what computed styles hold."""
+code = ["ui/src/css.c:subst_vars", "ui/src/css.c:subst_into", "ui/src/css.c:find_var",
+        "ui/src/css.c:css_clear_computed"]
+
+[[req]]
+id = "LLR-UI-CSS-010"
+parents = ["HLR-WEB-CSS-001"]
+text = """css_compute_pseudo shall give the ::before or ::after box of an element when a rule gives it
+content other than none or normal, with strings, attr() and quotes joined into its text;
+css_compute shall leave content NULL."""
+code = ["ui/src/css.c:css_compute_pseudo", "ui/src/css.c:content_value"]

@@ -432,6 +432,18 @@ csc -run Hello.cs -- exs      # compile and run, passing arguments
 Not there yet: tuples, `async`/`await`, `dynamic`, unsafe code, and
 attributes beyond being parsed. Examples are in `/usr/share/csc/examples`.
 
+### CSS for web pages
+
+The UI library has a CSS engine (`ui/include/exs_css.h`, `ui/src/css.c`) that
+programs showing HTML use to style pages. It reads the page's style sheets and
+`style` attributes over a built-in default sheet, and matches selectors
+(classes, ids, attributes, combinators, `:nth-child()`, `:not()`, `:is()`,
+`:hover` ...) with the full cascade and inheritance. It also handles `@media`
+queries, `var()` custom properties, `calc()`, `min()`, `max()` and `clamp()`,
+`::before` and `::after`, colours in every CSS syntax, and old presentational
+attributes such as `bgcolor` and `align`. Broken CSS is skipped the way
+browsers skip it. `make verify-unit` tests it on the host.
+
 ## Packages
 
 ### pkg

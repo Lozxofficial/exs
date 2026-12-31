@@ -25,8 +25,9 @@ LIBC_UNITS := libc/src/string.c libc/src/stdlib.c libc/src/printf.c libc/src/sca
 PKG_UNITS  := user/pkg/sha256.c user/pkg/inflate.c user/pkg/tar.c user/pkg/deflate.c user/pkg/pack.c
 KERN_UNITS := kernel/lib/lib.c kernel/net/netconf.c kernel/arch/acpi_s5.c kernel/arch/acpi_i2c.c
 DESK_UNITS := desktop/exsd/layout.c desktop/exsd/launcher.c desktop/exsd/settings.c desktop/exsd/image.c
+UI_UNITS   := ui/src/css.c
 
-EXS_OBJS  := $(patsubst %.c,$(OUT)/obj/%.o,$(LIBC_UNITS) $(PKG_UNITS) $(DESK_UNITS))
+EXS_OBJS  := $(patsubst %.c,$(OUT)/obj/%.o,$(LIBC_UNITS) $(PKG_UNITS) $(DESK_UNITS) $(UI_UNITS))
 KERN_OBJS := $(patsubst %.c,$(OUT)/obj/%.o,$(KERN_UNITS))
 TESTS     := $(wildcard tests/unit/test_*.c)
 TEST_OBJS := $(patsubst %.c,$(OUT)/obj/%.o,$(TESTS) tests/unit/check.c tests/unit/stubs.c tests/unit/covdump.c) \
@@ -47,6 +48,10 @@ $(OUT)/obj/user/pkg/%.o: user/pkg/%.c
 $(OUT)/obj/desktop/%.o: desktop/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(LIBC_UT) -I ui/include -I ui/fonts -c $< -o $@
+
+$(OUT)/obj/ui/%.o: ui/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBC_UT) -I ui/include -c $< -o $@
 
 $(OUT)/obj/kernel/%.o: kernel/%.c
 	@mkdir -p $(dir $@)
