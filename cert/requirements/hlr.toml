@@ -642,6 +642,20 @@ kind = "functional"
 tests = ["as assembles a program that runs", "as reads Intel syntax", "as makes ELF object files",
          "as reports errors with their line", "Run (F5) in the IDE assembles an assembly file and runs it"]
 
+[[req]]
+id = "HLR-CMD-014"
+title = "GraphQL"
+text = """exs shall provide graphql (in a package), which checks a schema written in the GraphQL schema
+language and runs GraphQL queries against JSON data: it shall validate a query against the schema
+and report every error with its location, accept variables, fragments and inline fragments,
+resolve interface and union types, filter and join lists of data, answer introspection queries,
+read a query from its arguments, a file or standard input, and report a syntax error."""
+kind = "functional"
+tests = ["graphql checks a schema", "graphql runs a query file with fragments and variables",
+         "graphql joins lists with @from", "graphql filters lists by arguments", "graphql resolves interface types",
+         "graphql answers introspection", "graphql reads a query from standard input", "graphql validates queries",
+         "graphql checks variables", "graphql reports syntax errors"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

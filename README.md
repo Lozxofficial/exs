@@ -331,7 +331,7 @@ Mono text.
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
 in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
-Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
+Makefiles, Markdown, JSON, SQL, GraphQL and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
 
@@ -518,6 +518,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `csc` | a C# compiler making jars for the JVM (see above) |
 | `sql` | a SQL database kept in a file (see below) |
 | `sable` | a statistical data language: runs programs in the SAS language (see below) |
+| `graphql` | GraphQL queries against JSON data, checked against a schema (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -567,6 +568,40 @@ list|table|csv|line`, `.headers on`, `.open FILE` and `.read FILE` work as in
 as tables.
 
 ![sql at its prompt on the text console](docs/screenshots/sql.png)
+
+### GraphQL: `graphql`
+
+`graphql` (the `graphql` package) checks a schema written in the GraphQL
+schema language and runs queries against data kept as JSON, answering as a
+GraphQL server does: `{"data": ...}`, with `"errors"` (each with its line,
+column and path) when something is wrong.
+
+```sh
+cd /usr/share/graphql/blog                    # an example: schema.graphql, data.json, query.graphql
+graphql -f query.graphql                      # schema.graphql and data.json beside it are found
+graphql '{ user(id: 2) { name posts { title } } }'
+graphql -v '{"n": 3}' -f query.graphql        # variables, as JSON
+graphql -s api.graphql -d shop.json -o Orders -f ops.graphql
+graphql -s api.graphql --check                # check a schema; -p prints it back
+```
+
+Queries are checked with the validation rules of the specification before
+they run (unknown fields and types, arguments and their value types,
+fragments and their cycles, variables and where they are used, directives,
+fields that can't be merged), with "Did you mean" suggestions. Running them
+covers variables, fragments, `@skip`/`@include`, interfaces and unions,
+non-null errors that null out the nearest nullable field, and introspection
+(`__schema`, `__type`, `__typename`). Messages match the reference
+implementation, graphql-js.
+
+The data file is the root value. A field reads the property of its name; a
+list field with arguments keeps the items whose properties match them
+(`first`, `last` and `offset` count), and a field of one item takes the
+first match, so `user(id: 2)` reads from a `users` list given
+`@from(path: "users")`. `@from` also joins lists: `author: User
+@from(path: "/users", by: "authorId")`. An interface or union value names its
+type in `"__typename"`. In the IDE, Run (F5) on a `.graphql` file runs the
+query, or checks it if it is a schema.
 
 ### Configuration
 
@@ -712,7 +747,7 @@ Tests:
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
 | `make test-arm` | the boot test on 64-bit ARM (see below) |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `graphql`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |

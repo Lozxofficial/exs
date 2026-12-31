@@ -1,0 +1,44 @@
+# A small blog, for trying graphql:
+#   cd /usr/share/graphql/blog
+#   graphql -f query.graphql
+#   graphql '{ user(id: 2) { name posts { title } } }'
+
+"The questions the blog answers"
+type Query {
+  "Everyone, or only those with a role"
+  users(role: Role): [User!]!
+  "One user, by id"
+  user(id: ID!): User @from(path: "users")
+  "Posts, newest first"
+  posts(first: Int, offset: Int, tag: String): [Post!]!
+  "Anything with an id"
+  node(id: ID!): Node @from(path: "nodes")
+}
+
+interface Node {
+  id: ID!
+}
+
+enum Role {
+  ADMIN
+  EDITOR
+  GUEST @deprecated(reason: "Everyone signs in now")
+}
+
+type User implements Node {
+  id: ID!
+  name: String!
+  email: String
+  role: Role!
+  "The posts this user wrote"
+  posts: [Post!]! @from(path: "/posts", match: "author", by: "id")
+}
+
+type Post implements Node {
+  id: ID!
+  title: String!
+  tags: [String!]!
+  likes: Int!
+  "Who wrote it"
+  author: User! @from(path: "/users", by: "author")
+}
