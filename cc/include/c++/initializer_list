@@ -1,0 +1,14 @@
+// <initializer_list> for exs c++
+#pragma once
+#include <stddef.h>
+namespace std {
+template <class E> class initializer_list {
+public:
+    const E *_b;
+    size_t _n;
+    initializer_list() : _b(0), _n(0) {}
+    size_t size() const { return _n; }
+    const E *begin() const { return _b; }
+    const E *end() const { return _b + _n; }
+};
+}
