@@ -1,0 +1,29 @@
+// <stdexcept> for exs c++: exceptions are not supported (throw aborts), but the classes exist.
+#pragma once
+#include <string>
+namespace std {
+class exception {
+public:
+    virtual ~exception() {}
+    virtual const char *what() const { return "std::exception"; }
+};
+class runtime_error : public exception {
+    string msg;
+public:
+    runtime_error(const string &m) : msg(m) {}
+    runtime_error(const char *m) : msg(m) {}
+    const char *what() const { return msg.c_str(); }
+};
+class logic_error : public runtime_error {
+public:
+    logic_error(const char *m) : runtime_error(m) {}
+};
+class out_of_range : public runtime_error {
+public:
+    out_of_range(const char *m) : runtime_error(m) {}
+};
+class invalid_argument : public runtime_error {
+public:
+    invalid_argument(const char *m) : runtime_error(m) {}
+};
+}
