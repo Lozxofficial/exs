@@ -317,6 +317,36 @@ ASSEMBLER = [
     ("rm -f /mnt/nvme0/hello /mnt/nvme0/fib /mnt/nvme0/hello.o\n", None, None),
 ]
 
+# cc (a package): C and C++ programs compiled, linked and run on exs. It is
+# removed again so that the package counts of later checks stay as they were.
+CC_EXAMPLES = "/usr/share/cc/examples"
+CC = [
+    ("pkg -y install cc\n", "installing cc 1.0...", None),
+    (f"cc {CC_EXAMPLES}/hello.c -o /mnt/nvme0/hello && /mnt/nvme0/hello\n", "\nHello from C on exs!\n",
+     "cc compiles and links a C program that runs", 120),
+    (f"c++ {CC_EXAMPLES}/primes.cpp -o /mnt/nvme0/primes && /mnt/nvme0/primes 30\n", "\n2 3 5 7 11 13 17 19 23 29\n",
+     "c++ compiles a C++ program that uses the standard library", 240),
+    ("echo 'int main(void) { return x; }' > /mnt/nvme0/bad.c; cc /mnt/nvme0/bad.c\n",
+     "/mnt/nvme0/bad.c:1:25: error: undefined variable 'x'", "cc reports errors with their file, line and column"),
+    (f"cc -S {CC_EXAMPLES}/hello.c -o -\n", "  .globl main\n  .text\n  .type main, @function\nmain:\n",
+     "cc -S writes the assembly it makes"),
+    ("rm -f /mnt/nvme0/hello /mnt/nvme0/primes /mnt/nvme0/bad.c; pkg -y remove cc\n", "removing cc 1.0... done", None),
+]
+
+# csc (a package, with java): a C# program compiled to a jar and run on the JVM
+CSC_EXAMPLES = "/usr/share/csc/examples"
+CSHARP = [
+    ("pkg -y install csc\n", "installing csc 1.0...", None),
+    (f"csc -o /mnt/nvme0/Hello.jar -run {CSC_EXAMPLES}/Hello.cs -- exs\n", "\nHello, exs!\nEarth      1\n",
+     "csc compiles a C# program and runs it", 240),
+    ("java -jar /mnt/nvme0/Hello.jar\n", "Hello, world!\nEarth      1\nMars       2\nJupiter   95\nTotal moons: 98\n",
+     "the jar csc makes runs on its own with java -jar", 120),
+    ("echo 'class P { static void Main() { int x = \"a\"; } }' > /mnt/nvme0/bad.cs; csc /mnt/nvme0/bad.cs\n",
+     "/mnt/nvme0/bad.cs(1): error: cannot implicitly convert type 'string' to 'int'",
+     "csc reports type errors with their line"),
+    ("rm -f /mnt/nvme0/Hello.jar /mnt/nvme0/bad.cs; pkg -y remove csc\n", "removing csc 1.0... done", None),
+]
+
 LSBLK = [
     ("lsblk\n", "\nNAME              SIZE TYPE MOUNTPOINT\n", "lsblk shows a header with the columns"),
     ("lsblk\n", "\nsata1              64M disk\n`-sata1p1        62.9M part /mnt/sata1p1\n",
@@ -384,7 +414,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(13 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(15 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -1746,7 +1776,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(14 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(16 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1891,6 +1921,8 @@ def main():
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         m.run(ASSEMBLER, passed)
+        if ARCH == "x86_64":
+            m.run(CC, passed)
         linux(m, args.out, passed, args.linux)
         compat(m, args.out, passed, args.windows, args.linux)
         network(m, args.out, passed, args.bins)
@@ -1903,6 +1935,7 @@ def main():
             kotlin_desktop(m, args.out, passed)
         if args.java:
             m.run(JAVA, passed)
+            m.run(CSHARP, passed)
         m.qmp.type("pkg list -a")  # leave a listing on screen for the screenshot
         m.qmp.type("\n")
         time.sleep(2)
