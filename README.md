@@ -25,6 +25,7 @@ hardware.
 | | |
 |---|---|
 | **Boot** | Its own UEFI loader and BIOS loader, both in the one `exs.iso`, for CDs and USB sticks. Hold Shift for safe mode, Ctrl for the text console. |
+| **ARM** | Also builds and runs on 64-bit ARM (`make ARCH=aarch64 run`): the same kernel, libc, shell, packages and desktop on QEMU's `virt` machine with UEFI. |
 | **Kernel** | Preemptive scheduler, threads, virtual memory with NX, Linux x86-64 system call numbers, signals, `/proc`, ACPI power off and reset. |
 | **Storage** | AHCI (SATA) and NVMe, GPT and MBR partitions, FAT16/FAT32 with long names, read and write. |
 | **Input** | USB keyboards and mice on xHCI, also behind USB 2 hubs and hot plugged; PS/2 keyboard, mouse and touchpad; I2C (HID over I2C) laptop touchpads. |
@@ -329,7 +330,7 @@ Mono text.
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
 in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
-Makefiles, Markdown, JSON and config files, line numbers, bracket matching,
+Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
 
@@ -468,6 +469,8 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `stress` | burn in the hardware: CPU work with known answers, memory patterns, disk reads (read only), an optional scratch-file write test, CPU temperature, and a pass/fail summary |
 | `compat` | `exwin` and `exlinux`, for Windows and Linux programs (see below) |
 | `java` | a Java runtime for programs built for Java 8 to 25 |
+| `sql` | a SQL database kept in a file (see below) |
+| `sable` | a statistical data language: runs programs in the SAS language (see below) |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -481,6 +484,42 @@ stress -D nvme0 -w /mnt/nvme0p1               # read one disk, write a scratch f
 ```
 
 ![exfetch in the desktop's terminal](docs/screenshots/exfetch.png)
+
+### SQL: `sql`
+
+`sql` (the `sql` package) is a SQL database written for exs. A database is
+one file: `sql shop.db` opens it (and makes it on the first change), and
+every statement that changes something is written back before the next one
+runs, so nothing is lost if the machine stops. Without a file, or with
+`:memory:`, the database only lives while `sql` runs.
+
+```sh
+sql shop.db                                   # type statements at the sql> prompt
+sql shop.db 'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, price REAL)'
+sql shop.db "INSERT INTO items (name, price) VALUES ('apple', 0.5), ('fig', 2)"
+sql -header shop.db 'SELECT name, price FROM items ORDER BY price DESC'
+sql shop.db < script.sql                      # run a file of statements
+```
+
+It speaks a large part of SQLite's SQL: `CREATE`/`DROP TABLE` and `INDEX`,
+`ALTER TABLE` (rename, add and drop columns), `INSERT` (also `OR REPLACE`,
+`OR IGNORE` and `INSERT ... SELECT`), `UPDATE`, `DELETE`, and `SELECT` with
+inner and left joins, subqueries (also correlated ones and `EXISTS`), `GROUP
+BY`/`HAVING`, `count`/`sum`/`avg`/`min`/`max`/`group_concat`, `DISTINCT`,
+`UNION`/`INTERSECT`/`EXCEPT`, `ORDER BY`, `LIMIT` and `OFFSET`. Values are
+NULL, integers, reals and text, with SQLite's column affinity; `PRIMARY KEY`,
+`UNIQUE`, `NOT NULL`, `DEFAULT` and `CHECK` are kept; `BEGIN`, `COMMIT` and
+`ROLLBACK` group changes. There are about 45 functions (text, math, `printf`,
+`date`/`datetime`/`strftime`).
+
+Each statement is compiled before it runs: expressions become bytecode for a
+small stack machine, and `EXPLAIN` shows the plan and the bytecode instead of
+running it. At the prompt, `.tables`, `.schema`, `.dump`, `.mode
+list|table|csv|line`, `.headers on`, `.open FILE` and `.read FILE` work as in
+`sqlite3`. In the IDE, Run (F5) on a `.sql` file runs it and shows the result
+as tables.
+
+![sql at its prompt on the text console](docs/screenshots/sql.png)
 
 ### Configuration
 
@@ -555,6 +594,30 @@ blocks, Java 25's compact source files and `IO`, `java.util`, `regex`,
 on methods and fields, no networking, `java.time`, AWT or Swing, and it is
 interpreted, so slower than the JDK.
 
+### Data analysis: `sable`
+
+`pkg install sable` brings an interpreter for programs written in the SAS
+language, written from scratch for exs (`packages/sable/`; not affiliated with
+SAS Institute). The listing goes to stdout and the log to stderr:
+
+```sh
+sable /usr/share/sable/examples/class.sas   # a DATA step, PROC SORT, PRINT, MEANS, FREQ
+sable -q report.sas                         # -q leaves the NOTE: lines out
+echo 'data _null_; x = 6*7; put x=; run;' | sable
+```
+
+It covers DATA steps (DATALINES and INFILE with DLM/DSD, list, column and
+formatted INPUT, SET, MERGE, BY with FIRST./LAST., IF/ELSE, DO loops, SELECT,
+arrays, RETAIN, sum statements, OUTPUT, PUT, KEEP/DROP/RENAME, data set
+options), about 90 functions (SUBSTR, SCAN, CATX, PUT, INPUT, LAG, MDY, INTNX
+and more), formats (w.d, DOLLAR, COMMA, PERCENT, DATE9., MMDDYY10. ...), %LET,
+%MACRO with parameters, CALL SYMPUTX, and PROC PRINT, SORT, MEANS, SUMMARY,
+FREQ (with crosstabs and chi-square), CONTENTS, DATASETS, IMPORT, EXPORT (CSV),
+TRANSPOSE and SQL (joins, GROUP BY, HAVING, ORDER BY, CASE, INTO :macro).
+`LIBNAME name 'dir'` keeps data sets in that folder. Not there yet: %IF/%DO
+inside macros, ODS, graphs, and the statistics procedures such as REG and GLM.
+The IDE runs a `.sas` file with sable.
+
 ### Kotlin apps
 
 Kotlin programs are built with Kotlin/Native for `linux_x64` and linked
@@ -601,7 +664,8 @@ Tests:
 | Command | What it tests |
 |---|---|
 | `make test` | the full boot test: types commands on a USB keyboard, checks the output, installs packages over the network, clicks around the desktop, reboots, boots in safe mode, then turns the machine off |
-| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
+| `make test-arm` | the boot test on 64-bit ARM (see below) |
+| `make test-only GROUPS=a,b` | one boot running only the named check groups (for example `packages`, `sql`, `disk_clone`, `lsblk`, `nano`, `ide`, `assembler`, `power`) |
 | `make test-ps2` | the boot test typing on a PS/2 keyboard, with an e1000e card |
 | `make test-bios` | the boot test through the BIOS loader, from `exs.iso` as a USB stick |
 | `make test-iso` | `exs.iso` booted the other three ways: a CD on BIOS and UEFI, a USB stick on UEFI |
@@ -614,10 +678,44 @@ Tests:
 | `make as-test` | the assembler against GNU `as` on test files and on every C file of exs compiled by clang |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
 | `make win-test` | Windows test programs on a host build of `exwin` |
+| `make sable-test` | the `tests/sable` programs on `sable`, against their expected output |
 | `make verify-unit` | host unit tests of libc, pkg and kernel code |
 
 The boot test (`tools/qemu_test.py`) needs QEMU and OVMF but no KVM; without
 KVM most single check groups take under a minute, and the Java group about ten.
+
+### 64-bit ARM
+
+exs also runs on 64-bit ARM (aarch64). Add `ARCH=aarch64` to the make commands
+above; the ARM build goes to `build/aarch64`, next to the PC build:
+
+```sh
+# CachyOS or Arch
+sudo pacman -S --needed qemu-system-aarch64 edk2-aarch64
+# Debian or Ubuntu
+sudo apt install qemu-system-arm qemu-efi-aarch64
+
+make ARCH=aarch64 run            # QEMU virt machine, Cortex-A72, to the desktop
+make ARCH=aarch64 run-nographic  # the text console on the serial port
+make test-arm                    # the boot test on ARM (about 10 minutes without KVM)
+```
+
+The loader is `EFI/BOOT/BOOTAA64.EFI` and needs UEFI (AAVMF, edk2's ARM build).
+The kernel finds the hardware through ACPI as on a PC: GICv2 or GICv3
+interrupt controller, the generic timer, a PL011 serial port, PSCI for power
+off and reset, and PCIe, so the same AHCI, NVMe, xHCI (USB keyboard and
+mouse) and network drivers work. Programs use the same system call numbers on
+both machines; only the instruction (`svc` instead of `syscall`) differs.
+Any ARMv8-A core works
+(`ARM_CPU=max` picks QEMU's newest).
+
+On ARM for now: one CPU core (as on PCs), no `compat` package (Linux and
+Windows x86-64 programs), no Kotlin apps, and the desktop is 800x600 (the
+size QEMU's `ramfb` screen offers), so `make test-arm` leaves out the desktop
+click checks. Real ARM boards with UEFI and ACPI (servers, some laptops, a
+Raspberry Pi 4 with the community UEFI firmware) should boot in principle but
+are untested, and their own temperature sensors and on-board network chips
+have no drivers.
 
 ## Real hardware
 
@@ -699,6 +797,7 @@ program, and writes `build/verify/report/index.html`.
 | `boot/bios/` | BIOS loader: boot sector, CD boot stub and stage 2, same `boot_info` as the UEFI loader |
 | `include/` | headers shared by the loaders and the kernel |
 | `kernel/arch/` | GDT/IDT, interrupts, system call entry, ACPI, APIC, timer, power |
+| `kernel/arch/aarch64/` | the ARM side: exception vectors, GIC, generic timer, PL011, PSCI, page tables |
 | `kernel/mm/` | physical pages, page tables, heap |
 | `kernel/proc/` | scheduler, processes and threads, ELF loader, signals, system calls |
 | `kernel/fs/` | VFS, ramfs, initrd, FAT, pipes, shared memory, Unix sockets, `/proc` |

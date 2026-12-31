@@ -119,6 +119,12 @@ def die_with_parent():
         pass
 
 
+# the boot disk on exs: sata0p1 on x86, nvme1p1 on ARM (the Makefile says which)
+ESP = os.environ.get("EXS_ESP", "/mnt/sata0p1")
+# the machine exs was built for (uname -m)
+ARCH = os.environ.get("EXS_ARCH", "x86_64")
+
+
 class Machine:
     """One QEMU run: serial log in a file, keyboard through QMP."""
 
@@ -378,7 +384,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(10 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(12 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -391,7 +397,7 @@ PACKAGES = [
     ("cat /mnt/sata1p1/notes.txt | grep -n GPT\n", "\n1:a file on a GPT partition\n", "grep (from a package) in a pipeline"),
     ("hexdump -n 4 /bin/sh\n", "7f 45 4c 46", "hexdump shows an ELF header"),
     ("pkg -y install exfetch\n", "(1/1) installing exfetch 1.0... done", None),
-    ("exfetch -n | grep '^OS'; exfetch -n | grep '^Packages'\n", "OS: exs 0.3.0 x86_64\nPackages: 6 (pkg),",
+    ("exfetch -n | grep '^OS'; exfetch -n | grep '^Packages'\n", "OS: exs 0.3.0 " + ARCH + "\nPackages: 6 (pkg),",
      "exfetch shows the system and its packages"),
     ("exfetch | head -n 2\n", "  .--------------------.   root@exs\n  |    ___ __ __ ___   |   --------\n",
      "exfetch prints the logo beside the facts"),
@@ -424,6 +430,55 @@ STRESS = [
     ("ls -a /mnt/sata1p1 | grep -c stress\n", "\n0\n", "stress removes its scratch file"),
     ("stress -w /dev\n", "not a device", "stress never writes to a device"),
     ("stress -x\n", "usage: stress", "stress explains its options"),
+]
+
+# sql (a package): a SQL database kept in a file. The NVMe disk is kept
+# between runs, so the database of an earlier run goes first.
+SQL_DB = "/mnt/nvme0/shop.db"
+SQL = [
+    ("pkg -y install sql\n", "installing sql 1.0... done", None),
+    (f"rm -f {SQL_DB}\n", None, None),
+    (f"sql {SQL_DB} 'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price REAL, qty INT DEFAULT 1)'\n",
+     None, None),
+    (f"sql {SQL_DB} \"INSERT INTO items (name, price, qty) VALUES ('apple', 0.5, 10), ('pear', 0.75, 4)\" "
+     f"\"INSERT INTO items (name, price) VALUES ('fig', 2)\"\n", None, None),
+    (f"sql {SQL_DB} 'SELECT id, name, price * qty FROM items ORDER BY 3 DESC'\n", "\n1|apple|5.0\n2|pear|3.0\n3|fig|2.0\n",
+     "sql keeps tables in a file and queries them"),
+    (f"sql {SQL_DB} 'CREATE TABLE sales (item INT, day TEXT, n INT)' "
+     f"\"INSERT INTO sales VALUES (1, 'mon', 3), (1, 'tue', 5), (2, 'mon', 2), (3, 'wed', 1)\"\n", None, None),
+    (f"sql -header {SQL_DB} 'SELECT i.name, sum(s.n) AS sold FROM items i JOIN sales s ON s.item = i.id "
+     f"GROUP BY i.name HAVING sold > 1 ORDER BY sold DESC'\n", "\nname|sold\napple|8\npear|2\n",
+     "sql joins tables and groups rows"),
+    (f"sql {SQL_DB} \"SELECT name FROM items WHERE id NOT IN (SELECT item FROM sales WHERE day = 'mon')\"\n", "\nfig\n",
+     "sql runs subqueries"),
+    (f"echo \"UPDATE items SET qty = qty - 1 WHERE name = 'apple'; SELECT qty FROM items WHERE id = 1;\" | sql {SQL_DB}\n",
+     "\n9\n", "sql reads statements from standard input"),
+    (f"sql {SQL_DB} \"INSERT INTO items (id, name) VALUES (1, 'kiwi')\"\n", "Error: UNIQUE constraint failed: items.id",
+     "sql enforces constraints"),
+    (f"sql {SQL_DB} BEGIN 'DELETE FROM items' ROLLBACK 'SELECT count(*) FROM items'\n", "\n3\n",
+     "sql rolls back a transaction"),
+    (f"sql -table -header {SQL_DB} 'SELECT name, price FROM items WHERE price < 1'\n",
+     "| name  | price |\n+-------+-------+\n| apple |   0.5 |\n| pear  |  0.75 |\n", "sql draws a table"),
+    (f"sql {SQL_DB} 'EXPLAIN SELECT name FROM items WHERE qty > 2'\n", "binary        gt\n",
+     "sql compiles queries to bytecode"),
+    (f"sql {SQL_DB} .tables\n", "\nitems  sales\n", None),
+    (f"sql {SQL_DB} 'SELEC 1'\n", "Error: near \"SELEC\": syntax error", "sql reports syntax errors"),
+]
+
+# sable (a package): the statistical data language runs its example programs
+# and a program from stdin, and reports an error without stopping. It is
+# removed again so that the package counts of later checks stay as they were.
+SABLE = [
+    ("pkg -y install sable\n", "installing sable 1.0... done", None),
+    ("sable -q /usr/share/sable/examples/class.sas\n", "sex=M total weight is 262",
+     "sable runs a DATA step with BY groups, FIRST./LAST. and a sum statement"),
+    ("sable -q /usr/share/sable/examples/class.sas\n", "Frank   M      15   17.8   teen",
+     "sable sorts and prints a data set"),
+    ("sable -q /usr/share/sable/examples/sales.sas\n", "There are 4 regions.",
+     "sable runs PROC SQL and puts a result in a macro variable"),
+    ("echo 'data _null_; x = 6*7; put x=; run;' | sable -q\n", "\nx=42\n", "sable reads a program from stdin"),
+    ("echo 'proc nosuch; run;' | sable -q\n", "ERROR: Procedure nosuch not found", "sable reports an unknown procedure"),
+    ("pkg -y remove sable\n", "removing sable 1.0... done", None),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -465,7 +520,7 @@ ROBUSTNESS = [
     ("pkg list\n", "hexdump", "the package database is intact after the refusals"),
     # The built-in apps in /apps (HLR-APPS): every way of changing or removing
     # them is refused, and they are still there afterwards.
-    ("ls /apps && test ! -f /bin/files && echo only in /apps\n", "terminal\nonly in /apps\n",
+    ("ls /apps && test -f /apps/terminal && test ! -f /bin/files && echo only in /apps\n", "\nonly in /apps\n",
      "the built-in apps are in /apps"),
     ("rm /apps/files\n", "rm: /apps/files: Operation not permitted", "a built-in app can't be removed"),
     ("rm -rf /apps 2> /dev/null; mv /apps /gone\n", "mv: /apps: Operation not permitted", None),
@@ -487,7 +542,7 @@ ROBUSTNESS = [
 # into java-tests/tests.jar on the boot disk, each compared with what the JDK
 # printed for it (java/tests/*.out). exs runs them interpreted under QEMU's
 # emulation, hence the long waits.
-JT = "/mnt/sata0p1/java-tests"
+JT = ESP + "/java-tests"
 
 
 def java_program(name, label, args="", stdin=None, timeout=300):
@@ -532,7 +587,7 @@ THREADS = [
 # Unmodified Linux programs (make test passes --linux with the directory
 # tools/linuxbins.py filled): a static busybox from the host and
 # tests/linux/*.c built there with -static, run from the boot disk.
-LD = "/mnt/sata0p1/linux"
+LD = ESP + "/linux"
 BB = f"{LD}/busybox"
 LINUX_SIGNALS = [
     (f"{LD}/signals | tail -n 1\n", "\nsignals: all passed\n",
@@ -587,7 +642,7 @@ LINUX_DYNAMIC = [
 # --windows with the directory tools/winbins.py filled): exwin runs Windows
 # .exe files built on the host, the kernel hands .exe files to it, and
 # exlinux runs a Linux program from its own Linux root.
-WD = "/mnt/sata0p1/windows"
+WD = ESP + "/windows"
 COMPAT = [
     ("pkg -y install compat\n", "installing compat 1.0", None),
     ("pkg owner /usr/bin/exwin\n", "belongs to compat", "pkg installs the compat package"),
@@ -1669,7 +1724,9 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(11 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(13 packages)", PACKAGES[0][2])
+    if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
+        PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1808,7 +1865,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         m.run(ASSEMBLER, passed)

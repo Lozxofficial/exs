@@ -1,0 +1,4 @@
+name: sql
+version: 1.0
+description: A SQL database: sql FILE 'SELECT ...', or interactive
+depends:
