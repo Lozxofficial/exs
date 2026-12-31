@@ -1,0 +1,10 @@
+Index exceeds the number of array elements. Index must not exceed 3
+Incorrect dimensions for matrix multiplication (1x2 * 1x2); use .* for elementwise
+Undefined function or variable 'undefined_function_here'
+pkg:bad | value 3 is wrong
+outer got: inner
+    1   20    3
+r = -1
+eval caught it
+z = []
+math is broken
