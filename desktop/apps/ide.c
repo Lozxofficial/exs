@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_RUBY, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_RUBY, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -187,6 +187,15 @@ static const struct lang langs[] = {
                "r9d r10d r11d r12d r13d r14d r15d ax bx cx dx al bl cl dl ah sil dil rip xmm0 xmm1 xmm2 xmm3 xmm4 "
                "xmm5 xmm6 xmm7 fs gs qword dword word byte ptr offset",
                0, "#", true, false, false, false, false, 'A', HEX(0xD98C5F)},
+    [L_CSHARP] = {"C#", ".cs",
+                  "abstract as base break case catch checked class const continue default delegate do else enum "
+                  "event explicit extern finally fixed for foreach goto if implicit in interface internal is lock "
+                  "namespace new operator out override params private protected public readonly record ref return "
+                  "sealed sizeof static struct switch this throw try typeof unchecked using virtual volatile while "
+                  "var yield get set init when where with async await nameof",
+                  "bool byte sbyte char decimal double float int uint long ulong short ushort object string void "
+                  "dynamic Console List Dictionary HashSet Func Action Exception Math StringBuilder",
+                  "true false null value", "//", true, false, false, false, false, '#', HEX(0x9B6FE0)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -2287,6 +2296,12 @@ static const char *rel_path(const char *path) {
     return path;
 }
 
+// A C or C++ file that is a program (not a header)
+static bool c_source(const char *path) {
+    const char *dot = strrchr(path, '.');
+    return dot && (!strcmp(dot, ".c") || !strcmp(dot, ".cc") || !strcmp(dot, ".cpp") || !strcmp(dot, ".cxx"));
+}
+
 // The program an assembly file is assembled into with as -x: its name
 // without the extension.
 static void asm_program(const char *rel, char *out, size_t n) {
@@ -2303,6 +2318,14 @@ static void build(void) {
         char prog[PATH_MAX];
         asm_program(rel_path(d->path), prog, sizeof(prog));
         snprintf(cmd, sizeof(cmd), "as -x '%s' -o '%s'", rel_path(d->path), prog);
+        start_job("build", cmd);
+    } else if (d && d->lang == L_C && c_source(d->path)) { // the cc package: cc for C, c++ for C++
+        char prog[PATH_MAX];
+        asm_program(rel_path(d->path), prog, sizeof(prog));
+        snprintf(cmd, sizeof(cmd), "cc '%s' -o '%s'", rel_path(d->path), prog);
+        start_job("build", cmd);
+    } else if (d && d->lang == L_CSHARP) { // the csc package: a jar next to it
+        snprintf(cmd, sizeof(cmd), "csc '%s'", rel_path(d->path));
         start_job("build", cmd);
     } else {
         show_output(true);
@@ -2338,7 +2361,11 @@ static void run(void) {
         char prog[PATH_MAX];
         asm_program(rel, prog, sizeof(prog));
         snprintf(cmd, sizeof(cmd), "as -x '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
-    }
+    } else if (d->lang == L_C && c_source(d->path)) { // compile it, then run it
+        char prog[PATH_MAX];
+        asm_program(rel, prog, sizeof(prog));
+        snprintf(cmd, sizeof(cmd), "cc '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
+    } else if (d->lang == L_CSHARP) snprintf(cmd, sizeof(cmd), "csc -run '%s'", rel);
     else if (d->lang == L_RUBY) snprintf(cmd, sizeof(cmd), "ruby '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
