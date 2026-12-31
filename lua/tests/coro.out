@@ -1,0 +1,28 @@
+start	1	2
+true	3
+suspended
+got	10
+true	20
+got	x	y
+true	done	99
+dead
+false	cannot resume dead coroutine
+1 2 3 4 
+abc
+false	coro.lua:34: oops
+dead
+false	cannot resume dead coroutine
+true	inside pcall
+true	false	coro.lua:42: after resume
+true	end
+false
+true
+thread	false
+true
+false	wrapped
+false	attempt to yield from outside a coroutine
+11	12
+running
+60500
+true	dead
+14

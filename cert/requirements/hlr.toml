@@ -642,6 +642,18 @@ kind = "functional"
 tests = ["as assembles a program that runs", "as reads Intel syntax", "as makes ELF object files",
          "as reports errors with their line", "Run (F5) in the IDE assembles an assembly file and runs it"]
 
+[[req]]
+id = "HLR-CMD-012"
+title = "Lua"
+text = """exs shall provide lua and luac (in a package), an implementation of Lua 5.4: lua shall run a
+statement, a script or standard input, including coroutines; luac shall compile a script to a
+bytecode file that lua runs with the same result, and list the bytecode; lua shall report runtime
+and syntax errors with the place and the name of the variable at fault."""
+kind = "functional"
+tests = ["lua runs a statement", "lua runs a script", "lua runs coroutines", "lua reads standard input",
+         "luac compiles a script to bytecode that lua runs", "luac lists the bytecode",
+         "lua reports runtime errors", "lua reports syntax errors"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]

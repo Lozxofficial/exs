@@ -17,6 +17,7 @@
 #   make test-usb USB mice and keyboards behind a hub and plugged in while exs runs
 #   make kotlin   build the Kotlin programs in kotlin/ (Gradle) and put them in /apps or /bin
 #   make win-test run the Windows test programs (tests/windows) on exwin built for the host
+#   make lua-test  run the Lua test programs (lua/tests) with lua built for the host and for exs
 #   make java-test run the Java test programs (java/tests) on the host, on exs's
 #                 JVM and on the JDK, and compare what they print (programs for
 #                 Java 8 to 25; Java8.java is also compiled for every release)
@@ -211,7 +212,7 @@ TEST_USB_FLAGS := $(if $(X86),-machine q35,i8042=off -device qemu-xhci,id=xhci -
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline as-test cc-test cs-test
+.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test lua-test cmdline as-test cc-test cs-test
 .SECONDARY:
 
 # (libc/src/*.S are the PC's; libc/src/aarch64 has ARM's, and the math the x87 does on a PC)
@@ -260,6 +261,10 @@ CSC_PKG_FILES := $(if $(HAVE_JAVAC),$(CSC_ROOT)/bin/csc $(CSC_ROOT)/lib/csc/Syst
 # .exe files, exlinux (compat/linux) Linux programs with their own Linux root.
 COMPAT_ROOT      := $(BUILD)/pkgbin/compat/root
 COMPAT_PKG_FILES := $(if $(filter x86_64,$(ARCH)),$(COMPAT_ROOT)/bin/exwin $(COMPAT_ROOT)/bin/exlinux)
+# lua: a from-scratch Lua 5.4 (lua/), the `lua` and `luac` commands of the lua package
+LUA_ROOT      := $(BUILD)/pkgbin/lua/root
+LUA_OBJS      := $(patsubst %.c,$(BUILD)/%.o,$(filter-out lua/main.c lua/luac.c,$(wildcard lua/*.c)))
+LUA_PKG_FILES := $(LUA_ROOT)/bin/lua $(LUA_ROOT)/bin/luac
 EXWIN_OBJS       := $(patsubst %,$(BUILD)/%.o,$(basename $(wildcard compat/win/*.c compat/win/*.S)))
 # the desktop: the UI toolkit library, the display server and the apps
 UI_SRCS       := $(wildcard ui/src/*.c ui/fonts/*.c)
@@ -436,7 +441,31 @@ $(BUILD)/pkgbin/%: $(BUILD)/pkgobj/%.o $(CRT0) $(LIBC)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
 $(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(CC_PKG_FILES) $(CSC_PKG_FILES) $(COMPAT_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
+$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(LUA_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(ESP)/repo $(PACKAGES)
+
+# --- lua: Lua 5.4 compiled to bytecode (lua/), for the lua package ---
+
+$(BUILD)/lua/%.o: lua/%.c lua/lua.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(LUA_ROOT)/bin/lua: $(BUILD)/lua/main.o $(LUA_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LUA_OBJS) $(LIBC)
+
+$(LUA_ROOT)/bin/luac: $(BUILD)/lua/luac.o $(LUA_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LUA_OBJS) $(LIBC)
+
+# Lua built for the host, and the test programs (lua/tests) checked against their .out files
+HOST_LUA := $(BUILD)/host/lua
+$(HOST_LUA): $(wildcard lua/*.c lua/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g $(WARN) -o $@ $(filter-out lua/luac.c,$(wildcard lua/*.c)) -lm
+lua-test: $(HOST_LUA) $(LUA_ROOT)/bin/lua
+	sh lua/tests/run.sh $(HOST_LUA)
+	sh lua/tests/run.sh $(LUA_ROOT)/bin/lua
 
 # --- compat: exwin and exlinux, for the compat package ---
 

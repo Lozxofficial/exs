@@ -1,0 +1,10 @@
+nil	number	string	table	function	boolean	thread
+nil	false	12	1.25
+3	b	c
+3
+nil	[string "syntax error here"]:1: syntax error near 'error'
+5
+20
+Lua 5.4	true	true
+1	1
+3
