@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_R, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -187,6 +187,11 @@ static const struct lang langs[] = {
                   "bool byte sbyte char decimal double float int uint long ulong short ushort object string void "
                   "dynamic Console List Dictionary HashSet Func Action Exception Math StringBuilder",
                   "true false null value", "//", true, false, false, false, false, '#', HEX(0x9B6FE0)},
+    [L_R] = {"R", ".R .r .Rprofile",
+             "if else repeat while function for in next break return",
+             "library require list vector matrix data.frame factor c print cat paste sapply lapply",
+             "TRUE FALSE NULL NA NaN Inf NA_integer_ NA_real_ NA_character_ T F", "#", false, false, false,
+             false, false, 'R', HEX(0x4F8FD8)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -2356,6 +2361,7 @@ static void run(void) {
         asm_program(rel, prog, sizeof(prog));
         snprintf(cmd, sizeof(cmd), "cc '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
     } else if (d->lang == L_CSHARP) snprintf(cmd, sizeof(cmd), "csc -run '%s'", rel);
+    else if (d->lang == L_R) snprintf(cmd, sizeof(cmd), "Rscript '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];

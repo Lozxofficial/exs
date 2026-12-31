@@ -330,7 +330,7 @@ Mono text.
 
 **IDE** (in the launcher, where typing `ide folder` or `ide file` opens one) is a code editor for
 projects. A project is a folder: its files are in a tree on the left and open
-in tabs with syntax highlighting for C, Java, Kotlin, Python, shell, XML,
+in tabs with syntax highlighting for C, Java, Kotlin, Python, R, shell, XML,
 Makefiles, Markdown, JSON, SQL and config files, line numbers, bracket matching,
 auto-indent and undo. Given a file, it opens the nearest folder above it with
 a `.ide`, `build.sh`, `run.sh`, `Makefile` or `PKGINFO`.
@@ -348,7 +348,7 @@ run = sh run.sh
 
 Without one, Build runs `build.sh` and Run runs `run.sh`, else the file in the
 editor: a shell script with `sh`, a `.class`, `.java` (its compiled class) or
-`.jar` with `java`, and a program as it is. exs has no C compiler yet, so C
+`.jar` with `java`, an `.R` file with `Rscript`, and a program as it is. exs has no C compiler yet, so C
 code is edited here and built elsewhere.
 
 Assembly files (`.s`, `.S`, `.asm`) are highlighted too, and with no build
@@ -518,6 +518,7 @@ JDK and the `java` package. Point exs at it in `/etc/pkg/repos`, for example
 | `csc` | a C# compiler making jars for the JVM (see above) |
 | `sql` | a SQL database kept in a file (see below) |
 | `sable` | a statistical data language: runs programs in the SAS language (see below) |
+| `r` | R: `Rscript` and an `R` prompt, a bytecode compiler and VM written for exs |
 | `grep`, `hexdump`, `calc` | small command line tools |
 | `hello`, `fortune`, `fortune-data` | samples, with a dependency between the last two |
 
@@ -665,6 +666,28 @@ TRANSPOSE and SQL (joins, GROUP BY, HAVING, ORDER BY, CASE, INTO :macro).
 inside macros, ODS, graphs, and the statistics procedures such as REG and GLM.
 The IDE runs a `.sas` file with sable.
 
+### R
+
+`pkg install r` brings `Rscript` and `R`, written for exs (`r/vm/`): a parser
+and a compiler to bytecode for a stack VM, with lazy arguments (promises),
+copy-on-modify values, a garbage collector, S3 classes and R's conditions
+(`tryCatch`, `withCallingHandlers`, restarts, warnings printed the way R
+prints them). The base library has vectors, lists, matrices, factors, tables,
+data frames, strings, `sprintf` and regular expressions, sorting, statistics,
+and R's own random number generator, so `set.seed(42); rnorm(5)` gives R's
+numbers:
+
+```sh
+Rscript /usr/share/r/examples/stats.R
+Rscript -e 'summary(c(3, 1, 4, 1, 5))'
+R                      # the R prompt
+```
+
+Programs print what R 4.3 prints for them: `r/tests/` holds the test
+programs with R's output, which `make r-test` checks on the host and the boot
+test on exs. Not there: packages (`library()` does nothing), graphics, complex
+numbers and S4 classes. The IDE runs an open `.R` file with `Rscript`.
+
 ### Kotlin apps
 
 Kotlin programs are built with Kotlin/Native for `linux_x64` and linked
@@ -726,6 +749,7 @@ Tests:
 | `make cc-test` | C and C++ test programs built with a host build of `cc`, against gcc and g++ |
 | `make cs-test` | C# test programs built with a host build of `csc`, on the host JVM and on the JDK |
 | `make java-test` | Java test programs on the host build of the JVM against the JDK |
+| `make r-test` | R test programs on the host build of R against R 4.3's output (`UPDATE=1` reruns R) |
 | `make win-test` | Windows test programs on a host build of `exwin` |
 | `make sable-test` | the `tests/sable` programs on `sable`, against their expected output |
 | `make verify-unit` | host unit tests of libc, pkg and kernel code |

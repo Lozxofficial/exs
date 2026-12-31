@@ -21,6 +21,8 @@
 #                 JVM and on the JDK, and compare what they print (programs for
 #                 Java 8 to 25; Java8.java is also compiled for every release)
 #   make sable-test run tests/sable/*.sas on sable (packages/sable) on the host, compare with .out files
+#   make r-test   run the R test programs (r/tests) on exs's R built for the host
+#                 and compare with what R 4.3 printed (UPDATE=1 reruns the real R)
 #   make serve    serve the packages over HTTP (tools/pkgserver.py) for exs to install from
 #   make docker   the package server as a Docker image (Dockerfile); make docker-run starts it
 #   make ARCH=aarch64 ...  the same for 64-bit ARM (build/aarch64): all, run, run-nographic,
@@ -211,7 +213,7 @@ TEST_USB_FLAGS := $(if $(X86),-machine q35,i8042=off -device qemu-xhci,id=xhci -
 CMDLINE ?=
 BOOT_CMDLINE = $(strip $(CMDLINE) $(if $(filter 1,$(SAFE)),safe) $(if $(filter 1,$(TEXT)),text))
 
-.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline as-test cc-test cs-test
+.PHONY: all run run-nographic test test-ps2 test-only iso clean check-ovmf kotlin java-test win-test cmdline r-test as-test cc-test cs-test
 .SECONDARY:
 
 # (libc/src/*.S are the PC's; libc/src/aarch64 has ARM's, and the math the x87 does on a PC)
@@ -256,6 +258,11 @@ CSC_ROOT      := $(BUILD)/pkgbin/csc/root
 CSC_OBJS      := $(patsubst %.c,$(BUILD)/%.o,$(wildcard csc/*.c)) $(BUILD)/user/pkg/inflate.o
 CSC_LIB_SRCS  := $(shell find csc/lib -name '*.java')
 CSC_PKG_FILES := $(if $(HAVE_JAVAC),$(CSC_ROOT)/bin/csc $(CSC_ROOT)/lib/csc/System.jar)
+# R: the `r` package is built from r/ (see "R" below)
+R_ROOT      := $(BUILD)/pkgbin/r/root
+R_OBJS      := $(patsubst %.c,$(BUILD)/%.o,$(wildcard r/vm/*.c))
+R_TESTS     := $(patsubst r/tests/%,$(R_ROOT)/share/r/tests/%,$(wildcard r/tests/*.R r/tests/*.out))
+R_PKG_FILES := $(R_ROOT)/bin/Rscript $(R_ROOT)/bin/R $(R_TESTS)
 # compat: running other systems' programs. exwin (compat/win) loads Windows
 # .exe files, exlinux (compat/linux) Linux programs with their own Linux root.
 COMPAT_ROOT      := $(BUILD)/pkgbin/compat/root
@@ -436,7 +443,39 @@ $(BUILD)/pkgbin/%: $(BUILD)/pkgobj/%.o $(CRT0) $(LIBC)
 	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $< $(LIBC)
 
 $(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(CC_PKG_FILES) $(CSC_PKG_FILES) $(COMPAT_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
+$(REPO_INDEX): $(PKG_BINS) $(JAVA_PKG_FILES) $(COMPAT_PKG_FILES) $(R_PKG_FILES) $(shell find packages -type f) tools/mkrepo.py
 	python3 tools/mkrepo.py --bins $(BUILD)/pkgbin --out $(ESP)/repo $(PACKAGES)
+
+# --- R: exs's R (r/vm: parser, bytecode compiler and VM), the r package ---
+# Rscript and R are one program; the package also carries the test programs
+# (share/r/tests) that the boot test runs on exs.
+
+$(BUILD)/r/vm/%.o: r/vm/%.c r/vm/r.h r/vm/bc.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(R_ROOT)/bin/Rscript: $(R_OBJS) $(CRT0) $(LIBC)
+	@mkdir -p $(dir $@)
+	$(LD) $(USER_LDFLAGS) -o $@ $(CRT0) $(R_OBJS) $(LIBC)
+
+$(R_ROOT)/bin/R: $(R_ROOT)/bin/Rscript
+	cp $< $@
+
+$(R_ROOT)/share/r/tests/%: r/tests/%
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+# the part of the base library written in R
+r/vm/prelude.c: r/vm/prelude.R r/mkprelude.py
+	python3 r/mkprelude.py
+
+HOST_R := $(BUILD)/host/Rscript
+$(HOST_R): $(wildcard r/vm/*.c r/vm/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g $(WARN) -o $@ $(wildcard r/vm/*.c) -lm
+
+r-test: $(HOST_R)
+	python3 tools/r_test.py --r $(HOST_R) $(if $(UPDATE),--update)
 
 # --- compat: exwin and exlinux, for the compat package ---
 

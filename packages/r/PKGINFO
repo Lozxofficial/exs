@@ -1,0 +1,4 @@
+name: r
+version: 4.3
+description: R: Rscript and an R prompt, a bytecode compiler and VM written for exs
+depends:
