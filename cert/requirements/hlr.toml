@@ -762,6 +762,18 @@ tests = ["/proc/sensors reports the CPU temperature source", "stress -s prints t
          "stress runs threads, a sized memory test, one disk and a scratch-file write test",
          "stress removes its scratch file", "stress never writes to a device", "stress explains its options"]
 
+[[req]]
+id = "HLR-PKG-EMAT-001"
+title = "Programs in the MATLAB language"
+text = """The emat package shall run programs written in the MATLAB language: code given on the
+command line, script files, function files found next to the script, and statements read from
+its input, showing results as statements without a semicolon do. It shall report an error
+with its message and stop, and let try/catch handle errors inside the program."""
+kind = "functional"
+tests = ["emat runs MATLAB-language code", "emat runs a script file",
+         "emat calls functions in other files and catches errors", "emat solves linear systems",
+         "emat reads statements from its input", "emat reports errors"]
+
 # --- network -----------------------------------------------------------------
 
 [[req]]
