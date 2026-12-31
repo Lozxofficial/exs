@@ -262,8 +262,10 @@ struct Type {
     Type **args;  // T_CLASS type arguments
     int nargs;
     Type *elem;   // T_ARRAY
+    int rank;     // T_ARRAY: 2 for T[,] (stored as T[][])
     char *tvname; // T_TVAR
     Type *bound;  // T_TVAR erasure (NULL = object)
+    Type *cbound; // T_TVAR: a `where T : X` constraint of C# code (members, conversions)
     Node *lambda; // T_LAMBDA: the lambda expression
     void *group;  // T_GROUP: method group
 };
@@ -331,6 +333,8 @@ void types_init(void);
 Type *new_type(int kind);
 Type *class_type(Class *c, Type **args, int nargs);
 Type *array_of(Type *elem);
+Type *md_array_of(Type *base, int rank);
+Type *md_base(Type *t);
 Type *tvar(const char *name, Type *bound);
 bool is_prim(Type *t);
 bool is_numeric(Type *t);

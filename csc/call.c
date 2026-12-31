@@ -762,10 +762,12 @@ void compile_local_function(Node *n) {
         vpush(c->locals, l);
     }
     int first = (int)(intptr_t)m->lambda;
+    int *slots_of = xcalloc(mem->params.len + 1, sizeof(int));
+    for (int i = 0; i < mem->params.len; i++) slots_of[i] = alloc_slot(m->params[first + i]);
     for (int i = 0; i < mem->params.len; i++) {
         Param *p = mem->params.data[i];
         Type *t = m->params[first + i];
-        int slot = alloc_slot(t);
+        int slot = slots_of[i];
         Local *l = xcalloc(1, sizeof(Local));
         l->name = p->name;
         if (p->mod == 1 || p->mod == 2) {
@@ -940,7 +942,9 @@ static bool compile_lambda(Node *lam, Type *dtype, bool check, Type **body_type,
     // local functions of the enclosing bodies stay callable
     for (Ctx *x = saved; x; x = x->outer)
         for (int i = 0; i < x->localfns.len; i++) vpush(c->localfns, x->localfns.data[i]);
-    TypeVec jparams = {0};
+    TypeVec jparams = {0}, csparams = {0};
+    int *pslot = xcalloc(sm->nparams + 1, sizeof(int));
+    // all the JVM parameter slots first, then locals for the converted ones
     for (int i = 0; i < sm->nparams; i++) {
         Type *j = erasure(sm->params[i]);
         Type *cs = member_type(dtype, sm->owner, sm->params[i]);
@@ -953,7 +957,13 @@ static bool compile_lambda(Node *lam, Type *dtype, bool check, Type **body_type,
             return false;
         }
         vpush(jparams, j);
-        int slot = alloc_slot(j);
+        vpush(csparams, cs);
+        pslot[i] = alloc_slot(j);
+    }
+    for (int i = 0; i < sm->nparams; i++) {
+        Type *j = jparams.data[i], *cs = csparams.data[i];
+        Param *p = lam->params.data[i];
+        int slot = pslot[i];
         bool cap = false;
         for (int k = 0; k < c->captured.len; k++)
             if (!strcmp(c->captured.data[k], p->name)) cap = true;

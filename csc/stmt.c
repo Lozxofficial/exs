@@ -51,12 +51,20 @@ static void gen_return_value(void) {
     op_return(jr);
 }
 
+// the end of an iterator: the collected list, or its Iterator for IEnumerator methods
+static void iterator_return(void) {
+    load_local(ctx->yield_list);
+    Type *r = ctx->m ? erasure(ctx->m->ret) : NULL;
+    if (r && r->kind == T_CLASS && !strcmp(r->cls->name, "java/util/Iterator"))
+        invoke_virtual("System/Collections/Generic/List", "iterator", "()Ljava/util/Iterator;");
+    op(ARETURN);
+}
+
 static void gen_return(Node *s) {
     if (ctx->iterator) {
         if (s->lhs) type_error(s->line, "cannot return a value from an iterator; use yield return");
         run_finallies(0);
-        load_local(ctx->yield_list);
-        op(ARETURN);
+        iterator_return();
         return;
     }
     if (ctx->infer_ret && !ctx->ret) {
@@ -179,6 +187,14 @@ static void gen_foreach(Node *s) {
         op_pop(t);
         pop_scope();
         return;
+    }
+    if (t->kind == T_ARRAY && t->rank > 1) {
+        // all the elements of T[,], row by row
+        push_int(t->rank);
+        invoke_static("System/ArrayExt", "MdFlatten", "(Ljava/lang/Object;I)Ljava/lang/Object;");
+        t = array_of(md_base(t));
+        checkcast(t);
+        et = t->elem;
     }
     vt = s->type->is_var ? et : resolve_type(s->type);
     if (t->kind == T_ARRAY || is_string(t)) {
@@ -704,9 +720,12 @@ static Ctx *new_ctx(Class *c, Method *m, bool is_static) {
 static void declare_params(Method *m, Member *mem, int extra_value) {
     if (ctx->has_this) alloc_slot(ty_object);
     int n = mem ? mem->params.len : 0;
+    // parameter slots first: captured parameters get a cell after them
+    int *slots_of = xcalloc(m->nparams + 1, sizeof(int));
+    for (int i = 0; i < m->nparams; i++) slots_of[i] = alloc_slot(m->params[i]);
     for (int i = 0; i < m->nparams; i++) {
         Type *t = m->params[i];
-        int slot = alloc_slot(t);
+        int slot = slots_of[i];
         const char *name = i < n ? mem->params.data[i]->name : (extra_value && i == m->nparams - 1 ? "value" : NULL);
         if (!name && m->decl == NULL && i < n) name = NULL;
         if (!name) continue;
@@ -843,8 +862,7 @@ static void compile_body(Node *body, bool expr_body, Type *ret, int line) {
     gen_stmt(body);
     if (ctx->code->reachable) {
         if (ctx->iterator) {
-            load_local(ctx->yield_list);
-            op(ARETURN);
+            iterator_return();
         } else if (ret && ret->kind != T_VOID) {
             type_error(line, "not all code paths return a value");
             op(RETURN);

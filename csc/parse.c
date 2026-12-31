@@ -310,8 +310,6 @@ static void parse_args(NodeVec *out, const char *close) {
             } else a = inner;
         } else a = expr();
     got:
-        a->str = named ? named : a->str;
-        if (named) a->name = a->name; // keep
         if (named) {
             Node *w = new_node(E_ARGMOD);
             w->ival = 0;

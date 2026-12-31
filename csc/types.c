@@ -58,6 +58,21 @@ Type *array_of(Type *elem) {
     return t;
 }
 
+// T[,]: nested JVM arrays; the outermost type remembers the rank
+Type *md_array_of(Type *base, int rank) {
+    Type *t = base;
+    for (int i = 0; i < rank; i++) t = array_of(t);
+    if (rank > 1) t->rank = rank;
+    return t;
+}
+
+// the element type of T[,] (or of T[])
+Type *md_base(Type *t) {
+    int n = t->rank > 1 ? t->rank : 1;
+    for (int i = 0; i < n; i++) t = t->elem;
+    return t;
+}
+
 Type *tvar(const char *name, Type *bound) {
     Type *t = new_type(T_TVAR);
     t->tvname = (char *)name;
@@ -110,7 +125,7 @@ bool same_type(Type *a, Type *b) {
         for (int i = 0; i < a->nargs; i++)
             if (!same_type(a->args[i], b->args[i])) return false;
         return true;
-    case T_ARRAY: return same_type(a->elem, b->elem);
+    case T_ARRAY: return (a->rank > 1) == (b->rank > 1) && same_type(a->elem, b->elem);
     case T_TVAR: return !strcmp(a->tvname, b->tvname);
     }
     return true;
@@ -130,7 +145,13 @@ char *type_name(Type *t) {
         for (int i = 0; i < t->nargs; i++) s = fmt("%s%s%s", s, i ? ", " : "", type_name(t->args[i]));
         return fmt("%s>", s);
     }
-    case T_ARRAY: return fmt("%s[]", type_name(t->elem));
+    case T_ARRAY:
+        if (t->rank > 1) {
+            char *commas = "";
+            for (int i = 1; i < t->rank; i++) commas = fmt("%s,", commas);
+            return fmt("%s[%s]", type_name(md_base(t)), commas);
+        }
+        return fmt("%s[]", type_name(t->elem));
     case T_TVAR: return t->tvname;
     case T_ENUM: return t->cls->csname;
     case T_LAMBDA: return "lambda expression";
@@ -260,7 +281,7 @@ static Type *class_super(Class *c) {
 
 // The view of type t as its supertype `target` (with type arguments), or NULL.
 Type *super_view(Type *t, Class *target) {
-    if (t->kind == T_TVAR) return super_view(t->bound ? t->bound : ty_object, target);
+    if (t->kind == T_TVAR) return super_view(t->cbound ? t->cbound : t->bound ? t->bound : ty_object, target);
     if (t->kind != T_CLASS) {
         if (target == ty_object->cls) return ty_object;
         return NULL;
@@ -411,8 +432,8 @@ int conversion_cost(Type *from, Type *to, Node *e) {
     if (is_prim(to)) return -1; // unboxing is explicit
     if (to->kind == T_CLASS && to->cls == ty_object->cls) return from->kind == T_TVAR ? 11 : 39;
     if (from->kind == T_TVAR) {
-        if (from->bound) {
-            int c = conversion_cost(from->bound, to, NULL);
+        if (from->cbound || from->bound) {
+            int c = conversion_cost(from->cbound ? from->cbound : from->bound, to, NULL);
             return c < 0 ? -1 : c + 1;
         }
         return -1;

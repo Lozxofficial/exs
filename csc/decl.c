@@ -181,20 +181,44 @@ static Usings *cur_usings(void) {
     return cur_decl ? cur_decl->usings : NULL;
 }
 
+static Member *method_member;
+static Type *resolve_inner(TypeSyn *s, bool quiet);
+
+// T with its `where T : X` constraint (only the first class or interface counts)
+static Type *constrained(const char *name, StrVec *names, SynVec *types, Type *bound) {
+    static int depth;
+    Type *t = tvar(name, bound);
+    if (!names || depth) return t;
+    for (int i = 0; i < names->len; i++)
+        if (!strcmp(names->data[i], name)) {
+            depth++; // where T : IComparable<T>: the inner T has no constraint
+            Type *b = resolve_inner(types->data[i], true);
+            depth--;
+            if (b && (b->kind == T_CLASS || b->kind == T_TVAR)) t->cbound = b;
+            break;
+        }
+    return t;
+}
+
 static Type *tparam_type(const char *name) {
     if (ctx) {
         for (Ctx *c = ctx; c; c = c->outer)
             for (int i = 0; i < c->tparams.len; i++)
-                if (!strcmp(c->tparams.data[i], name)) return tvar(c->tparams.data[i], NULL);
+                if (!strcmp(c->tparams.data[i], name)) {
+                    Member *mm = c->m ? c->m->decl : NULL;
+                    return constrained(c->tparams.data[i], mm ? &mm->cons_names : NULL, mm ? &mm->cons_types : NULL, NULL);
+                }
     }
     if (method_tparams)
         for (int i = 0; i < method_tparams->len; i++)
-            if (!strcmp(method_tparams->data[i], name)) return tvar(method_tparams->data[i], NULL);
+            if (!strcmp(method_tparams->data[i], name))
+                return constrained(method_tparams->data[i], method_member ? &method_member->cons_names : NULL,
+                                   method_member ? &method_member->cons_types : NULL, NULL);
     for (Decl *d = cur_decl; d; d = d->outer) {
         for (int i = 0; i < d->tparams.len; i++)
             if (!strcmp(d->tparams.data[i], name)) {
                 Type *b = d->cls && d->cls->tbounds ? d->cls->tbounds[i] : NULL;
-                return tvar(d->tparams.data[i], b);
+                return constrained(d->tparams.data[i], &d->cons_names, &d->cons_types, b);
             }
         if (d->kind != D_CLASS && d->kind != D_STRUCT && d->kind != D_INTERFACE && d->kind != D_RECORD) break;
     }
@@ -256,8 +280,12 @@ static Type *resolve_inner(TypeSyn *s, bool quiet) {
         }
     }
     if (s->nullable && is_prim(t)) t = box_type(t);
-    for (int i = 0; i < s->arrays; i++) t = array_of(t);
-    if (s->rank > 1 && !quiet) error_at(s->line, "multidimensional arrays are not supported (use jagged arrays)");
+    if (s->rank > 1) {
+        // T[,] (then any jagged [] around it)
+        t = md_array_of(t, s->rank);
+        for (int i = 1; i < s->arrays; i++) t = array_of(t);
+    } else
+        for (int i = 0; i < s->arrays; i++) t = array_of(t);
     return t;
 }
 
@@ -298,7 +326,7 @@ static void collect_in(Class *c, const char *name, bool st, bool inst, MethodVec
 }
 
 void collect_methods(Type *t, const char *name, bool st, bool inst, MethodVec *out) {
-    if (t->kind == T_TVAR) t = t->bound ? t->bound : ty_object;
+    if (t->kind == T_TVAR) t = t->cbound ? t->cbound : t->bound ? t->bound : ty_object;
     if (t->kind == T_ARRAY) t = ty_object;
     if (t->kind != T_CLASS) return;
     collect_in(t->cls, name, st, inst, out, 0);
@@ -312,7 +340,7 @@ Method *find_method_exact(Class *c, const char *name, int nparams) {
 }
 
 Field *lookup_field(Type *t, const char *name, Type **view) {
-    if (t->kind == T_TVAR) t = t->bound ? t->bound : ty_object;
+    if (t->kind == T_TVAR) t = t->cbound ? t->cbound : t->bound ? t->bound : ty_object;
     if (t->kind != T_CLASS && t->kind != T_ENUM) return NULL;
     for (Class *c = t->cls; c;) {
         load_members(c);
@@ -343,7 +371,7 @@ static Method *getter_named(Type *t, const char *n, int nparams) {
 Method *property_getter(Type *t, const char *name) {
     Method *m = getter_named(t, fmt("get_%s", name), 0);
     if (m) return m;
-    Type *b = t->kind == T_TVAR ? (t->bound ? t->bound : ty_object) : t;
+    Type *b = t->kind == T_TVAR ? (t->cbound ? t->cbound : t->bound ? t->bound : ty_object) : t;
     if (b->kind == T_CLASS && (b->cls->java || b->cls == ty_object->cls)) {
         m = getter_named(t, fmt("Get%s", name), 0);
         if (m && m->ret->kind != T_VOID) return m;
@@ -356,7 +384,7 @@ Method *property_getter(Type *t, const char *name) {
 Method *property_setter(Type *t, const char *name) {
     Method *m = getter_named(t, fmt("set_%s", name), 1);
     if (m) return m;
-    Type *b = t->kind == T_TVAR ? (t->bound ? t->bound : ty_object) : t;
+    Type *b = t->kind == T_TVAR ? (t->cbound ? t->cbound : t->bound ? t->bound : ty_object) : t;
     if (b->kind == T_CLASS && b->cls->java) return getter_named(t, fmt("Set%s", name), 1);
     return NULL;
 }
@@ -572,6 +600,7 @@ static void declare_members(Decl *d) {
     for (int i = 0; i < d->members.len; i++) {
         Member *mem = d->members.data[i];
         method_tparams = &mem->tparams;
+        method_member = mem;
         bool st = (mem->mods & (M_STATIC | M_CONST)) || (d->mods & M_STATIC);
         switch (mem->kind) {
         case K_FIELD:
@@ -785,6 +814,12 @@ static void link_overrides(Decl *d) {
     for (int i = 0; i < c->methods.len; i++) {
         Method *m = c->methods.data[i];
         if (m->is_static || m->is_ctor) continue;
+        if (!strcmp(m->name, "GetEnumerator") && !m->nparams && is_subclass(c, jvm_class("java/lang/Iterable"))) {
+            // IEnumerable<T>.GetEnumerator is Iterable.iterator
+            m->jname = "iterator";
+            m->is_override = true;
+            continue;
+        }
         MethodVec v = {0};
         Type *sup = c->super;
         if (sup) collect_methods(sup, m->name, false, true, &v);

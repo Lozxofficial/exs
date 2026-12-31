@@ -567,6 +567,7 @@ static Class *outer_class_of(Class *c) {
 }
 
 static void classify(Node *e, Ref *r);
+static Type *load_ref(Ref *r, Node *e);
 static void classify_member(Node *e, Ref *r);
 
 static Type *type_expr_type(Node *e) {
@@ -815,8 +816,8 @@ static void classify_member(Node *e, Ref *r) {
     Type *t;
     if (l.kind == R_VALUE) t = l.type;
     else {
-        // materialize the left side
-        t = gen_expr_inner(lhs, NULL);
+        // materialize the left side (classify may have pushed its receiver)
+        t = load_ref(&l, lhs);
     }
     if (r->recv_mode != RV_BASE) r->recv_mode = RV_STACK;
     r->recv = t;
@@ -860,6 +861,18 @@ static void classify_member(Node *e, Ref *r) {
         et->cls = t->cls;
         t = et;
         r->recv = t;
+    }
+    if (t->kind == T_ARRAY && t->rank > 1 && (!strcmp(e->name, "Length") || !strcmp(e->name, "Rank"))) {
+        if (!strcmp(e->name, "Rank")) {
+            op_pop(t);
+            push_int(t->rank);
+        } else {
+            push_int(t->rank);
+            invoke_static("System/ArrayExt", "MdLength", "(Ljava/lang/Object;I)I");
+        }
+        r->kind = R_VALUE;
+        r->type = ty_int;
+        return;
     }
     Class *h = helper_class(t);
     if (t->kind == T_CLASS && is_subclass(t->cls, jvm_class("java/lang/Throwable"))) {
@@ -949,6 +962,23 @@ static void classify_index(Node *e, Ref *r) {
     r->recv = t;
     r->recv_mode = RV_STACK;
     r->idx = &e->args;
+    if (t->kind == T_ARRAY && t->rank > 1) {
+        // a[i, j]: a[i][j], with all but the last index applied now
+        if (e->args.len != t->rank) type_error(e->line, "wrong number of indices inside []; expected %d", t->rank);
+        Type *cur = t;
+        for (int i = 0; i + 1 < e->args.len && i + 1 < t->rank; i++) {
+            gen_expr_to(e->args.data[i], ty_int);
+            op(AALOAD);
+            cur = cur->elem;
+        }
+        NodeVec *last = xcalloc(1, sizeof(NodeVec));
+        vpush(*last, e->args.data[e->args.len - 1]);
+        r->idx = last;
+        r->recv = cur;
+        r->kind = R_ELEM;
+        r->type = cur->elem;
+        return;
+    }
     if (t->kind == T_ARRAY) {
         if (e->args.len != 1) type_error(e->line, "wrong number of indices");
         r->kind = R_ELEM;
@@ -2235,12 +2265,21 @@ static Type *gen_expr_inner(Node *e, Type *expected) {
                 }
                 at = array_of(best ? best : ty_object);
             }
+            if (et && e->ival > 1) at = md_array_of(et, e->ival);
             gen_array_literal(e->init, at);
             return at;
         }
         if (e->args.len > 1) {
-            type_error(e->line, "multidimensional arrays are not supported (use jagged arrays)");
-            return ty_error;
+            Type *at = md_array_of(et, e->args.len);
+            for (int i = 0; i < e->args.len; i++) gen_expr_to(e->args.data[i], ty_int);
+            op_class(MULTIANEWARRAY, at);
+            emit_u1(e->args.len);
+            stack_adj(1 - e->args.len);
+            if (e->init) {
+                op(POP);
+                gen_array_literal(e->init, at);
+            }
+            return at;
         }
         gen_expr_to(e->args.data[0], ty_int);
         op_newarray(et);
