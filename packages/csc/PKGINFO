@@ -1,0 +1,4 @@
+name: csc
+version: 1.0
+description: C# compiler: csc Hello.cs makes Hello.jar for java -jar (csc -run Hello.cs compiles and runs)
+depends: java
