@@ -1,0 +1,4 @@
+name: cc
+version: 1.0
+description: C and C++ compilers (cc, c++) with exs's headers and C library: cc hello.c -o hello
+depends:

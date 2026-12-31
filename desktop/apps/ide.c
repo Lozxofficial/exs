@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -151,6 +151,42 @@ static const struct lang langs[] = {
                 HEX(0xE8C25F)},
     [L_CONF] = {"Config", ".toml .ini .conf .cfg .properties .yaml .yml PKGINFO .ide .gitignore", 0, 0,
                 "true false yes no on off", "#", false, false, false, false, false, '#', HEX(0x9AA3B2)},
+    [L_SQL] = {"SQL", ".sql", // matched in lower case: SQL words are written either way
+               "select from where group by order having limit offset union all intersect except join left inner "
+               "cross natural outer on using as and or not in is like glob between case when then else end insert "
+               "into values update set delete create drop table index unique primary key default check references "
+               "foreign constraint alter add column rename to distinct exists cast collate asc desc begin commit "
+               "rollback transaction explain replace ignore if autoincrement view",
+               "integer int real text blob numeric boolean varchar char float double date datetime",
+               "null true false current_timestamp current_date current_time", "--", true, false, false, false,
+               false, 'Q', HEX(0xD98FCB)},
+    [L_SAS] = {"SAS", ".sas",
+               "data set merge by if then else do end to while until output delete stop return retain keep drop "
+               "length format informat label array input infile datalines cards put file run quit proc select "
+               "when otherwise where and or not in eq ne lt le gt ge var class tables title libname options "
+               "create table as from group order having",
+               "print sort means summary freq contents datasets import export transpose sql",
+               "_n_ _error_ _null_ _all_ _numeric_ _character_ _temporary_", 0, true, false, false, false,
+               false, 'S', HEX(0x4FB3BF)},
+    [L_ASM] = {"Assembly", ".s .S .asm",
+               "mov movb movw movl movq movabs movzx movsx movzbl movzwl movsbl movswl movslq lea leaq add addl "
+               "addq sub subl subq inc dec neg not and andl andq or orl orq xor xorl xorq cmp cmpl cmpq cmpb test "
+               "testl testq testb shl shr sar rol ror imul mul idiv div push pushq pop popq call callq ret retq jmp "
+               "je jne jz jnz jl jle jg jge jb jbe ja jae js jns cmove cmovne sete setne cqto cltq syscall nop leave "
+               "int hlt xchg rep movsb stosb movss movsd addsd subsd mulsd divsd cvtsi2sd ucomisd xorps",
+               "rax rbx rcx rdx rsi rdi rbp rsp r8 r9 r10 r11 r12 r13 r14 r15 eax ebx ecx edx esi edi ebp esp r8d "
+               "r9d r10d r11d r12d r13d r14d r15d ax bx cx dx al bl cl dl ah sil dil rip xmm0 xmm1 xmm2 xmm3 xmm4 "
+               "xmm5 xmm6 xmm7 fs gs qword dword word byte ptr offset",
+               0, "#", true, false, false, false, false, 'A', HEX(0xD98C5F)},
+    [L_CSHARP] = {"C#", ".cs",
+                  "abstract as base break case catch checked class const continue default delegate do else enum "
+                  "event explicit extern finally fixed for foreach goto if implicit in interface internal is lock "
+                  "namespace new operator out override params private protected public readonly record ref return "
+                  "sealed sizeof static struct switch this throw try typeof unchecked using virtual volatile while "
+                  "var yield get set init when where with async await nameof",
+                  "bool byte sbyte char decimal double float int uint long ulong short ushort object string void "
+                  "dynamic Console List Dictionary HashSet Func Action Exception Math StringBuilder",
+                  "true false null value", "//", true, false, false, false, false, '#', HEX(0x9B6FE0)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -474,9 +510,15 @@ static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
                 if (j < n && (s[j] == '=' || s[j] == ':' || (s[j] == '?' || s[j] == '+'))) kind = T_ATTR;
             }
             if (kind == T_TEXT) {
-                if (word_in(L->keywords, s + i, len)) kind = T_KEYWORD;
-                else if (word_in(L->types, s + i, len)) kind = T_TYPE;
-                else if (word_in(L->consts, s + i, len)) kind = T_CONST;
+                const char *w = s + i;
+                char lower[32];
+                if (lang == L_SQL && len < (int)sizeof(lower)) {
+                    for (int x = 0; x < len; x++) lower[x] = s[i + x] >= 'A' && s[i + x] <= 'Z' ? s[i + x] + 32 : s[i + x];
+                    w = lower;
+                }
+                if (word_in(L->keywords, w, len)) kind = T_KEYWORD;
+                else if (word_in(L->types, w, len)) kind = T_TYPE;
+                else if (word_in(L->consts, w, len)) kind = T_CONST;
                 else if (j < n && s[j] == '(' && lang != L_MAKE && lang != L_CONF) kind = T_FUNC;
                 else if ((lang == L_JAVA || lang == L_KOTLIN) && s[i] >= 'A' && s[i] <= 'Z') kind = T_TYPE;
                 else if (lang == L_C && len > 2 && s[e - 2] == '_' && s[e - 1] == 't') kind = T_TYPE;
@@ -2244,11 +2286,38 @@ static const char *rel_path(const char *path) {
     return path;
 }
 
+// A C or C++ file that is a program (not a header)
+static bool c_source(const char *path) {
+    const char *dot = strrchr(path, '.');
+    return dot && (!strcmp(dot, ".c") || !strcmp(dot, ".cc") || !strcmp(dot, ".cpp") || !strcmp(dot, ".cxx"));
+}
+
+// The program an assembly file is assembled into with as -x: its name
+// without the extension.
+static void asm_program(const char *rel, char *out, size_t n) {
+    const char *dot = strrchr(base_name(rel), '.');
+    snprintf(out, n, "%.*s", (int)(dot ? dot - rel : (long)strlen(rel)), rel);
+}
+
 static void build(void) {
     char cmd[1024];
+    struct doc *d = current();
     if (config_get("build", cmd, sizeof(cmd))) start_job("build", cmd);
     else if (project_has("build.sh")) start_job("build", "sh build.sh");
-    else {
+    else if (d && d->lang == L_ASM) { // a program on its own: as -x
+        char prog[PATH_MAX];
+        asm_program(rel_path(d->path), prog, sizeof(prog));
+        snprintf(cmd, sizeof(cmd), "as -x '%s' -o '%s'", rel_path(d->path), prog);
+        start_job("build", cmd);
+    } else if (d && d->lang == L_C && c_source(d->path)) { // the cc package: cc for C, c++ for C++
+        char prog[PATH_MAX];
+        asm_program(rel_path(d->path), prog, sizeof(prog));
+        snprintf(cmd, sizeof(cmd), "cc '%s' -o '%s'", rel_path(d->path), prog);
+        start_job("build", cmd);
+    } else if (d && d->lang == L_CSHARP) { // the csc package: a jar next to it
+        snprintf(cmd, sizeof(cmd), "csc '%s'", rel_path(d->path));
+        start_job("build", cmd);
+    } else {
         show_output(true);
         output_printf("Nothing to build: add a build.sh to the project, or set a build command with the gear "
                       "button.\n\n");
@@ -2275,6 +2344,18 @@ static void run(void) {
     const char *rel = rel_path(d->path), *dot = strrchr(base_name(d->path), '.');
     struct stat st;
     if (d->lang == L_SHELL) snprintf(cmd, sizeof(cmd), "sh '%s'", rel);
+    else if (d->lang == L_SQL) // on a database in memory, unless the script opens one with .open
+        snprintf(cmd, sizeof(cmd), "sql -header -table < '%s'", rel);
+    else if (d->lang == L_SAS) snprintf(cmd, sizeof(cmd), "sable '%s'", rel); // the sable package
+    else if (d->lang == L_ASM) { // assemble it, then run it
+        char prog[PATH_MAX];
+        asm_program(rel, prog, sizeof(prog));
+        snprintf(cmd, sizeof(cmd), "as -x '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
+    } else if (d->lang == L_C && c_source(d->path)) { // compile it, then run it
+        char prog[PATH_MAX];
+        asm_program(rel, prog, sizeof(prog));
+        snprintf(cmd, sizeof(cmd), "cc '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
+    } else if (d->lang == L_CSHARP) snprintf(cmd, sizeof(cmd), "csc -run '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
         char cls[PATH_MAX], dir[PATH_MAX];

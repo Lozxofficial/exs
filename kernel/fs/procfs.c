@@ -60,9 +60,11 @@ __attribute__((format(printf, 2, 3))) static void put(struct out *o, const char 
     if (o->len > GEN_MAX) o->len = GEN_MAX;
 }
 
+#if !defined(__aarch64__)
 static void cpuid(uint32_t leaf, uint32_t r[4]) {
     __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf), "c"(0));
 }
+#endif
 
 static void gen_top(struct out *o, int kind) {
     uint64_t hz = timer_hz(), now = timer_ticks();
@@ -86,6 +88,23 @@ static void gen_top(struct out *o, int kind) {
             put(o, "%s %s %s rw 0 0\n", m->source, m->path, m->type);
         }
         break;
+#if defined(__aarch64__)
+    case K_CPUINFO: {
+        // MIDR_EL1: implementer, variant, part number and revision, as Linux prints them
+        uint64_t midr;
+        __asm__ volatile("mrs %0, midr_el1" : "=r"(midr));
+        uint32_t part = (midr >> 4) & 0xFFF;
+        const char *name = part == 0xD03 ? "Cortex-A53" : part == 0xD07 ? "Cortex-A57" : part == 0xD08 ? "Cortex-A72"
+                         : part == 0xD0B ? "Cortex-A76" : part == 0xD0C ? "Neoverse-N1" : part == 0xD40 ? "Neoverse-V1"
+                         : part == 0xD49 ? "Neoverse-N2" : part == 0x000 ? "QEMU max" : "ARMv8 processor";
+        put(o, "processor\t: 0\nmodel name\t: %s\nFeatures\t: fp asimd\nCPU implementer\t: 0x%02lx\n", name,
+            (unsigned long)(midr >> 24) & 0xFF);
+        put(o, "CPU architecture: 8\nCPU variant\t: 0x%lx\nCPU part\t: 0x%03x\nCPU revision\t: %lu\ncpu cores\t: 1\n\n",
+            (unsigned long)(midr >> 20) & 0xF, part, (unsigned long)midr & 0xF);
+        if (qemu_virt()) put(o, "Hardware\t: QEMU virt\n");
+        break;
+    }
+#else
     case K_CPUINFO: {
         uint32_t r[4], brand[12] = {0};
         char vendor[13] = {0};
@@ -102,6 +121,7 @@ static void gen_top(struct out *o, int kind) {
             r[2] & (1 << 20) ? " sse4_2" : "");
         break;
     }
+#endif
     case K_STAT: {
         // In USER_HZ (100) ticks: user nice system idle iowait irq softirq.
         uint64_t idle = sched_idle_ticks() * 100 / hz, busy = (now - sched_idle_ticks()) * 100 / hz;

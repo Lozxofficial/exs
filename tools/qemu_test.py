@@ -119,6 +119,12 @@ def die_with_parent():
         pass
 
 
+# the boot disk on exs: sata0p1 on x86, nvme1p1 on ARM (the Makefile says which)
+ESP = os.environ.get("EXS_ESP", "/mnt/sata0p1")
+# the machine exs was built for (uname -m)
+ARCH = os.environ.get("EXS_ARCH", "x86_64")
+
+
 class Machine:
     """One QEMU run: serial log in a file, keyboard through QMP."""
 
@@ -298,6 +304,49 @@ DISK_CLONE = [
 
 # lsblk lists the disks with their partitions under them. It runs before
 # DISK_CLONE, while sata3 is still blank.
+# as, the assembler: the examples in /share/examples/asm, assembled and run
+ASM_DIR = "/share/examples/asm"
+ASSEMBLER = [
+    (f"as -x {ASM_DIR}/hello.s -o /mnt/nvme0/hello && /mnt/nvme0/hello\n", "\nHello from x86-64 assembly on exs!\n",
+     "as assembles a program that runs"),
+    (f"as -x {ASM_DIR}/fib.s -o /mnt/nvme0/fib && /mnt/nvme0/fib\n", "\n2584\n4181\n", "as reads Intel syntax"),
+    (f"as {ASM_DIR}/hello.s -o /mnt/nvme0/hello.o && wc -c < /mnt/nvme0/hello.o\n", "1008",
+     "as makes ELF object files"),
+    ("echo 'movq %rax' | as -o /mnt/nvme0/bad.o\n", "<stdin>:1: error: movq takes 2 operands",
+     "as reports errors with their line"),
+    ("rm -f /mnt/nvme0/hello /mnt/nvme0/fib /mnt/nvme0/hello.o\n", None, None),
+]
+
+# cc (a package): C and C++ programs compiled, linked and run on exs. It is
+# removed again so that the package counts of later checks stay as they were.
+CC_EXAMPLES = "/usr/share/cc/examples"
+CC = [
+    ("pkg -y install cc\n", "installing cc 1.0...", None),
+    (f"cc {CC_EXAMPLES}/hello.c -o /mnt/nvme0/hello && /mnt/nvme0/hello\n", "\nHello from C on exs!\n",
+     "cc compiles and links a C program that runs", 120),
+    (f"c++ {CC_EXAMPLES}/primes.cpp -o /mnt/nvme0/primes && /mnt/nvme0/primes 30\n", "\n2 3 5 7 11 13 17 19 23 29\n",
+     "c++ compiles a C++ program that uses the standard library", 240),
+    ("echo 'int main(void) { return x; }' > /mnt/nvme0/bad.c; cc /mnt/nvme0/bad.c\n",
+     "/mnt/nvme0/bad.c:1:25: error: undefined variable 'x'", "cc reports errors with their file, line and column"),
+    (f"cc -S {CC_EXAMPLES}/hello.c -o -\n", "  .globl main\n  .text\n  .type main, @function\nmain:\n",
+     "cc -S writes the assembly it makes"),
+    ("rm -f /mnt/nvme0/hello /mnt/nvme0/primes /mnt/nvme0/bad.c; pkg -y remove cc\n", "removing cc 1.0... done", None),
+]
+
+# csc (a package, with java): a C# program compiled to a jar and run on the JVM
+CSC_EXAMPLES = "/usr/share/csc/examples"
+CSHARP = [
+    ("pkg -y install csc\n", "installing csc 1.0...", None),
+    (f"csc -o /mnt/nvme0/Hello.jar -run {CSC_EXAMPLES}/Hello.cs -- exs\n", "\nHello, exs!\nEarth      1\n",
+     "csc compiles a C# program and runs it", 240),
+    ("java -jar /mnt/nvme0/Hello.jar\n", "Hello, world!\nEarth      1\nMars       2\nJupiter   95\nTotal moons: 98\n",
+     "the jar csc makes runs on its own with java -jar", 120),
+    ("echo 'class P { static void Main() { int x = \"a\"; } }' > /mnt/nvme0/bad.cs; csc /mnt/nvme0/bad.cs\n",
+     "/mnt/nvme0/bad.cs(1): error: cannot implicitly convert type 'string' to 'int'",
+     "csc reports type errors with their line"),
+    ("rm -f /mnt/nvme0/Hello.jar /mnt/nvme0/bad.cs; pkg -y remove csc\n", "removing csc 1.0... done", None),
+]
+
 LSBLK = [
     ("lsblk\n", "\nNAME              SIZE TYPE MOUNTPOINT\n", "lsblk shows a header with the columns"),
     ("lsblk\n", "\nsata1              64M disk\n`-sata1p1        62.9M part /mnt/sata1p1\n",
@@ -365,7 +414,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(10 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(14 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -378,7 +427,7 @@ PACKAGES = [
     ("cat /mnt/sata1p1/notes.txt | grep -n GPT\n", "\n1:a file on a GPT partition\n", "grep (from a package) in a pipeline"),
     ("hexdump -n 4 /bin/sh\n", "7f 45 4c 46", "hexdump shows an ELF header"),
     ("pkg -y install exfetch\n", "(1/1) installing exfetch 1.0... done", None),
-    ("exfetch -n | grep '^OS'; exfetch -n | grep '^Packages'\n", "OS: exs 0.3.0 x86_64\nPackages: 6 (pkg),",
+    ("exfetch -n | grep '^OS'; exfetch -n | grep '^Packages'\n", "OS: exs 0.3.0 " + ARCH + "\nPackages: 6 (pkg),",
      "exfetch shows the system and its packages"),
     ("exfetch | head -n 2\n", "  .--------------------.   root@exs\n  |    ___ __ __ ___   |   --------\n",
      "exfetch prints the logo beside the facts"),
@@ -411,6 +460,55 @@ STRESS = [
     ("ls -a /mnt/sata1p1 | grep -c stress\n", "\n0\n", "stress removes its scratch file"),
     ("stress -w /dev\n", "not a device", "stress never writes to a device"),
     ("stress -x\n", "usage: stress", "stress explains its options"),
+]
+
+# sql (a package): a SQL database kept in a file. The NVMe disk is kept
+# between runs, so the database of an earlier run goes first.
+SQL_DB = "/mnt/nvme0/shop.db"
+SQL = [
+    ("pkg -y install sql\n", "installing sql 1.0... done", None),
+    (f"rm -f {SQL_DB}\n", None, None),
+    (f"sql {SQL_DB} 'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price REAL, qty INT DEFAULT 1)'\n",
+     None, None),
+    (f"sql {SQL_DB} \"INSERT INTO items (name, price, qty) VALUES ('apple', 0.5, 10), ('pear', 0.75, 4)\" "
+     f"\"INSERT INTO items (name, price) VALUES ('fig', 2)\"\n", None, None),
+    (f"sql {SQL_DB} 'SELECT id, name, price * qty FROM items ORDER BY 3 DESC'\n", "\n1|apple|5.0\n2|pear|3.0\n3|fig|2.0\n",
+     "sql keeps tables in a file and queries them"),
+    (f"sql {SQL_DB} 'CREATE TABLE sales (item INT, day TEXT, n INT)' "
+     f"\"INSERT INTO sales VALUES (1, 'mon', 3), (1, 'tue', 5), (2, 'mon', 2), (3, 'wed', 1)\"\n", None, None),
+    (f"sql -header {SQL_DB} 'SELECT i.name, sum(s.n) AS sold FROM items i JOIN sales s ON s.item = i.id "
+     f"GROUP BY i.name HAVING sold > 1 ORDER BY sold DESC'\n", "\nname|sold\napple|8\npear|2\n",
+     "sql joins tables and groups rows"),
+    (f"sql {SQL_DB} \"SELECT name FROM items WHERE id NOT IN (SELECT item FROM sales WHERE day = 'mon')\"\n", "\nfig\n",
+     "sql runs subqueries"),
+    (f"echo \"UPDATE items SET qty = qty - 1 WHERE name = 'apple'; SELECT qty FROM items WHERE id = 1;\" | sql {SQL_DB}\n",
+     "\n9\n", "sql reads statements from standard input"),
+    (f"sql {SQL_DB} \"INSERT INTO items (id, name) VALUES (1, 'kiwi')\"\n", "Error: UNIQUE constraint failed: items.id",
+     "sql enforces constraints"),
+    (f"sql {SQL_DB} BEGIN 'DELETE FROM items' ROLLBACK 'SELECT count(*) FROM items'\n", "\n3\n",
+     "sql rolls back a transaction"),
+    (f"sql -table -header {SQL_DB} 'SELECT name, price FROM items WHERE price < 1'\n",
+     "| name  | price |\n+-------+-------+\n| apple |   0.5 |\n| pear  |  0.75 |\n", "sql draws a table"),
+    (f"sql {SQL_DB} 'EXPLAIN SELECT name FROM items WHERE qty > 2'\n", "binary        gt\n",
+     "sql compiles queries to bytecode"),
+    (f"sql {SQL_DB} .tables\n", "\nitems  sales\n", None),
+    (f"sql {SQL_DB} 'SELEC 1'\n", "Error: near \"SELEC\": syntax error", "sql reports syntax errors"),
+]
+
+# sable (a package): the statistical data language runs its example programs
+# and a program from stdin, and reports an error without stopping. It is
+# removed again so that the package counts of later checks stay as they were.
+SABLE = [
+    ("pkg -y install sable\n", "installing sable 1.0... done", None),
+    ("sable -q /usr/share/sable/examples/class.sas\n", "sex=M total weight is 262",
+     "sable runs a DATA step with BY groups, FIRST./LAST. and a sum statement"),
+    ("sable -q /usr/share/sable/examples/class.sas\n", "Frank   M      15   17.8   teen",
+     "sable sorts and prints a data set"),
+    ("sable -q /usr/share/sable/examples/sales.sas\n", "There are 4 regions.",
+     "sable runs PROC SQL and puts a result in a macro variable"),
+    ("echo 'data _null_; x = 6*7; put x=; run;' | sable -q\n", "\nx=42\n", "sable reads a program from stdin"),
+    ("echo 'proc nosuch; run;' | sable -q\n", "ERROR: Procedure nosuch not found", "sable reports an unknown procedure"),
+    ("pkg -y remove sable\n", "removing sable 1.0... done", None),
 ]
 
 # recover (a package): files deleted on the NVMe disk (FAT32) are listed,
@@ -452,7 +550,7 @@ ROBUSTNESS = [
     ("pkg list\n", "hexdump", "the package database is intact after the refusals"),
     # The built-in apps in /apps (HLR-APPS): every way of changing or removing
     # them is refused, and they are still there afterwards.
-    ("ls /apps && test ! -f /bin/files && echo only in /apps\n", "terminal\nonly in /apps\n",
+    ("ls /apps && test -f /apps/terminal && test ! -f /bin/files && echo only in /apps\n", "\nonly in /apps\n",
      "the built-in apps are in /apps"),
     ("rm /apps/files\n", "rm: /apps/files: Operation not permitted", "a built-in app can't be removed"),
     ("rm -rf /apps 2> /dev/null; mv /apps /gone\n", "mv: /apps: Operation not permitted", None),
@@ -474,7 +572,7 @@ ROBUSTNESS = [
 # into java-tests/tests.jar on the boot disk, each compared with what the JDK
 # printed for it (java/tests/*.out). exs runs them interpreted under QEMU's
 # emulation, hence the long waits.
-JT = "/mnt/sata0p1/java-tests"
+JT = ESP + "/java-tests"
 
 
 def java_program(name, label, args="", stdin=None, timeout=300):
@@ -519,7 +617,7 @@ THREADS = [
 # Unmodified Linux programs (make test passes --linux with the directory
 # tools/linuxbins.py filled): a static busybox from the host and
 # tests/linux/*.c built there with -static, run from the boot disk.
-LD = "/mnt/sata0p1/linux"
+LD = ESP + "/linux"
 BB = f"{LD}/busybox"
 LINUX_SIGNALS = [
     (f"{LD}/signals | tail -n 1\n", "\nsignals: all passed\n",
@@ -574,7 +672,7 @@ LINUX_DYNAMIC = [
 # --windows with the directory tools/winbins.py filled): exwin runs Windows
 # .exe files built on the host, the kernel hands .exe files to it, and
 # exlinux runs a Linux program from its own Linux root.
-WD = "/mnt/sata0p1/windows"
+WD = ESP + "/windows"
 COMPAT = [
     ("pkg -y install compat\n", "installing compat 1.0", None),
     ("pkg owner /usr/bin/exwin\n", "belongs to compat", "pkg installs the compat package"),
@@ -1029,6 +1127,20 @@ def ide(m, out, passed):
     m.run([(f"cat {d}/ran.txt\n", "\nhello from the ide\nsecond line\n", "a script run from the IDE holds the typed line"),
            (f"cat {d}/src/main.c\n", "\n// int main(void) {\n    return 1;\n", None),
            (f"rm -r {d}\n", None, None)], passed)
+
+    # an assembly file on its own: Run assembles it with as -x and runs the program
+    a = "/asmtest"
+    m.run([(f"rm -r {a}; mkdir -p {a}; cp {ASM_DIR}/hello.s {a}/\n", None, None)], passed)
+    step(None, f"ide: opened {a}/hello.s", f"exsd 'ide {a}/hello.s'\n", timeout=60)
+    step(None, f"ide: ready {a}")
+    time.sleep(1)
+    step(None, "ide: run started: as -x 'hello.s' -o 'hello' && './hello'", ("f5",))
+    step("Run (F5) in the IDE assembles an assembly file and runs it", "ide: run finished 0")
+    time.sleep(1)
+    m.screenshot(out, "ide-asm")
+    m.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")])
+    m.pos = wait_for(m.log, "$ ", m.pos)
+    m.run([(f"{a}/hello\n", "\nHello from x86-64 assembly on exs!\n", None), (f"rm -r {a}\n", None, None)], passed)
 
 
 def linux(m, out, passed, linux_dir):
@@ -1642,7 +1754,9 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(11 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(15 packages)", PACKAGES[0][2])
+    if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
+        PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
                                                and r > args.java_release for n, r in JAVA_NEWER.items())]
     passed = RUN["passed"]
@@ -1781,9 +1895,12 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + DISK_RECOVER + STRESS + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
+        m.run(ASSEMBLER, passed)
+        if ARCH == "x86_64":
+            m.run(CC, passed)
         linux(m, args.out, passed, args.linux)
         compat(m, args.out, passed, args.windows, args.linux)
         network(m, args.out, passed, args.bins)
@@ -1796,6 +1913,7 @@ def main():
             kotlin_desktop(m, args.out, passed)
         if args.java:
             m.run(JAVA, passed)
+            m.run(CSHARP, passed)
         m.qmp.type("pkg list -a")  # leave a listing on screen for the screenshot
         m.qmp.type("\n")
         time.sleep(2)

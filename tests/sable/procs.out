@@ -1,0 +1,74 @@
+                              Class roster
+
+Obs   name    sex   age   height   weight    bmi   group
+  1   Alice   F      13     56.5       84   18.5   teen
+  2   Bob     M      12       59     99.5   20.1   chil
+  3   Carol   F      14     62.8    102.5   18.3   teen
+  4   Dan     M      11     51.3     50.5   13.5   chil
+  5   Eve     F      12     57.5       77   16.4   chil
+
+                              Class roster
+
+name    sex   age
+Carol   F      14
+Alice   F      13
+Eve     F      12
+Bob     M      12
+Dan     M      11
+
+                              Class roster
+
+The MEANS Procedure
+
+Variable   N       Mean    Std Dev    Minimum    Maximum
+--------------------------------------------------------
+age        5   12.40000   1.140175   11.00000   14.00000
+height     5   57.42000   4.175763   51.30000   62.80000
+weight     5   82.70000   20.88839   50.50000   102.5000
+
+                              Class roster
+
+The MEANS Procedure
+
+sex   N Obs   Variable   N    Mean
+----------------------------------
+F         3   height     3   58.93
+M         2   height     2   55.15
+
+                              Class roster
+
+The FREQ Procedure
+
+sex   Frequency   Percent   Cumulative Frequency   Cumulative Percent
+---------------------------------------------------------------------
+F             3     60.00                      3                60.00
+M             2     40.00                      5               100.00
+
+group   Frequency   Percent   Cumulative Frequency   Cumulative Percent
+-----------------------------------------------------------------------
+chil            3     60.00                      3                60.00
+teen            2     40.00                      5               100.00
+
+Table of sex by group
+
+sex        group
+
+Frequency |
+Percent   |
+Row Pct   |
+Col Pct   |    chil|    teen|   Total
+----------+--------+--------+
+F         |       1|       2|       3
+          |   20.00|   40.00|   60.00
+          |   33.33|   66.67|
+          |   33.33|  100.00|
+----------+--------+--------+
+M         |       2|       0|       2
+          |   40.00|    0.00|   40.00
+          |  100.00|    0.00|
+          |   66.67|    0.00|
+----------+--------+--------+
+Total             3        2        5
+              60.00    40.00   100.00
+
+Total weight: 413.5
