@@ -414,7 +414,7 @@ CONFIG = [
 ]
 
 PACKAGES = [
-    ("pkg repos\n", "(13 packages)", "pkg finds the repository on the boot disk"),
+    ("pkg repos\n", "(15 packages)", "pkg finds the repository on the boot disk"),
     ("pkg search fortune\n", "fortune-data", "pkg search"),
     ("pkg -y install fortune\n", "(2/2) installing fortune 1.0... done", "pkg installs a package and its dependency"),
     ("fortune | wc -l\n", None, None),
@@ -460,6 +460,21 @@ STRESS = [
     ("ls -a /mnt/sata1p1 | grep -c stress\n", "\n0\n", "stress removes its scratch file"),
     ("stress -w /dev\n", "not a device", "stress never writes to a device"),
     ("stress -x\n", "usage: stress", "stress explains its options"),
+]
+
+# lisp (a package): Common Lisp. The selftest writes a scratch file, so it runs in /mnt/nvme0.
+LISP = [
+    ("pkg -y install lisp\n", "installing lisp 1.0...", None),
+    ("lisp -e '(print (expt 2 100))'\n", "1267650600228229401496703205376", "lisp computes with bignums"),
+    ("lisp -e '(format t \"~{~a~^, ~} ~r~%\" (list 1/3 0.5 (sqrt 2)) 42)'\n", "1/3, 0.5, 1.4142135623730951 forty-two",
+     "lisp prints ratios, floats and FORMAT directives"),
+    ("lisp /usr/share/lisp/examples/shapes.lisp\n", "rect     12.000\nbroken   bad size: -1",
+     "lisp runs CLOS methods and handles conditions"),
+    ("lisp /usr/share/lisp/examples/hello.lisp exs\n", "Hello, exs!", "lisp runs a script with arguments"),
+    ("echo '(defun sq (x) (* x x)) (sq 12)' | lisp\n", "SQ\n144", "lisp reads forms from standard input"),
+    ("lisp -e '(car 5)'\n", "is not of type\n  LIST", "lisp reports an error"),
+    ("sh -c \"cd /mnt/nvme0 && lisp /usr/share/lisp/selftest.lisp\"\n", "lisp selftest: 170 passed, 0 failed",
+     "lisp passes its selftest"),
 ]
 
 # sql (a package): a SQL database kept in a file. The NVMe disk is kept
@@ -1754,7 +1769,7 @@ def main():
     RUN["args"] = args
     os.makedirs(args.out, exist_ok=True)
     if args.java:
-        PACKAGES[0] = ("pkg repos\n", "(15 packages)", PACKAGES[0][2])
+        PACKAGES[0] = ("pkg repos\n", "(16 packages)", PACKAGES[0][2])
     if os.environ.get("EXS_PACKAGES"):  # the Makefile's count (ARM has no compat package)
         PACKAGES[0] = ("pkg repos\n", f"({os.environ['EXS_PACKAGES']} packages)", PACKAGES[0][2])
         JAVA[:] = [c for c in JAVA if not any(c[0].startswith(f"java -cp {JT}/tests.jar {n} ")
@@ -1895,7 +1910,7 @@ def main():
     m = RUN["machine"] = Machine(args.qemu, args.out, "serial", args.coverage, boot_hold)
     try:
         passed.append("boots to the shell prompt")
-        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
+        m.run(BASICS + HISTORY + LIBC_AND_SHELL + COMMANDS + LSBLK + DISK_CLONE + CONFIG + IPC + THREADS + PACKAGES + SQL + LISP + DISK_RECOVER + STRESS + SABLE + ROBUSTNESS, passed)
         interrupt(m, args.out, passed)
         nano(m, args.out, passed)
         m.run(ASSEMBLER, passed)

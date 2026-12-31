@@ -642,6 +642,18 @@ kind = "functional"
 tests = ["as assembles a program that runs", "as reads Intel syntax", "as makes ELF object files",
          "as reports errors with their line", "Run (F5) in the IDE assembles an assembly file and runs it"]
 
+[[req]]
+id = "HLR-CMD-LISP"
+title = "Common Lisp"
+text = """exs shall provide lisp (in a package), a Common Lisp implementation: it shall run a script
+with arguments, evaluate forms given with -e or read from standard input, compute with bignums,
+ratios and floats, print with FORMAT, run CLOS generic functions, signal and handle conditions,
+report an error it does not handle, and pass its bundled selftest."""
+kind = "functional"
+tests = ["lisp computes with bignums", "lisp prints ratios, floats and FORMAT directives",
+         "lisp runs CLOS methods and handles conditions", "lisp runs a script with arguments",
+         "lisp reads forms from standard input", "lisp reports an error", "lisp passes its selftest"]
+
 # --- packages ----------------------------------------------------------------
 
 [[req]]
