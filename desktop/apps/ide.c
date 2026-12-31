@@ -84,7 +84,7 @@ static const uint32_t tok_color[] = {
 
 // --- languages ------------------------------------------------------------------------------
 
-enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_RUBY, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_OUTPUT };
+enum { L_TEXT, L_C, L_JAVA, L_KOTLIN, L_PYTHON, L_SHELL, L_RUBY, L_XML, L_MAKE, L_MARKDOWN, L_JSON, L_CONF, L_SQL, L_SAS, L_ASM, L_CSHARP, L_MATLAB, L_OUTPUT };
 
 struct lang {
     const char *name;
@@ -196,6 +196,12 @@ static const struct lang langs[] = {
                   "bool byte sbyte char decimal double float int uint long ulong short ushort object string void "
                   "dynamic Console List Dictionary HashSet Func Action Exception Math StringBuilder",
                   "true false null value", "//", true, false, false, false, false, '#', HEX(0x9B6FE0)},
+    [L_MATLAB] = {"MATLAB", ".m",
+                  "if elseif else end for parfor while switch case otherwise break continue return function try "
+                  "catch global persistent",
+                  "double single logical char cell struct string int8 int16 int32 int64 uint8 uint16 uint32 uint64",
+                  "true false pi Inf NaN eps nargin nargout varargin varargout ans", "%", false, false, false,
+                  false, false, 'M', HEX(0xE07A3C)},
     [L_OUTPUT] = {"Output", "", 0, 0, 0, 0, false, false, false, false, false, 0, 0},
 };
 
@@ -383,6 +389,13 @@ static int lex_output(const char *s, int n, uint8_t *k) {
 
 // Colours one line: k[i] gets the kind of token s[i] is part of. state is what
 // the line starts inside of; returns what it ends inside of.
+// MATLAB: ' right after a value is the transpose operator, not a string
+static bool matlab_transpose(int lang, const char *s, int i) {
+    if (lang != L_MATLAB || i == 0) return false;
+    char p = s[i - 1];
+    return is_ident(p) || p == ')' || p == ']' || p == '}' || p == '.';
+}
+
 static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
     memset(k, T_TEXT, n);
     if (lang == L_TEXT) return S_NONE;
@@ -453,8 +466,9 @@ static int lex(int lang, const char *s, int n, int state, uint8_t *k) {
             state = c == '"' ? S_TRIPLE2 : S_TRIPLE1;
             continue;
         }
-        if (c == '"' || (c == '\'' && lang != L_MAKE && lang != L_CONF) || (c == '`' && lang == L_SHELL)) {
-            int end = string_end(s, n, i, !(lang == L_SHELL && c == '\''));
+        if (c == '"' || (c == '\'' && lang != L_MAKE && lang != L_CONF && !matlab_transpose(lang, s, i)) ||
+            (c == '`' && lang == L_SHELL)) {
+            int end = string_end(s, n, i, !(lang == L_SHELL && c == '\'') && lang != L_MATLAB);
             int kind = T_STRING;
             if (lang == L_JSON) { // a key?
                 int j = end;
@@ -2366,6 +2380,7 @@ static void run(void) {
         asm_program(rel, prog, sizeof(prog));
         snprintf(cmd, sizeof(cmd), "cc '%s' -o '%s' && '%s%s'", rel, prog, prog[0] == '/' ? "" : "./", prog);
     } else if (d->lang == L_CSHARP) snprintf(cmd, sizeof(cmd), "csc -run '%s'", rel);
+    else if (d->lang == L_MATLAB) snprintf(cmd, sizeof(cmd), "emat '%s'", rel);
     else if (d->lang == L_RUBY) snprintf(cmd, sizeof(cmd), "ruby '%s'", rel);
     else if (dot && !strcmp(dot, ".jar")) snprintf(cmd, sizeof(cmd), "java -jar '%s'", rel);
     else if (dot && (!strcmp(dot, ".class") || !strcmp(dot, ".java"))) {
